@@ -78,11 +78,11 @@ seen_free :: proc(s: ^Seen) {
 Running :: struct { opts: Server_Options, th: ^thread.Thread }
 
 @(private = "file")
-server_up :: proc(t: ^testing.T, name: string, state := false) -> ^Running {
+server_up :: proc(t: ^testing.T, name: string, state := false, restore := false) -> ^Running {
 	dir := fmt.aprintf("%s/ardoise-test-%s-%d", os.get_env("TMPDIR", context.temp_allocator) != "" ? os.get_env("TMPDIR", context.temp_allocator) : "/tmp", name, os.get_pid())
 	_ = os.make_directory_all(dir)
 	r := new(Running)
-	r.opts = {dir = dir, program = "ardoise", version = "0.0.0-test", vt_commit = "test", shell = TEST_SHELL[:], env = TEST_ENV[:], state_dir = state ? dir : ""}
+	r.opts = {dir = dir, program = "ardoise", version = "0.0.0-test", vt_commit = "test", shell = TEST_SHELL[:], env = TEST_ENV[:], state_dir = state ? dir : "", restore = restore}
 	r.th = thread.create_and_start_with_poly_data(r, proc(r: ^Running) { serve(r.opts) })
 	// (a bounded wait for its socket)
 	began := time.tick_now()
@@ -303,4 +303,54 @@ resume_reports :: proc(t: ^testing.T) {
 	_, rejected := resume_parse(report(bad, token), token, now, 0, 0)
 	testing.expect_value(t, rejected, Resume_Outcome.Rejected)
 	testing.expect_value(t, resume_command_line({"nvim", "it's"}, context.temp_allocator), "'nvim' 'it'\\''s'")
+}
+
+// Tower's sessions: a group per program, listed alone by its group or its folder, kept by the state file.
+@(test)
+sessions_of_a_group :: proc(t: ^testing.T) {
+	r := server_up(t, "group", state = true)
+	c, why := client_connect(r.opts.dir, {client = "test"}, {})
+	if !testing.expect(t, why == "", why) { server_down(r); return }
+	call(t, c, "session.new", `{"name":"mine"}`)
+	call(t, c, "session.new", `{"name":"project","dir":"/tmp","group":"tower"}`)
+	count :: proc(v: json.Value) -> int { a, _ := v.(json.Object)["sessions"].(json.Array); return len(a) }
+	testing.expect_value(t, count(call(t, c, "session.list", `{}`)), 2)
+	testing.expect_value(t, count(call(t, c, "session.list", `{"group":"tower"}`)), 1)
+	testing.expect_value(t, count(call(t, c, "session.list", `{"group":"tower","dir":"/tmp"}`)), 1)
+	testing.expect_value(t, count(call(t, c, "session.list", `{"group":"tower","dir":"/home"}`)), 0)
+	client_destroy(c)
+	server_down(r)
+	// (the server again, on its state file: the group is still the session's)
+	r2 := server_up(t, "group", state = true, restore = true)
+	defer server_down(r2)
+	c2, why2 := client_connect(r2.opts.dir, {client = "test"}, {})
+	if !testing.expect(t, why2 == "", why2) { return }
+	defer client_destroy(c2)
+	v := call(t, c2, "session.list", `{"group":"tower"}`)
+	a, _ := v.(json.Object)["sessions"].(json.Array)
+	if testing.expect_value(t, len(a), 1) {
+		name, _ := a[0].(json.Object)["name"].(json.String)
+		testing.expect_value(t, name, "project")
+	}
+}
+
+@(test)
+ssh_targets :: proc(t: ^testing.T) {
+	Case :: struct { in_, host, port: string, ok: bool }
+	cases := [?]Case{
+		{"ssh://me@box", "me@box", "", true},
+		{"ssh://me@box:2222/", "me@box", "2222", true},
+		{"me@box", "me@box", "", true},
+		{"ssh://[::1]", "::1", "", true},
+		{"ssh://me@[::1]:22", "me@::1", "22", true},
+		{"ssh://me@box:", "", "", false},
+		{"ssh://", "", "", false},
+		{"ssh://-oProxyCommand=x", "", "", false},
+		{"ssh://me@box:22x", "", "", false},
+		{"ssh://me@box /bin", "", "", false},
+	}
+	for c in cases {
+		host, port, ok := ssh_target(c.in_)
+		testing.expectf(t, ok == c.ok && (!ok || host == c.host && port == c.port), "%s: %s %s %v", c.in_, host, port, ok)
+	}
 }

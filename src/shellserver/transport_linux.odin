@@ -93,25 +93,25 @@ Listener :: struct {
 	path: string,
 }
 
-// The server's socket in `dir`, once it holds the folder's lock. False: another server holds it (or the folder is not
-// usable).
-listen :: proc(dir: string) -> (ls: Listener, ok: bool) {
+// The server's socket in `dir`, once it holds the folder's lock. why: "" listening; Listen_Held when another server
+// holds it; else what failed.
+listen :: proc(dir: string) -> (ls: Listener, why: string) {
 	make_private_dir(dir)
 	lock_path := strings.clone_to_cstring(strings.concatenate({dir, "/", LOCK_NAME}, context.temp_allocator), context.temp_allocator)
 	lfd, lerr := linux.open(lock_path, {.RDWR, .CREAT, .CLOEXEC}, {.IRUSR, .IWUSR})
-	if lerr != .NONE { return }
+	if lerr != .NONE { return {}, fmt.tprintf("%s cannot be opened", lock_path) }
 	LOCK_EX :: 2
 	LOCK_NB :: 4
-	if linux.syscall(linux.SYS_flock, uintptr(lfd), uintptr(LOCK_EX | LOCK_NB)) != 0 { linux.close(lfd); return }
+	if linux.syscall(linux.SYS_flock, uintptr(lfd), uintptr(LOCK_EX | LOCK_NB)) != 0 { linux.close(lfd); return {}, Listen_Held }
 	addr, has := address_of(dir)
-	if !has { linux.close(lfd); return }
+	if !has { linux.close(lfd); return {}, fmt.tprintf("%s is too long a folder for a socket (108 bytes at most)", dir) }
 	path := strings.concatenate({dir, "/", SOCKET_NAME}, context.temp_allocator)
 	posix.unlink(strings.clone_to_cstring(path, context.temp_allocator))   // (a server that died left it: the lock is ours)
 	fd, err := linux.socket(.UNIX, .STREAM, {.CLOEXEC}, {})
-	if err != .NONE { linux.close(lfd); return }
-	if linux.bind(fd, &addr) != .NONE || linux.listen(fd, 64) != .NONE { linux.close(fd); linux.close(lfd); return }
+	if err != .NONE { linux.close(lfd); return {}, "no socket" }
+	if linux.bind(fd, &addr) != .NONE || linux.listen(fd, 64) != .NONE { linux.close(fd); linux.close(lfd); return {}, fmt.tprintf("%s cannot be listened on", path) }
 	posix.chmod(strings.clone_to_cstring(path, context.temp_allocator), {.IRUSR, .IWUSR})
-	return {fd = fd, lock = lfd, path = strings.clone(path)}, true
+	return {fd = fd, lock = lfd, path = strings.clone(path)}, ""
 }
 
 // The next client, once the system says it is this account's. False: the listener was closed.

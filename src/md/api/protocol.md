@@ -37,9 +37,12 @@ payload.
   given to the server (theme.set) so that the answers match what the person sees.
 - **Snapshots need the same libghostty-vt.** Its snapshot format has no stability promise. The hello carries the commit;
   a client of another one gets the screen as VT text (the formatter's VT output) instead.
+- **Groups.** A session may carry a group, the program whose session it is (Tower's: "tower"). `session.list` filters
+  by group and folder; the window shows every group's sessions ([../infrastructure/tower.md](../infrastructure/tower.md)).
 - **Security.** Local only: a Unix socket in a 0700 folder with the peer's uid checked, or a named pipe whose descriptor
   grants the owner alone and refuses remote clients. Another machine is reached through SSH: `ssh host ardoise server
-  --stdio` bridges to that machine's own server, and the identity is the SSH login. No TCP, no password of the product.
+  --stdio` bridges to that machine's own server (`ssh_connect`, shared by the window and Tower), and the identity is the
+  SSH login. No TCP, no password of the product.
 
 ## Refused
 

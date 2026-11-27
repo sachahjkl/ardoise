@@ -8,7 +8,7 @@ platform_runtime_dir :: proc(name: string, allocator := context.allocator) -> st
 platform_stdio_link :: proc() -> ^Link { return nil }
 connect :: proc(dir: string) -> (l: ^Link, ok: bool) { return }
 Listener :: struct {}
-listen :: proc(dir: string) -> (ls: Listener, ok: bool) { return }
+listen :: proc(dir: string) -> (ls: Listener, why: string) { return {}, "no server on this system yet" }
 accept :: proc(ls: ^Listener) -> (l: ^Link, ok: bool) { return }
 listen_close :: proc(ls: ^Listener) {}
 detach_session :: proc() {}

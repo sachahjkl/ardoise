@@ -8,7 +8,6 @@ package ardoise
 import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
-import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -186,7 +185,7 @@ conn_run :: proc(c: ^Conn) {
 		if c.remote == "" {
 			cl, why = ss.client_connect(ss.runtime_dir(APP_NAME, context.temp_allocator), conn_hello(), conn_hooks(c), server_command())
 		} else {
-			cl, why = remote_connect(c, conn_hello(), conn_hooks(c))
+			cl, why = ss.ssh_connect(c.remote, APP_NAME, conn_hello(), conn_hooks(c))
 		}
 		if cl == nil {
 			if strings.contains(why, "update") {
@@ -306,56 +305,4 @@ conn_preattach :: proc(c: ^Conn, m: ^Model) {
 	ids := make([dynamic]u32, context.temp_allocator)
 	node_panes_m(t.layout, &ids)
 	for id in ids { pane_view_attach(c, id, c.estimate) }
-}
-
-////////////////////////////////
-// Another computer: ssh host ardoise server --stdio
-
-// A link over the standard input and output of `ssh -T host ardoise server --stdio` (the remote's own server, started
-// there if none runs: its bridge does it). The identity is the SSH login: no password of ardoise's.
-@(private = "file")
-remote_connect :: proc(c: ^Conn, hello: ss.Hello, hooks: ss.Client_Hooks) -> (cl: ^ss.Client, why: string) {
-	host := strings.trim_prefix(c.remote, "ssh://")
-	host = strings.trim_suffix(host, "/")
-	in_r, in_w, err1 := process.pipe()
-	if err1 != nil { return nil, "no pipe" }
-	out_r, out_w, err2 := process.pipe()
-	if err2 != nil { os.close(in_r); os.close(in_w); return nil, "no pipe" }
-	p, err := process.start({command = {"ssh", "-T", "-o", "BatchMode=yes", host, "ardoise", "server", "--stdio"}, stdin = in_r, stdout = out_w})
-	os.close(in_r)
-	os.close(out_w)
-	if err != nil { os.close(in_w); os.close(out_r); return nil, "ssh did not start" }
-	thread.run_with_poly_data(p, proc(p: os.Process) { _, _ = os.process_wait(p) })
-	return ss.client_over(file_link(out_r, in_w), hello, hooks)
-}
-
-@(private = "file")
-File_Link :: struct { using link: ss.Link, r, w: ^os.File }
-
-@(private = "file")
-file_link :: proc(r, w: ^os.File) -> ^ss.Link {
-	l := new(File_Link, runtime.heap_allocator())
-	l.r, l.w = r, w
-	l.read = proc(l: ^ss.Link, buf: []u8) -> (int, bool) {
-		f := (^File_Link)(l)
-		n, err := os.read(f.r, buf)
-		return n, err == nil && n > 0
-	}
-	l.write = proc(l: ^ss.Link, data: []u8) -> bool {
-		f := (^File_Link)(l)
-		_, err := os.write(f.w, data)
-		return err == nil
-	}
-	l.close = proc(l: ^ss.Link) {
-		f := (^File_Link)(l)
-		os.close(f.w)
-		f.w = nil
-	}
-	l.free = proc(l: ^ss.Link) {
-		f := (^File_Link)(l)
-		os.close(f.r)
-		if f.w != nil { os.close(f.w) }
-		free(f, runtime.heap_allocator())
-	}
-	return l
 }

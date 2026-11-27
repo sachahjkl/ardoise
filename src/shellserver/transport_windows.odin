@@ -105,13 +105,14 @@ pipe_make :: proc(ls: ^Listener, first: bool) -> win.HANDLE {
 		255 /* PIPE_UNLIMITED_INSTANCES */, 1 << 20, 1 << 20, 0, &sa)
 }
 
-listen :: proc(dir: string) -> (ls: Listener, ok: bool) {
+listen :: proc(dir: string) -> (ls: Listener, why: string) {
 	ls.name = strings.clone(pipe_name(dir))
 	// (owner rights only: the account that runs the server, no one else, not even to read)
-	if !ConvertStringSecurityDescriptorToSecurityDescriptorW(win.utf8_to_wstring("D:P(A;;GA;;;OW)"), 1, &ls.sd, nil) { return }
+	if !ConvertStringSecurityDescriptorToSecurityDescriptorW(win.utf8_to_wstring("D:P(A;;GA;;;OW)"), 1, &ls.sd, nil) { return {}, "no security descriptor" }
 	ls.first = pipe_make(&ls, true)
-	if ls.first == win.INVALID_HANDLE_VALUE { return }
-	return ls, true
+	// (FILE_FLAG_FIRST_PIPE_INSTANCE: the name taken means another server holds it)
+	if ls.first == win.INVALID_HANDLE_VALUE { return {}, Listen_Held }
+	return ls, ""
 }
 
 accept :: proc(ls: ^Listener) -> (l: ^Link, ok: bool) {

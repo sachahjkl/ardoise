@@ -36,6 +36,7 @@ USAGE :: `ardoise: a terminal that keeps your shells alive
   ardoise kill <session>        a session's panes hung up
   ardoise attach [ssh://user@host]   a window on another computer's sessions
   ardoise api list | describe <method> | call <method> [json]   the server's API
+  --host ssh://user@host        (with the verbs above) another computer's server, over ssh
   ardoise events                the server's events, one JSON line each
   ardoise server [--stdio]      the server (--stdio: this machine's server on the standard input and output, for ssh)
   ardoise --setup | --install | --uninstall | --status   the install

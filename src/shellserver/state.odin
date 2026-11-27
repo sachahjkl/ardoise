@@ -24,7 +24,7 @@ state_save :: proc(s: ^Server) {
 		if si > 0 { strings.write_byte(&b, ',') }
 		active := 0
 		for t, i in sess.tabs { if t.id == sess.active { active = i } }
-		fmt.sbprintf(&b, `{{"name":%s,"dir":%s,"active":%d,"tabs":[`, json_quote(sess.name), json_quote(sess.dir), active)
+		fmt.sbprintf(&b, `{{"name":%s,"dir":%s,"group":%s,"active":%d,"tabs":[`, json_quote(sess.name), json_quote(sess.dir), json_quote(sess.group), active)
 		for t, ti in sess.tabs {
 			if ti > 0 { strings.write_byte(&b, ',') }
 			ids := make([dynamic]u32, context.temp_allocator)
@@ -90,6 +90,7 @@ state_load :: proc(s: ^Server) {
 		sess.id = next_id(s)
 		sess.name = strings.clone(field_text(sv, "name"))
 		sess.dir = strings.clone(field_text(sv, "dir"))
+		sess.group = strings.clone(field_text(sv, "group"))
 		tabs, _ := field(sv, "tabs").(json.Array)
 		active := int(field_int(sv, "active"))
 		for tv, ti in tabs {

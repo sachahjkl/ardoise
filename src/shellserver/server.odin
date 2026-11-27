@@ -86,6 +86,7 @@ STATE_FILE :: "state.json"
 // Runs the server until it is stopped (server.stop, the idle end). False: it could not listen (another server holds the
 // folder: `already` says so).
 serve :: proc(o: Server_Options) -> (ok: bool, already: bool) {
+	// (a folder unusable is said on the standard error: the server has no window, and its starter only sees no answer)
 	vt.png_decoder_install()   // (kitty images sent as PNG: stored by the panes' terminals, carried by snapshots)
 	s := new(Server)
 	s.opts = o
@@ -93,8 +94,13 @@ serve :: proc(o: Server_Options) -> (ok: bool, already: bool) {
 	s.panes = make(map[u32]^Pane)
 	s.started = time.tick_now()
 	s.empty_since = time.tick_now()
-	ls, listening := listen(o.dir)
-	if !listening { free(s); return false, true }
+	ls, why := listen(o.dir)
+	if why != "" {
+		free(s)
+		if why == Listen_Held { return false, true }
+		fmt.eprintfln("%s server: %s", o.program, why)
+		return false, false
+	}
 	s.listener = ls
 	sync.lock(&s.lock)
 	if o.restore { state_load(s) }

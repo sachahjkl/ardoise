@@ -29,6 +29,7 @@ Session :: struct {
 	id:     u32,
 	name:   string,
 	dir:    string,   // where its new panes start, unless a pane says another folder
+	group:  string,   // the program whose sessions these are ("": the person's; Tower's per project: "tower")
 	tabs:   [dynamic]^Tab,
 	active: u32,      // the tab shown
 }
@@ -165,6 +166,7 @@ session_free :: proc(s: ^Session) {
 	delete(s.tabs)
 	delete(s.name)
 	delete(s.dir)
+	delete(s.group)
 	free(s)
 }
 

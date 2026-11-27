@@ -61,6 +61,7 @@ line. This folder follows <https://srcmd.org>: it records why the code has its s
 
 - [api/protocol.md](api/protocol.md): the frames between a server and its clients, why JSON and binary, the queues, the
   size, the snapshots, security
+- [infrastructure/tower.md](infrastructure/tower.md): Tower's terminals on the shared server, call by call
 - [features/attach.md](features/attach.md): the window as a client: its threads, the wake, the early attach, the size
 - [data/sessions.md](data/sessions.md): sessions, tabs and panes, the spare shell, the state file
 - [features/resume.md](features/resume.md): OSC 7577, the tokens, the checks, the trust rules

@@ -18,14 +18,21 @@ cli_main :: proc(args: []string) -> cli.Exit {
 	verb := args[0]
 	rest := args[1:]
 	as_json := false
+	host := ""
 	kept := make([dynamic]string, context.temp_allocator)
-	for a in rest { if a == "--json" { as_json = true } else { append(&kept, a) } }
-	rest = kept[:]
-	start := []string{process.executable_path(context.temp_allocator), "server"}
-	if verb == "events" {
-		return cli_events(start)
+	for i := 0; i < len(rest); i += 1 {
+		switch {
+		case rest[i] == "--json":                        as_json = true
+		case rest[i] == "--host" && i + 1 < len(rest):   i += 1; host = rest[i]
+		case strings.has_prefix(rest[i], "--host="):     host = rest[i][len("--host="):]
+		case:                                            append(&kept, rest[i])
+		}
 	}
-	c, why := ss.client_connect(ss.runtime_dir(APP_NAME, context.temp_allocator), {client = "cli", program = APP_NAME, version = APP_VERSION, vt = VT_COMMIT}, {}, start)
+	rest = kept[:]
+	if verb == "events" {
+		return cli_events(host)
+	}
+	c, why := cli_connect(host, {})
 	if c == nil { fmt.eprintfln("ardoise %s: %s", verb, why); return .Failed }
 	defer ss.client_destroy(c)
 	call :: proc(c: ^ss.Client, method, params: string, bound := 30 * time.Second) -> (json.Value, bool) {
@@ -148,9 +155,17 @@ json_text_of :: proc(v: json.Value) -> string {
 
 // `ardoise events`: every event of the server, a JSON line each, until it ends or the link does.
 @(private = "file")
-cli_events :: proc(start: []string) -> cli.Exit {
+// This computer's server (started when none runs), or another's over ssh with --host ssh://user@host.
+cli_connect :: proc(host: string, hooks: ss.Client_Hooks) -> (^ss.Client, string) {
+	hello := ss.Hello{client = "cli", program = APP_NAME, version = APP_VERSION, vt = VT_COMMIT}
+	if host != "" { return ss.ssh_connect(host, APP_NAME, hello, hooks) }
+	start := []string{process.executable_path(context.temp_allocator), "server"}
+	return ss.client_connect(ss.runtime_dir(APP_NAME, context.temp_allocator), hello, hooks, start)
+}
+
+cli_events :: proc(host: string) -> cli.Exit {
 	hooks := ss.Client_Hooks{event = proc(user: rawptr, event: string) { fmt.println(event) }}
-	c, why := ss.client_connect(ss.runtime_dir(APP_NAME, context.temp_allocator), {client = "cli", program = APP_NAME, version = APP_VERSION, vt = VT_COMMIT}, hooks, start)
+	c, why := cli_connect(host, hooks)
 	if c == nil { fmt.eprintfln("ardoise events: %s", why); return .Failed }
 	defer ss.client_destroy(c)
 	ss.client_call_wait(c, "events.subscribe", "{}", 10 * time.Second, context.temp_allocator)

@@ -25,8 +25,8 @@ METHODS := [?]Method{
 	{"api.list", `{}`, "the methods", m_api_list},
 	{"api.describe", `{"method":{"type":"string"}}`, "a method's parameters and what it does", m_api_describe},
 	{"events.subscribe", `{}`, "the sessions' events come to this client (sessions, bell, notify, clipboard, exit)", m_subscribe},
-	{"session.list", `{}`, "the sessions, their tabs, their layouts and their panes", m_session_list},
-	{"session.new", `{"name":{"type":"string"},"dir":{"type":"string"},"command":{"type":"array","items":{"type":"string"}},"cols":{"type":"integer"},"rows":{"type":"integer"}}`, "a session, its first tab and pane", m_session_new},
+	{"session.list", `{"group":{"type":"string"},"dir":{"type":"string"}}`, "the sessions, their tabs, their layouts and their panes (with group or dir: those of that group or folder)", m_session_list},
+	{"session.new", `{"name":{"type":"string"},"dir":{"type":"string"},"group":{"type":"string"},"command":{"type":"array","items":{"type":"string"}},"cols":{"type":"integer"},"rows":{"type":"integer"}}`, "a session, its first tab and pane", m_session_new},
 	{"session.rename", `{"session":{"type":"integer"},"name":{"type":"string"}}`, "a session's name", m_session_rename},
 	{"session.kill", `{"session":{"type":"integer"}}`, "a session's panes hung up; it goes with them", m_session_kill},
 	{"session.select", `{"session":{"type":"integer"},"tab":{"type":"integer"}}`, "the tab a session shows", m_session_select},
@@ -74,12 +74,17 @@ sessions_event :: proc(s: ^Server) -> string {
 	return fmt.tprintf(`{{"event":"sessions","data":%s}}`, sessions_json(s))
 }
 
-sessions_json :: proc(s: ^Server) -> string {
+// (group, dir: "" every session; else those of that group, or of that folder)
+sessions_json :: proc(s: ^Server, group := "", dir := "") -> string {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, `{"sessions":[`)
-	for sess, si in s.sessions {
-		if si > 0 { strings.write_byte(&b, ',') }
-		fmt.sbprintf(&b, `{{"id":%d,"name":%s,"dir":%s,"active":%d,"tabs":[`, sess.id, json_quote(sess.name), json_quote(sess.dir), sess.active)
+	shown := 0
+	for sess in s.sessions {
+		if group != "" && sess.group != group { continue }
+		if dir != "" && sess.dir != dir { continue }
+		if shown > 0 { strings.write_byte(&b, ',') }
+		shown += 1
+		fmt.sbprintf(&b, `{{"id":%d,"name":%s,"dir":%s,"group":%s,"active":%d,"tabs":[`, sess.id, json_quote(sess.name), json_quote(sess.dir), json_quote(sess.group), sess.active)
 		for t, ti in sess.tabs {
 			if ti > 0 { strings.write_byte(&b, ',') }
 			fmt.sbprintf(&b, `{{"id":%d,"title":%s,"active":%d,"layout":`, t.id, json_quote(t.title), t.active)
@@ -238,14 +243,14 @@ m_session_list :: proc(c: ^Client_Conn, id: i64, params: json.Value) -> (string,
 	s := c.server
 	sync.lock(&s.lock)
 	defer sync.unlock(&s.lock)
-	return sessions_json(s), "", false
+	return sessions_json(s, field_text(params, "group"), field_text(params, "dir")), "", false
 }
 
 @(private = "file")
 sess_dir_of :: proc(dir: string, p: ^Pane) -> string { return dir != "" ? dir : p.dir }
 
 // A session with its first tab: in the person's home, or `dir`.
-session_add :: proc(s: ^Server, name, dir: string, command: []string, size: Size) -> (sess: ^Session, t: ^Tab, p: ^Pane) {
+session_add :: proc(s: ^Server, name, dir: string, command: []string, size: Size, group := "") -> (sess: ^Session, t: ^Tab, p: ^Pane) {
 	p = pane_start(s, dir, command, size)
 	if p == nil { return }
 	sess = new(Session)
@@ -261,6 +266,7 @@ session_add :: proc(s: ^Server, name, dir: string, command: []string, size: Size
 		if same > 0 { n = fmt.tprintf("%s %d", n, same + 1) }
 	}
 	sess.name = strings.clone(n)
+	sess.group = strings.clone(group)
 	sess.dir = strings.clone(dir != "" ? dir : p.dir)
 	t = new(Tab)
 	t.id = next_id(s)
@@ -278,7 +284,7 @@ m_session_new :: proc(c: ^Client_Conn, id: i64, params: json.Value) -> (string, 
 	s := c.server
 	sync.lock(&s.lock)
 	defer sync.unlock(&s.lock)
-	sess, t, p := session_add(s, field_text(params, "name"), field_text(params, "dir"), field_strings(params, "command"), size_param(params))
+	sess, t, p := session_add(s, field_text(params, "name"), field_text(params, "dir"), field_strings(params, "command"), size_param(params), field_text(params, "group"))
 	if p == nil { return "", "the shell did not start", false }
 	return ids_json(sess.id, t.id, p.id), "", false
 }

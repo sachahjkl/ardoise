@@ -46,6 +46,8 @@ sessions_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pal
 			tabs := len(s.tabs)
 			detail := fmt.tprintf(i18n.tr("%d tabs · %s"), tabs, s.dir)
 			if tabs == 1 { detail = fmt.tprintf(i18n.tr("1 tab · %s"), s.dir) }
+			// (another program's session, Tower's: its name says whose)
+			if s.group != "" { detail = fmt.tprintf("%s · %s", s.group, detail) }
 			if s.host != "" { detail = fmt.tprintf("%s · %s", s.host, detail) }
 			append(&items, ui.palette_item_clone({id = fmt.tprintf("%d", s.id), title = s.name, detail = detail, icon = lucide.LAYERS_2, act = fmt.tprintf("session:%d", s.id)}, al))
 		}

@@ -10,6 +10,9 @@ import "core:strings"
 
 RUNTIME_ENV :: "ARDOISE_RUNTIME_DIR"
 
+// What listen says when another server holds the folder: that server serves.
+Listen_Held :: "another server holds the folder"
+
 // The folder of the personal server (its socket, its lock), made if it is missing, the account's alone. `name`: the
 // program's ("ardoise").
 runtime_dir :: proc(name: string, allocator := context.allocator) -> string {

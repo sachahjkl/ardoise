@@ -40,6 +40,7 @@ Tab_M :: struct {
 Session_M :: struct {
 	id:     u32,
 	name, dir: string,
+	group:  string,   // the program whose session it is ("": the person's; "tower")
 	active: u32,
 	tabs:   []Tab_M,
 	host:   string,   // the computer it lives on ("": this one)
@@ -62,6 +63,7 @@ model_parse :: proc(data: json.Value, host: string) -> ^Model {
 		s := &out[i]
 		s.id, s.active = u32(json_int(sv, "id")), u32(json_int(sv, "active"))
 		s.name, s.dir = strings.clone(json_text(sv, "name")), strings.clone(json_text(sv, "dir"))
+		s.group = strings.clone(json_text(sv, "group"))
 		s.host = strings.clone(host)
 		tabs, _ := json_field(sv, "tabs").(json.Array)
 		s.tabs = make([]Tab_M, len(tabs))
