@@ -1412,7 +1412,16 @@ Clipboard_Write_Reply :: struct {
 	result: Clipboard_Write_Result,
 	remember: bool,
 }
-Clipboard_Write :: distinct rawptr
+Clipboard_Write :: struct {
+	location: Clipboard_Location,
+	contents: ^Clipboard_Content,
+	contents_len: uint,
+	name: String,
+	granted: bool,
+	can_remember: bool,
+	ctx: rawptr,
+	reply: Clipboard_Write_Reply_Fn,
+}
 Clipboard_Write_Reply_Fn :: #type proc "c" (write: ^Clipboard_Write, reply: ^Clipboard_Write_Reply)
 Terminal_Clipboard_Write_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr, write: ^Clipboard_Write)
 Clipboard_Read_Result :: distinct i32
@@ -1425,7 +1434,17 @@ Clipboard_Read_Reply :: struct {
 	available_len: uint,
 	remember: bool,
 }
-Clipboard_Read :: distinct rawptr
+Clipboard_Read :: struct {
+	location: Clipboard_Location,
+	mimes: ^String,
+	mimes_len: uint,
+	list: bool,
+	name: String,
+	granted: bool,
+	can_remember: bool,
+	ctx: rawptr,
+	reply: Clipboard_Read_Reply_Fn,
+}
 Clipboard_Read_Reply_Fn :: #type proc "c" (read: ^Clipboard_Read, reply: ^Clipboard_Read_Reply)
 Terminal_Clipboard_Read_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr, read: ^Clipboard_Read)
 Terminal_Desktop_Notification :: struct {
@@ -1766,7 +1785,9 @@ LAYOUTS := [?]Layout{
 	{"GhosttyTerminalUnknownSequence", Terminal_Unknown_Sequence},
 	{"GhosttyClipboardContent", Clipboard_Content},
 	{"GhosttyClipboardWriteReply", Clipboard_Write_Reply},
+	{"GhosttyClipboardWrite", Clipboard_Write},
 	{"GhosttyClipboardReadReply", Clipboard_Read_Reply},
+	{"GhosttyClipboardRead", Clipboard_Read},
 	{"GhosttyTerminalDesktopNotification", Terminal_Desktop_Notification},
 	{"GhosttyTerminalProgressReport", Terminal_Progress_Report},
 	{"GhosttyTerminalProgramStatus", Terminal_Program_Status},

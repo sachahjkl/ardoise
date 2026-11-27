@@ -1,0 +1,43 @@
+# The terminal view (termview, gt:term's next version)
+
+`src/termview` is the toolkit's `gt:term` (a grid of cells as a widget, rows as pictures keyed by their content:
+[term-rows.md](../../../ext/gui_toolkit/src/md/features/term-rows.md)) grown to what a terminal of today draws, and
+`vt_screen.odin`, the standard source over `gt:vt`. It replaces gt:term when it moves; Tower then drops its own source
+(`terminal.odin`, 1339 lines) for `vt_screen`.
+
+## What it adds to gt:term
+
+- **Styled underlines** (SGR 4:1 to 4:5): single, double, curly (a wave of one period per cell), dotted, dashed, each in
+  its own colour (SGR 58); overline. Italic faces (`Style.font_italic`, `font_bold_italic`).
+- **Wide graphemes**: a run of its own over two columns, centered on them whatever the fallback face's advance; the
+  cursor on it is two cells wide.
+- **Hyperlinks** (OSC 8): cells keep a link id; the link under the pointer is underlined over the rows, never recorded
+  in them (a pointer that moves would record rows at each step). Ctrl and a click: `Outcome.Open_Link`.
+- **Fine scroll**: the rows move by pixels (`View.fine`, within a row); a whole row moves the source's rows. The source
+  gives one row above the grid (libghostty's overscan), which the fine scroll shows. At the top and at the bottom of the
+  scrollback the fine scroll is none.
+- **The cursor**: hollow when asked (`CURSOR_STYLE_BLOCK_HOLLOW`) and without the keyboard; it blinks when the program
+  asks and the style allows, a frame woken at each half period and none otherwise; it is shown at once when it moves.
+- **Synchronized output** (mode 2026): the source says `Picture.held`; the last picture stays, at most `HOLD_MOST_MS`.
+- **Keys**: a key's text goes through the source's encoder with the key that typed it, so that the kitty keyboard
+  protocol (every key as an escape code, releases) is the encoder's to say. Focus events (mode 1004). Double click: a
+  word; triple click: a line (the emulation's own word and line rules).
+- **A fixed size** (`View.fixed`): a pane shared with a smaller client keeps its size; the grid is drawn at the top left,
+  the rest is the background.
+- `View.direct`: rows drawn without pictures, for a first frame drawn by the processor (the toolkit's cpu-first work).
+
+## vt_screen: the threads
+
+- The writing thread (the server's stream reader, a test) calls `screen_feed`: the lock is taken for each slice of 64 KiB
+  of parse, never longer, and `changed` is set.
+- The interface takes the screen in `picture`: `render_state_begin_update` under the lock, `end_update` after it; the
+  rows are read from the render state, which is the interface's own, without the lock.
+- The effects of the program (vt.Effects) run on the writing thread, under the lock: the owner posts what they say.
+  The render hold is the screen's own, passed on to the owner.
+
+## Tests
+
+`termview_test.odin`: the styles reach the rows (bold, italic, curly and double underlines with their colour, a wide
+grapheme); an echo builds one row, a frame at rest none; 100 MiB written in 1600 feeds cost one read of at most the
+visible rows; the fine scroll in pixels and its ends; a hyperlink found under its cells; a word selected; the kitty
+keyboard protocol; in a headless session, an echo records one row's picture and a frame at rest none.

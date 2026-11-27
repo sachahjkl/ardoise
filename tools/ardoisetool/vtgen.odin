@@ -161,8 +161,10 @@ vt_statements :: proc(text: string) -> []string {
 		case '}':
 			depth -= 1
 			// (an inline function's body ends its statement: no semicolon follows it)
-			if depth == 0 && !strings.has_prefix(strings.trim_space(text[from:i]), "typedef") {
-				from = i + 1
+			if depth == 0 {
+				st := strings.trim_space(text[from:i])
+				brace := strings.index_byte(st, '{')
+				if !strings.has_prefix(st, "typedef") && brace > 0 && strings.contains_rune(st[:brace], ')') { from = i + 1 }
 			}
 		case ';':
 			if depth == 0 {
@@ -206,6 +208,24 @@ vt_add :: proc(api: ^Vt_Api, d: Vt_Decl) {
 }
 
 @(private = "file")
+vt_record :: proc(api: ^Vt_Api, kind: Vt_Kind, name, inner: string) -> Vt_Decl {
+	d := Vt_Decl{kind = kind, c = name, fields = make([dynamic]Vt_Field, context.temp_allocator)}
+	for line in strings.split(inner, ";", context.temp_allocator) {
+		l := strings.trim_space(line)
+		if l == "" { continue }
+		// ("uint16_t x, y": one type, several names)
+		parts := strings.split(l, ",", context.temp_allocator)
+		first := vt_field(parts[0])
+		append(&d.fields, first)
+		for extra in parts[1:] {
+			e := vt_field(strings.concatenate({"int ", strings.trim_space(extra)}, context.temp_allocator))
+			append(&d.fields, Vt_Field{ctype = first.ctype, name = e.name, count = e.count})
+		}
+	}
+	return d
+}
+
+@(private = "file")
 vt_params :: proc(list: string) -> [dynamic]Vt_Field {
 	out := make([dynamic]Vt_Field, context.temp_allocator)
 	for p in strings.split(list, ",", context.temp_allocator) {
@@ -233,6 +253,16 @@ vt_read :: proc(api: ^Vt_Api, source: string) {
 			append(&api.calls, Vt_Call{name = head.name, ret = head.ctype, params = vt_params(decl[open + 1:close])})
 			continue
 		}
+		// (a struct defined apart from its typedef: "typedef struct X X;" first, "struct X { ... };" later)
+		if strings.has_prefix(st, "struct ") && strings.contains_rune(st, '{') && !strings.has_suffix(strings.trim_space(st), ")") {
+			open := strings.index_byte(st, '{')
+			name := strings.trim_space(st[len("struct "):open])
+			if at, known := api.by_name[name]; known && api.decls[at].kind == .Opaque {
+				d := vt_record(api, .Struct, name, st[open + 1:strings.last_index_byte(st, '}')])
+				api.decls[at] = d
+			}
+			continue
+		}
 		if !strings.has_prefix(st, "typedef ") { continue }
 		body := strings.trim_space(st[len("typedef "):])
 		if open := strings.index_byte(body, '{'); open >= 0 {
@@ -258,20 +288,7 @@ vt_read :: proc(api: ^Vt_Api, source: string) {
 					next += 1
 				}
 			case strings.has_prefix(body, "struct"), strings.has_prefix(body, "union"):
-				d := Vt_Decl{kind = strings.has_prefix(body, "union") ? .Union : .Struct, c = name, fields = make([dynamic]Vt_Field, context.temp_allocator)}
-				for line in strings.split(inner, ";", context.temp_allocator) {
-					l := strings.trim_space(line)
-					if l == "" { continue }
-					// ("uint16_t x, y": one type, several names)
-					parts := strings.split(l, ",", context.temp_allocator)
-					first := vt_field(parts[0])
-					append(&d.fields, first)
-					for extra in parts[1:] {
-						e := vt_field(strings.concatenate({"int ", strings.trim_space(extra)}, context.temp_allocator))
-						append(&d.fields, Vt_Field{ctype = first.ctype, name = e.name, count = e.count})
-					}
-				}
-				vt_add(api, d)
+				vt_add(api, vt_record(api, strings.has_prefix(body, "union") ? .Union : .Struct, name, inner))
 			}
 			continue
 		}
