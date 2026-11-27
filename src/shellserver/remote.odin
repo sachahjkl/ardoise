@@ -1,10 +1,11 @@
 package shellserver
 
 // Another computer's server, over SSH: `ssh -T [-p port] user@host <program> server --stdio` bridges to that machine's
-// own server (started there if none runs). The identity is the SSH login: no password of the product. ardoise's window
+// own server (started there if none runs; the program found on its PATH or in ~/.local/bin). The identity is the SSH login: no password of the product. ardoise's window
 // and Tower reach a distant server the same way.
 
 import "base:runtime"
+import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:thread"
@@ -45,7 +46,9 @@ ssh_connect :: proc(target, program: string, hello: Hello, hooks: Client_Hooks) 
 	command := make([dynamic]string, context.temp_allocator)
 	append(&command, "ssh", "-T", "-o", "BatchMode=yes")
 	if port != "" { append(&command, "-p", port) }
-	append(&command, "--", host, program, "server", "--stdio")
+	// (a command ssh hands to the remote account's shell: a non-interactive one often lacks ~/.local/bin, where the
+	// install puts the program. The form VAR=value command is read alike by sh, bash, zsh and fish)
+	append(&command, "--", host, fmt.tprintf(`PATH="$HOME/.local/bin:$PATH" exec %s server --stdio`, program))
 	in_r, in_w, err1 := os.pipe()
 	if err1 != nil { return nil, "no pipe" }
 	out_r, out_w, err2 := os.pipe()

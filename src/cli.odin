@@ -93,7 +93,12 @@ cli_main :: proc(args: []string) -> cli.Exit {
 		v, ok_ := call(c, "pane.run", params, wait ? 0 : 30 * time.Second)
 		if !ok_ { return .Failed }
 		if as_json { fmt.println(json_text_of(v)); return .Done }
-		if capture { fmt.print(json_text(v, "output")) }
+		if capture {
+			// (the screen's text ends at its last character: the line's end a shell expects after it)
+			out := json_text(v, "output")
+			fmt.print(out)
+			if out != "" && !strings.has_suffix(out, "\n") { fmt.println() }
+		}
 		if wait {
 			code := json_int(v, "exit_code")
 			return code == 0 ? .Done : cli.Exit(clamp(code, 1, 255))
