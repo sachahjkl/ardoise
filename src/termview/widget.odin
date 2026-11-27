@@ -23,13 +23,16 @@ build :: proc(v: ^View, style: Style, take_focus := false, zoom_key := "") -> (b
 	b = ui.build_box({.Clickable, .Focusable, .Clip, .View_Scroll_Y, .View_Clamp_Y}, "###term_box")
 	sig = ui.signal(b)
 	if sig.pressed || take_focus { ui.set_focus(b.key) }
+	// (a box new in this frame has no layout yet: a size read from it would be none, and a program told a grid of two
+	// columns redraws for it. The grid keeps its size until its box was laid out once)
+	laid := b.key == v.box
 	v.box, v.rect = b.key, b.rect
 	focused := ui.focus_key() == b.key
 	if focused != v.focused { v.blink_ms = ui.now_ms() }
 	v.focused = focused
 	focus_tell(v)
 	metrics_set(v)
-	fit(v, b.rect)
+	if laid { fit(v, b.rect) }
 	v.origin = grid_origin(v, b.rect)
 	scroll_sync(v, b)
 	// a selection's drag near or past the top or the bottom scrolls the scrollback, and reaches the rows that come
@@ -199,6 +202,8 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		}
 	}
 	draw_cursor(v, dc, {origin.x, origin.y + v.fine})
+	// (toward the page's own colour: dark on a dark page, pale on a light one)
+	if st.dim > 0 { draw.rect(dc, b.rect, {st.background.r, st.background.g, st.background.b, st.dim}) }
 }
 
 // The hyperlink under the pointer, underlined in every row it is in: drawn over the rows, never recorded in them (a

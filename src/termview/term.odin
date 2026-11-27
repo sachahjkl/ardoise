@@ -167,6 +167,7 @@ Style :: struct {
 	cursor_alpha: f32,   // the alpha of a block cursor
 	blink:        bool,  // the cursor blinks when the program asks for it
 	line_height:  f32,   // times the face's own (0: 1)
+	dim:          f32,   // the grid darkened by this much (a pane without the keyboard: 0 none)
 }
 
 // A grid's cells as last laid out: its face's size (the style's times the zoom) and what follows from it.

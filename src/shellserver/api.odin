@@ -34,7 +34,7 @@ METHODS := [?]Method{
 	{"tab.move", `{"tab":{"type":"integer"},"index":{"type":"integer"}}`, "a tab's place in its session", m_tab_move},
 	{"tab.close", `{"tab":{"type":"integer"}}`, "a tab's panes hung up", m_tab_close},
 	{"pane.split", `{"pane":{"type":"integer"},"axis":{"enum":["right","down"]},"ratio":{"type":"number"},"dir":{"type":"string"},"command":{"type":"array","items":{"type":"string"}}}`, "a pane beside another, in its folder", m_pane_split},
-	{"pane.ratio", `{"pane":{"type":"integer"},"ratio":{"type":"number"}}`, "the share of the split a pane is the first of", m_pane_ratio},
+	{"pane.ratio", `{"tab":{"type":"integer"},"path":{"type":"string"},"ratio":{"type":"number"}}`, "the first part's share of a split, the split by its path from the layout's root (\"\": the root, \"ab\": its first part's second)", m_pane_ratio},
 	{"pane.focus", `{"pane":{"type":"integer"}}`, "the pane with the keyboard in its tab, its tab shown", m_pane_focus},
 	{"pane.close", `{"pane":{"type":"integer"}}`, "a pane's program hung up", m_pane_close},
 	{"pane.attach", `{"pane":{"type":"integer"},"cols":{"type":"integer"},"rows":{"type":"integer"},"cell_w":{"type":"integer"},"cell_h":{"type":"integer"},"from":{"type":"integer"}}`, "a pane's stream to this client: its snapshot (or its bytes from `from`), then its output", m_pane_attach},
@@ -240,14 +240,25 @@ m_session_list :: proc(c: ^Client_Conn, id: i64, params: json.Value) -> (string,
 	return sessions_json(s), "", false
 }
 
+@(private = "file")
+sess_dir_of :: proc(dir: string, p: ^Pane) -> string { return dir != "" ? dir : p.dir }
+
 // A session with its first tab: in the person's home, or `dir`.
 session_add :: proc(s: ^Server, name, dir: string, command: []string, size: Size) -> (sess: ^Session, t: ^Tab, p: ^Pane) {
 	p = pane_start(s, dir, command, size)
 	if p == nil { return }
 	sess = new(Session)
 	sess.id = next_id(s)
+	// (no name given: its folder's, the last part of it; two of one folder: a number after the second)
 	n := name
-	if n == "" { n = fmt.tprintf("%d", len(s.sessions) + 1) }
+	if n == "" {
+		folder := strings.trim_right(sess_dir_of(dir, p), "/\\")
+		n = folder[strings.last_index_any(folder, "/\\") + 1:]
+		if n == "" { n = "~" }
+		same := 0
+		for x in s.sessions { if x.name == n || strings.has_prefix(x.name, strings.concatenate({n, " "}, context.temp_allocator)) { same += 1 } }
+		if same > 0 { n = fmt.tprintf("%s %d", n, same + 1) }
+	}
 	sess.name = strings.clone(n)
 	sess.dir = strings.clone(dir != "" ? dir : p.dir)
 	t = new(Tab)
@@ -405,16 +416,21 @@ m_pane_ratio :: proc(c: ^Client_Conn, id: i64, params: json.Value) -> (string, s
 	s := c.server
 	sync.lock(&s.lock)
 	defer sync.unlock(&s.lock)
-	_, t := tab_of_pane(s, u32(field_int(params, "pane")))
-	if t == nil { return "", "no such pane", false }
-	_, up := node_find(t.root, u32(field_int(params, "pane")))
-	if up == nil { return "", "the pane is not split", false }
+	_, t := tab_of(s, u32(field_int(params, "tab")))
+	if t == nil { return "", "no such tab", false }
+	// (the split by its path from the layout's root: "a" its first part, "b" its second)
+	n := t.root
+	for step in field_text(params, "path") {
+		if n == nil || n.a == nil { return "", "no such split", false }
+		n = step == 'a' ? n.a : n.b
+	}
+	if n == nil || n.a == nil { return "", "no such split", false }
 	r := f32(0.5)
 	#partial switch x in field(params, "ratio") {
 	case json.Float:   r = f32(x)
 	case json.Integer: r = f32(x)
 	}
-	up.ratio = clamp(r, 0.1, 0.9)
+	n.ratio = clamp(r, 0.1, 0.9)
 	changed(s)
 	return "", "", false
 }

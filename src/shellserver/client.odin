@@ -45,6 +45,7 @@ Client :: struct {
 	pending: map[i64]Pending,
 	reader:  ^thread.Thread,
 	closed:  bool,     // (atomic)
+	ended:   bool,     // (atomic) the reader ended: the link is gone
 	server_version, server_vt: string,   // what its hello said (owned)
 }
 
@@ -165,6 +166,9 @@ client_call_wait :: proc(c: ^Client, method: string, params := "{}", bound := 10
 	return
 }
 
+// Whether the link ended (its reader stopped).
+client_ended :: proc(c: ^Client) -> bool { return sync.atomic_load(&c.ended) }
+
 // Bytes typed into a pane.
 client_input :: proc(c: ^Client, pane: u32, data: []u8) -> bool {
 	head: [4]u8
@@ -213,6 +217,7 @@ client_reader :: proc(c: ^Client) {
 	clear(&c.pending)
 	sync.unlock(&c.lock)
 	for p in left { pending_end(p, "", "the link ended") }
+	sync.atomic_store(&c.ended, true)
 	if !sync.atomic_load(&c.closed) && h.lost != nil { h.lost(h.user) }
 }
 

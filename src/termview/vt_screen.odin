@@ -123,6 +123,51 @@ screen_feed :: proc(s: ^Screen, data: []u8) {
 	sync.atomic_store(&s.changed, true)
 }
 
+// The screen replaced by a snapshot (the writing thread, in the order of its stream): ´native´, libghostty-vt's own
+// snapshot, decoded into a new terminal that takes the old one's place; else the screen as VT text, written into a
+// terminal reset to ´cols´ × ´rows´. The scrollback limit, the colours and the effects are this screen's again.
+// False: the snapshot does not decode (the screen is kept).
+screen_load :: proc(s: ^Screen, data: []u8, native: bool, cols, rows: int) -> bool {
+	if !native {
+		sync.lock(&s.lock)
+		vt.terminal_reset(s.term)
+		vt.terminal_resize(s.term, u16(cols), u16(rows), u32(s.cell.x), u32(s.cell.y))
+		vt.terminal_vt_write(s.term, raw_data(data), uint(len(data)))
+		sync.unlock(&s.lock)
+		s.cols, s.rows = cols, rows
+		sync.atomic_store(&s.changed, true)
+		return true
+	}
+	dec: vt.Snapshot_Decoder
+	if vt.snapshot_decoder_new_buf(nil, &dec, raw_data(data), uint(len(data))) != vt.SUCCESS { return false }
+	defer vt.snapshot_decoder_free(dec)
+	fresh: vt.Terminal
+	if vt.snapshot_decoder_decode(dec, &fresh) != vt.SUCCESS || fresh == nil { return false }
+	sync.lock(&s.lock)
+	defer sync.unlock(&s.lock)
+	// (the old terminal's options kept: its scrollback, its colours set by the theme)
+	lines: uint
+	if vt.terminal_get(s.term, vt.TERMINAL_DATA_SCROLLBACK_MAX_LINES, &lines) == vt.SUCCESS { vt.terminal_set(fresh, vt.TERMINAL_OPT_SCROLLBACK_MAX_LINES, &lines) }
+	for pair in ([?][2]vt.Terminal_Data{{vt.TERMINAL_DATA_COLOR_BACKGROUND_DEFAULT, vt.TERMINAL_OPT_COLOR_BACKGROUND}, {vt.TERMINAL_DATA_COLOR_FOREGROUND_DEFAULT, vt.TERMINAL_OPT_COLOR_FOREGROUND}, {vt.TERMINAL_DATA_COLOR_CURSOR_DEFAULT, vt.TERMINAL_OPT_COLOR_CURSOR}}) {
+		c: vt.Color_Rgb
+		if vt.terminal_get(s.term, pair[0], &c) == vt.SUCCESS { vt.terminal_set(fresh, vt.Terminal_Option(pair[1]), &c) }
+	}
+	pal: [256]vt.Color_Rgb
+	if vt.terminal_get(s.term, vt.TERMINAL_DATA_COLOR_PALETTE_DEFAULT, &pal) == vt.SUCCESS { vt.terminal_set(fresh, vt.TERMINAL_OPT_COLOR_PALETTE, &pal) }
+	vt.tracked_grid_ref_free(s.anchor)
+	s.anchor = nil
+	vt.formatter_free(s.formatter)
+	vt.terminal_free(s.term)
+	s.term = fresh
+	vt.formatter_terminal_new(nil, &s.formatter, s.term)
+	unwrap := true
+	vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap)
+	vt.effects_install(s.term, &s.effects)
+	s.cols, s.rows = cols, rows
+	sync.atomic_store(&s.changed, true)
+	return true
+}
+
 // The terminal at another size (the writing thread, in the order of its stream; a test).
 screen_resize :: proc(s: ^Screen, cols, rows: int, cell: [2]int) {
 	sync.lock(&s.lock)
@@ -145,6 +190,16 @@ screen_colors :: proc(s: ^Screen, background, foreground, cursor: u32, palette: 
 		for x, i in palette { p[i] = vt.rgb_of(x) }
 		vt.terminal_set(s.term, vt.TERMINAL_OPT_COLOR_PALETTE, &p)
 	}
+	sync.atomic_store(&s.changed, true)
+}
+
+// The rows shown moved to the previous (´by´ < 0) or next prompt the shell marked (OSC 133).
+screen_prompt_jump :: proc(s: ^Screen, by: int) {
+	how := vt.Terminal_Scroll_Viewport{tag = vt.TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT}
+	how.value.delta_prompt = by
+	sync.lock(&s.lock)
+	vt.terminal_scroll_viewport(s.term, how)
+	sync.unlock(&s.lock)
 	sync.atomic_store(&s.changed, true)
 }
 
