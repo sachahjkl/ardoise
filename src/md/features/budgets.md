@@ -1,0 +1,34 @@
+# Budgets: butter smooth, instant start
+
+The owner's two first requirements. Each budget has a measure and a test that guards it. The reference machine: an RTX
+4070 SUPER, a 2560×1440 screen at 180 Hz (a frame is 5.56 ms), a second 4K screen, Wayland. The CI runs the tests that
+count (structural, always on); the tests that time are opt-in (`-define:...=true`, an optimised build), run by
+`ardoisetool bench`.
+
+## Budgets
+
+| Requirement | Budget | Test |
+|---|---|---|
+| Cold start, no server: launch → window → shell → first glyphs | window ≤ 60 ms; first PTY bytes drawn ≤ 120 ms warm, ≤ 250 ms after a reboot; the shell's rc timed apart | `ARDOISE_START_TIMING` |
+| New window, server running | prompt ≤ 50 ms | same, with a server |
+| New tab or pane | prompt ≤ 1 frame after the key | the spare shell (structural) |
+| Key → photon (echo, terminal at rest) | median ≤ 8 ms, p95 ≤ 12 ms at 180 Hz; never worse than foot | `ARDOISE_LATENCY` |
+| Scroll at 180 Hz, a 4K grid (≈ 400×100 cells) | 0 frame lost of 2000; interface thread ≤ 2 ms per frame (p99) | `ARDOISE_SCROLL_TIMING` |
+| Throughput: `cat` of 1 GiB | ≥ 90 % of what a reader that only drains the PTY gets on the same machine; no interface frame over 5.56 ms during the flood; Ctrl+C visible in ≤ 2 frames | `ARDOISE_FLOOD_TIMING` |
+| Resize (drag the edge, 100 000 lines of history) | each frame ≤ 5.56 ms; never an empty area or stretched content | `ARDOISE_RESIZE_TIMING` |
+| Fine scroll (touchpad) | an offset in pixels, not lines | structural |
+
+The throughput budget is relative on purpose: the terminal must never be the bottleneck. The best terminals drain a
+Linux PTY at 1 GiB/s and more; a fixed figure would hide where the limit is.
+
+## Always on (counters, not times)
+
+- **No blocking call on the interface thread**: the PTY, the socket and files go through `base.blocking`, which fails
+  on that thread.
+- **Coalescing**: a flood of 100 MiB updates the render state at most once per simulated frame.
+- **Least damage**: an echoed key records one row; a frame at rest records none.
+- **Parallel start**: the trace of `--trace-start` shows the server asked before the first frame.
+
+## Measured
+
+Filled by `ardoisetool bench` on the reference machine; each row says the build and the date of its run.

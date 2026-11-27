@@ -1,0 +1,51 @@
+# Publishes site/ to GitHub Pages with the pages ardoisetool makes of it and of CHANGELOG.md (ardoisetool site build).
+# Pages use the "GitHub Actions" source (set once: gh api -X POST repos/sachahjkl/ardoise/pages -f build_type=workflow).
+name: Pages
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "site/**"
+      - "CHANGELOG.md"
+      - "tools/ardoisetool/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/configure-pages@v5
+      - uses: ./.github/actions/setup-odin-linux
+      - run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends webp   # (cwebp: the pictures in WebP, site build)
+      - run: |
+          mkdir -p build && odin build tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoisetool
+          build/ardoisetool site build site _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  # A job of its own: the list of a run's artifacts can be late, and a deployment in the step after the upload found none.
+  # It can also run again alone.
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

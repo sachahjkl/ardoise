@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ardoise: a whole folder of pictures at a glance, each one large and sharp</title>
+<meta name="description" content="A whole folder of pictures at a glance, each one large and sharp, its details beside it.">
+<link rel="icon" href="img/logo.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="#"><img src="img/logo.png" alt="" width="28" height="28"><span>Ardoise</span></a>
+  <button class="burger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav"><span></span></button>
+  <!-- site-nav -->
+</header>
+
+<main>
+  <section class="hero">
+    <img class="mark" src="img/logo.png" alt="Ardoise logo" width="112" height="112">
+    <h1>Ardoise</h1>
+    <p class="lead">A whole folder of pictures at a glance, each one large and sharp, its details beside it.</p>
+    <div class="actions">
+      <!-- download -->
+      <a class="btn" href="https://github.com/sachahjkl/ardoise">Source on GitHub</a>
+    </div>
+    <p class="small"><!-- download-others --> &nbsp;·&nbsp; With Nix: <code>nix profile add github:sachahjkl/ardoise</code> &nbsp;·&nbsp; MIT</p>
+  </section>
+
+  <figure class="shot wide">
+    <a class="frame" href="img/main.png"><img src="img/main.png" alt="Ardoise's window: a landscape at dusk, the folder's thumbnails under it, its details at the right" loading="lazy"></a>
+    <figcaption>A picture, its folder under it, its details beside it.</figcaption>
+  </figure>
+
+  <section id="features" class="grid">
+    <article class="card">
+      <h3>At once</h3>
+      <p>The pictures around the one shown are read ahead on threads of their own. The next one is there when you press
+        the key, in a folder of ten or of ten thousand, and the window never waits.</p>
+    </article>
+    <article class="card">
+      <h3>Down to the pixel</h3>
+      <p>The wheel zooms where the pointer is. 1 shows the pixels one to one, and closer they are drawn as squares. The
+        colour under the pointer is always a glance away.</p>
+    </article>
+    <article class="card">
+      <h3>The whole folder</h3>
+      <p>A strip of thumbnails under the picture, a grid of the whole folder, a picture by its name. By name with the
+        numbers in their order, by date, by size.</p>
+    </article>
+    <article class="card">
+      <h3>What the camera wrote</h3>
+      <p>The camera, the lens, the exposure, the date, the place, and a histogram. A photograph taken upright shows
+        upright.</p>
+    </article>
+    <article class="card">
+      <h3>Turn, trash, draw</h3>
+      <p>A JPEG turned keeps its pixels untouched. Delete sends a picture to the trash and Ctrl+Z puts it back. Draw
+        arrows, boxes and text on a copy.</p>
+    </article>
+    <article class="card">
+      <h3>Keyboard first</h3>
+      <p>Ctrl+K finds every command and setting; F1 lists the keys; every key can be changed.</p>
+    </article>
+  </section>
+
+  <!-- whats-new -->
+
+  <section class="gallery">
+    <figure class="shot"><a class="frame" href="img/grid.png"><img src="img/grid.png" alt="The folder's pictures as cards" loading="lazy"></a><figcaption>The folder as a grid</figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/details.png"><img src="img/details.png" alt="A harbour photographed upright, its camera, exposure, date and place" loading="lazy"></a><figcaption>What the camera wrote</figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/zoom.png"><img src="img/zoom.png" alt="A picture zoomed until its pixels are squares" loading="lazy"></a><figcaption>Down to the pixel</figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/palette.png"><img src="img/palette.png" alt="The command palette" loading="lazy"></a><figcaption>Every command at Ctrl+K</figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/settings.png"><img src="img/settings.png" alt="The settings" loading="lazy"></a><figcaption>The settings</figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/light.png"><img src="img/light.png" alt="Ardoise in its light theme" loading="lazy"></a><figcaption>Ardoise light</figcaption></figure>
+  </section>
+
+  <section id="download" class="download">
+    <h2>Download</h2>
+    <div class="cols">
+      <div class="well">
+        <h3>Linux</h3>
+        <p>One program for Linux x64, Wayland or X11, nothing beside it. It needs Vulkan and fontconfig.</p>
+        <code><a href="https://github.com/sachahjkl/ardoise/releases/download/v{{version}}/ardoise-{{version}}-linux-x64.tar.gz">ardoise-{{version}}-linux-x64.tar.gz</a></code>
+      </div>
+      <div class="well">
+        <h3>Nix</h3>
+        <p>The flake builds Ardoise from source with everything it needs:
+          <code>nix run github:sachahjkl/ardoise</code>, or add <code>packages.x86_64-linux.default</code> to your configuration.</p>
+        <code>nix profile add github:sachahjkl/ardoise</code>
+      </div>
+      <div class="well">
+        <h3>Windows</h3>
+        <p>One program for Windows 10 and 11 (x64), nothing beside it. Unzip it and start <code>ardoise.exe</code>.</p>
+        <code><a href="https://github.com/sachahjkl/ardoise/releases/download/v{{version}}/ardoise-{{version}}-windows-x64.zip">ardoise-{{version}}-windows-x64.zip</a></code>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- site-footer -->
+<script>
+  // the bar's menu on narrow screens: the button opens it, a link or a click elsewhere closes it
+  const bar = document.querySelector('.bar'), burger = bar.querySelector('.burger');
+  const shut = () => { bar.classList.remove('open'); burger.setAttribute('aria-expanded', 'false'); };
+  burger.addEventListener('click', e => { e.stopPropagation(); burger.setAttribute('aria-expanded', String(bar.classList.toggle('open'))); });
+  bar.querySelectorAll('nav a').forEach(a => a.addEventListener('click', shut));
+  document.addEventListener('click', e => { if (!bar.contains(e.target)) shut(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
+</script>
+<script src="gallery.js" defer></script>
+</body>
+</html>

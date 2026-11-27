@@ -1,0 +1,100 @@
+name: Release
+
+# A version tag vX.Y.Z (ardoisetool ship makes it) builds ardoise and publishes it: the Linux archive with its SHA-256,
+# the program alone and its update manifest signed by the secret UPDATE_SIGNING_KEY, on a GitHub release whose notes are
+# the changelog's section of that version. The tag must be APP_VERSION's (ardoisetool package checks). The Linux job
+# makes the release; the Windows job adds its archive.
+on:
+  push:
+    tags: ['v*']
+  # (by hand: the archive built and kept as an artifact, nothing published, to try the workflow on a branch)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # Built in Debian 12 (glibc 2.36): the archive starts on Debian 12, Ubuntu 22.04 and later.
+  release:
+    runs-on: ubuntu-24.04
+    container: debian:bookworm
+    timeout-minutes: 40
+    steps:
+      - name: git, curl, the GitHub CLI, Rust
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq git ca-certificates curl jq gh binutils xz-utils >/dev/null
+          git config --global --add safe.directory '*'
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable >/dev/null
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: ./.github/actions/setup-odin-linux
+
+      - name: Build and test
+        run: |
+          odin build tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoisetool -vet
+          build/ardoisetool check
+
+      - name: Package
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: build/ardoisetool package ${{ github.ref_name }}
+
+      - name: Package (a try, unsigned)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        run: build/ardoisetool package
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        with:
+          name: ardoise-linux-x64-try
+          path: build/dist/*
+
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build/ardoisetool notes ${{ github.ref_name }} > build/notes.md
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            gh release upload "${{ github.ref_name }}" build/dist/* --clobber
+          else
+            gh release create "${{ github.ref_name }}" build/dist/* --title "ardoise ${GITHUB_REF_NAME#v}" --notes-file build/notes.md
+          fi
+
+  # Windows: the archive and its signed update, added to the release the Linux job made.
+  windows:
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: ./ext/gui_toolkit/.github/actions/setup-odin
+
+      - name: Build, test, package
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          odin build tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoisetool.exe -vet
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          build/ardoisetool.exe check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          build/ardoisetool.exe package ${{ github.ref_name }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.ref_name }}" (Get-ChildItem build/dist/*).FullName --clobber
