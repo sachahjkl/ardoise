@@ -1,0 +1,29 @@
+# Sessions, tabs and panes
+
+The server owns the model; every window shows it. A **session** (a project) holds **tabs**; a tab holds a binary tree
+of **panes** (a split is an axis, right or down, and the first pane's share); a pane is a pseudo-terminal and the
+reference terminal fed by it.
+
+## Decisions
+
+- **The model is the server's, the window draws it.** Every change (a tab opened, a split, a title, a status) sets a flag;
+  the broadcaster sends the whole model as one event a few milliseconds later. A few hundred bytes per pane: simpler and
+  safer than a stream of patches, and coalesced under a flood of titles.
+- **A pane ends with its program** (unless run with keep or wait): its tab closes with its last pane, its session with
+  its last tab. The server ends after a while with no session and no client.
+- **A new pane starts in the folder of the pane beside it**: what its program said (OSC 7), else what the system says of
+  its foreground process, else where it started.
+- **A spare shell.** The server keeps one shell started ahead in the home folder; a new pane there takes it (its size
+  given at once, SIGWINCH redraws the prompt), and another spare starts in the background. A new tab shows its prompt in
+  the frame after the key.
+- **On disk**: state.json in the state folder (0600), written a second after a change and at the end: the sessions, their
+  tabs and layouts, each pane's folder and title, its resume command. A server started again brings them back: each pane
+  is a shell in its folder; a resume command trusted by a rule is typed into it.
+- **Ids are the server's**, new at each start: a client keeps none across a restart of the server.
+
+## State machines
+
+- A pane: started → running → exited (its waiters answered) → gone (out of its tab). A kept pane stays exited until
+  closed. A spare: started → taken (it becomes a pane of a tab) or ended with the server.
+- A session: alive while it has a tab.
+- The server: listening → stopping (server.stop, the idle end, a signal) → ended (state written, panes hung up).

@@ -59,6 +59,11 @@ line. This folder follows <https://srcmd.org>: it records why the code has its s
 
 ## File Index
 
+- [api/protocol.md](api/protocol.md): the frames between a server and its clients, why JSON and binary, the queues, the
+  size, the snapshots, security
+- [data/sessions.md](data/sessions.md): sessions, tabs and panes, the spare shell, the state file
+- [features/resume.md](features/resume.md): OSC 7577, the tokens, the checks, the trust rules
+
 - [features/budgets.md](features/budgets.md): the budgets of start, latency, smoothness, throughput and resize, their tests
   and their measures
 - [features/termview.md](features/termview.md): the terminal view, what it adds to gt:term, its source over gt:vt and its threads
