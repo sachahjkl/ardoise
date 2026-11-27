@@ -61,5 +61,6 @@ line. This folder follows <https://srcmd.org>: it records why the code has its s
 
 - [features/budgets.md](features/budgets.md): the budgets of start, latency, smoothness, throughput and resize, their tests
   and their measures
+- [infrastructure/pty.md](infrastructure/pty.md): the pseudo-terminal, Linux without a fork, Windows' ConPTY, the raw drain
 - [infrastructure/toolkit-pieces.md](infrastructure/toolkit-pieces.md): the packages built here for the toolkit, their APIs,
   what moves, what Tower changes
