@@ -169,6 +169,8 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	look := row_look(v, frac)
 	clip := draw.Rect{{b.rect.min.x, origin.y}, {b.rect.max.x, min(b.rect.max.y, origin.y + f32(v.rows) * m.cell_h)}}
 	draw.push_clip(dc, clip)
+	images_upload(v, dc)
+	images_draw(v, dc, {origin.x, origin.y + v.fine}, {.Below_Background, .Below_Text})
 	for &r, y in v.lines {
 		if len(r.runs) == 0 && len(r.fills) == 0 && len(r.marks) == 0 { continue }
 		row_top := whole.y + f32(y) * m.cell_h
@@ -187,6 +189,8 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		}
 	}
 	link_draw(v, dc, origin.x, top)
+	images_draw(v, dc, {origin.x, origin.y + v.fine}, {.Above_Text})
+	images_forget(v, dc)
 	draw.pop_clip(dc)
 	// (what no row showed goes: rows scrolled away, rows written over)
 	gone := make([dynamic]u64, 0, 16, context.temp_allocator)

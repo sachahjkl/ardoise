@@ -41,3 +41,12 @@
 grapheme); an echo builds one row, a frame at rest none; 100 MiB written in 1600 feeds cost one read of at most the
 visible rows; the fine scroll in pixels and its ends; a hyperlink found under its cells; a word selected; the kitty
 keyboard protocol; in a headless session, an echo records one row's picture and a frame at rest none.
+
+## Images (kitty graphics)
+
+- **The pixels cross once.** The source lists each frame's placements (cheap: positions and sizes); it reads an image's
+  pixels only when the view has no texture for that image and generation. A texture unseen for two seconds is freed.
+- **PNG through gt:png.** libghostty-vt ships no PNG decoder; gt:vt installs the toolkit's once per process, before a
+  terminal is used by two threads (`sys_set` is not thread-safe). The server installs it too: its terminals store the
+  images that snapshots carry.
+- **Three layers**, as the protocol says: below the background, below the text, above the text; z orders a layer.

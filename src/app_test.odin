@@ -12,6 +12,7 @@ import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
+import base "gt:base"
 import host "gt:host"
 import "gt:testkit"
 import session "gt:testkit/session"
@@ -36,6 +37,17 @@ test_server :: proc(t: ^testing.T) -> ^Test_Server {
 		if l, ok := ss.connect(dir); ok { ss.link_destroy(l); break }
 		time.sleep(2 * time.Millisecond)
 	}
+	return ts
+}
+
+// A server whose thread starts, not waited for (the cold start of a bench).
+test_server_async :: proc(t: ^testing.T) -> ^Test_Server {
+	context.allocator = runtime.heap_allocator()
+	dir := testkit.temp_folder(t, "ardoise")
+	os.set_env(ss.RUNTIME_ENV, dir)
+	ts := new(Test_Server)
+	ts.opts = {dir = dir, program = APP_NAME, version = APP_VERSION, vt_commit = VT_COMMIT, shell = TEST_SHELL[:], env = TEST_ENV[:]}
+	ts.th = thread.create_and_start_with_poly_data(ts, proc(ts: ^Test_Server) { ss.serve(ts.opts) })
 	return ts
 }
 
@@ -128,6 +140,35 @@ tabs_open_and_switch :: proc(t: ^testing.T) {
 	session.key(s, .Tab, {.Ctrl})
 	session.frames(s, 2)
 	testing.expect(t, shown_tab(app).id != second, "the first tab again")
+}
+
+// The start's order, the budget's structural test: the server is asked before the window opens (main and start both
+// start the connection first).
+@(test)
+the_server_is_asked_before_the_window :: proc(t: ^testing.T) {
+	trace_mark(.Process)
+	s, app := start(t)
+	session.wait_until(s, app, prompt_shown, "the shell's prompt")
+	asked, _ := trace_at(.Server_Asked)
+	up, has_up := trace_at(.Server_Up)
+	testing.expect(t, has_up, "the server answered")
+	testing.expectf(t, asked <= up, "asked at %.2f ms, answered at %.2f ms", asked, up)
+}
+
+// No call that waits on the system on the interface's thread, through a prompt, a key's echo and a split (the
+// toolkit's base.blocking counts them with TOOLKIT_BLOCKING_CHECK, which the check sets).
+@(test)
+the_interface_never_waits :: proc(t: ^testing.T) {
+	s, app := start(t)
+	session.wait_until(s, app, prompt_shown, "the shell's prompt")
+	before := base.blocking_count_here()
+	session.type_text(s, "echo x''y")
+	session.key(s, .Return)
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "xy") }, "the echo")
+	session.key(s, .D, {.Ctrl, .Shift})
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { t := shown_tab(app); return t != nil && len(t.panes) == 2 }, "two panes")
+	session.frames(s, 5)
+	testing.expect_value(t, base.blocking_count_here() - before, 0)
 }
 
 _ :: fmt

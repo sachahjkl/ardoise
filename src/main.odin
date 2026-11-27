@@ -88,10 +88,17 @@ run :: proc(given: []string) -> cli.Exit {
 	// opens. The window then finds its panes' screens filling (src/md/features/budgets.md, "Start").
 	conn := conn_start(remote)
 
-	// One window per person: a second start asks the first for a new tab, and ends.
-	message := app_message_make(platform.activation_token_from_env(context.temp_allocator), remote, setup_asked)
-	outcome, owner := instance.acquire({name = app_instance_name()}, transmute([]u8)message)
-	if outcome == .Forwarded { conn_stop(conn); return .Done }
+	// One window per person: a second start asks the first for a new tab, and ends. A window on another computer is
+	// a process of its own (its own connection, over ssh), beside the first.
+	outcome: instance.Outcome = .First
+	owner: instance.Owner
+	if remote == "" {
+		message := app_message_make(platform.activation_token_from_env(context.temp_allocator), remote, setup_asked)
+		outcome, owner = instance.acquire({name = app_instance_name()}, transmute([]u8)message)
+		if outcome == .Forwarded { conn_stop(conn); return .Done }
+	} else {
+		outcome = .Other_Instance
+	}
 
 	p := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
 	context.logger = p.logger

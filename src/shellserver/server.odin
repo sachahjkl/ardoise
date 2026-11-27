@@ -86,6 +86,7 @@ STATE_FILE :: "state.json"
 // Runs the server until it is stopped (server.stop, the idle end). False: it could not listen (another server holds the
 // folder: `already` says so).
 serve :: proc(o: Server_Options) -> (ok: bool, already: bool) {
+	vt.png_decoder_install()   // (kitty images sent as PNG: stored by the panes' terminals, carried by snapshots)
 	s := new(Server)
 	s.opts = o
 	if s.opts.scrollback == 0 { s.opts.scrollback = SCROLLBACK_DEFAULT }

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ardoise: a whole folder of pictures at a glance, each one large and sharp</title>
-<meta name="description" content="A whole folder of pictures at a glance, each one large and sharp, its details beside it.">
+<title>Ardoise: a terminal that keeps your shells alive</title>
+<meta name="description" content="A terminal that keeps your shells alive: close the window, open it again here or from another computer, and every pane is where you left it.">
 <link rel="icon" href="img/logo.png">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -19,7 +19,7 @@
   <section class="hero">
     <img class="mark" src="img/logo.png" alt="Ardoise logo" width="112" height="112">
     <h1>Ardoise</h1>
-    <p class="lead">A whole folder of pictures at a glance, each one large and sharp, its details beside it.</p>
+    <p class="lead">A terminal that keeps your shells alive: close the window, open it again here or from another computer, and every pane is where you left it.</p>
     <div class="actions">
       <!-- download -->
       <a class="btn" href="https://github.com/sachahjkl/ardoise">Source on GitHub</a>
@@ -28,51 +28,48 @@
   </section>
 
   <figure class="shot wide">
-    <a class="frame" href="img/main.png"><img src="img/main.png" alt="Ardoise's window: a landscape at dusk, the folder's thumbnails under it, its details at the right" loading="lazy"></a>
-    <figcaption>A picture, its folder under it, its details beside it.</figcaption>
+    <a class="frame" href="img/main.png"><img src="img/main.png" alt="Ardoise's window: a session's tabs, two panes side by side, a build's progress on its tab" loading="lazy"></a>
+    <figcaption>A session: its tabs, each split into panes.</figcaption>
   </figure>
 
   <section id="features" class="grid">
     <article class="card">
-      <h3>At once</h3>
-      <p>The pictures around the one shown are read ahead on threads of their own. The next one is there when you press
-        the key, in a folder of ten or of ten thousand, and the window never waits.</p>
+      <h3>Nothing dies with the window</h3>
+      <p>The shells run in ardoise's server. Close the window and open it again: each pane comes back with its screen and
+        all its history.</p>
     </article>
     <article class="card">
-      <h3>Down to the pixel</h3>
-      <p>The wheel zooms where the pointer is. 1 shows the pixels one to one, and closer they are drawn as squares. The
-        colour under the pointer is always a glance away.</p>
+      <h3>Sessions at Ctrl+K</h3>
+      <p>A session is a project: its tabs, each split into panes. Ctrl+K switches between them, and a name no session has
+        makes one.</p>
     </article>
     <article class="card">
-      <h3>The whole folder</h3>
-      <p>A strip of thumbnails under the picture, a grid of the whole folder, a picture by its name. By name with the
-        numbers in their order, by date, by size.</p>
+      <h3>Another computer</h3>
+      <p><code>ardoise attach ssh://you@host</code> opens that computer's sessions over SSH. Two windows on one pane share it
+        at the smaller one's size.</p>
     </article>
     <article class="card">
-      <h3>What the camera wrote</h3>
-      <p>The camera, the lens, the exposure, the date, the place, and a histogram. A photograph taken upright shows
-        upright.</p>
+      <h3>What runs is visible</h3>
+      <p>A tab shows that a build runs, that an agent waits for an answer, that a command failed. The taskbar's button
+        shows the progress and asks for your attention.</p>
     </article>
     <article class="card">
-      <h3>Turn, trash, draw</h3>
-      <p>A JPEG turned keeps its pixels untouched. Delete sends a picture to the trash and Ctrl+Z puts it back. Draw
-        arrows, boxes and text on a copy.</p>
+      <h3>What programs ask for</h3>
+      <p>The kitty keyboard protocol and its images, hyperlinks, the clipboard over SSH, notifications, synchronized output,
+        light and dark reports, styled underlines.</p>
     </article>
     <article class="card">
-      <h3>Keyboard first</h3>
-      <p>Ctrl+K finds every command and setting; F1 lists the keys; every key can be changed.</p>
+      <h3>A command line</h3>
+      <p><code>ardoise ls</code>, <code>new</code>, <code>run --wait</code>, <code>capture</code>, <code>send</code>, and a JSON
+        API for scripts: <code>ardoise api list</code>.</p>
     </article>
   </section>
 
   <!-- whats-new -->
 
   <section class="gallery">
-    <figure class="shot"><a class="frame" href="img/grid.png"><img src="img/grid.png" alt="The folder's pictures as cards" loading="lazy"></a><figcaption>The folder as a grid</figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/details.png"><img src="img/details.png" alt="A harbour photographed upright, its camera, exposure, date and place" loading="lazy"></a><figcaption>What the camera wrote</figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/zoom.png"><img src="img/zoom.png" alt="A picture zoomed until its pixels are squares" loading="lazy"></a><figcaption>Down to the pixel</figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/palette.png"><img src="img/palette.png" alt="The command palette" loading="lazy"></a><figcaption>Every command at Ctrl+K</figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/settings.png"><img src="img/settings.png" alt="The settings" loading="lazy"></a><figcaption>The settings</figcaption></figure>
-    <figure class="shot"><a class="frame" href="img/light.png"><img src="img/light.png" alt="Ardoise in its light theme" loading="lazy"></a><figcaption>Ardoise light</figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/sessions.png"><img src="img/sessions.png" alt="The sessions' list at Ctrl+K" loading="lazy"></a><figcaption>The sessions at Ctrl+K</figcaption></figure>
+    <figure class="shot"><a class="frame" href="img/main-light.png"><img src="img/main-light.png" alt="Ardoise in its light theme" loading="lazy"></a><figcaption>Ardoise light</figcaption></figure>
   </section>
 
   <section id="download" class="download">
@@ -80,7 +77,7 @@
     <div class="cols">
       <div class="well">
         <h3>Linux</h3>
-        <p>One program for Linux x64, Wayland or X11, nothing beside it. It needs Vulkan and fontconfig.</p>
+        <p>One program for Linux x64, Wayland or X11, nothing beside it: the window, the server and the command line. It needs Vulkan and fontconfig.</p>
         <code><a href="https://github.com/sachahjkl/ardoise/releases/download/v{{version}}/ardoise-{{version}}-linux-x64.tar.gz">ardoise-{{version}}-linux-x64.tar.gz</a></code>
       </div>
       <div class="well">

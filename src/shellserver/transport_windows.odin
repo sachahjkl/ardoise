@@ -102,7 +102,7 @@ pipe_make :: proc(ls: ^Listener, first: bool) -> win.HANDLE {
 	mode: win.DWORD = win.PIPE_ACCESS_DUPLEX | (first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0)
 	return win.CreateNamedPipeW(win.utf8_to_wstring(ls.name), mode,
 		win.PIPE_TYPE_BYTE | win.PIPE_READMODE_BYTE | win.PIPE_WAIT | win.PIPE_REJECT_REMOTE_CLIENTS,
-		win.PIPE_UNLIMITED_INSTANCES, 1 << 20, 1 << 20, 0, &sa)
+		255 /* PIPE_UNLIMITED_INSTANCES */, 1 << 20, 1 << 20, 0, &sa)
 }
 
 listen :: proc(dir: string) -> (ls: Listener, ok: bool) {

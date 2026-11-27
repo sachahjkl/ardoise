@@ -33,10 +33,14 @@ project :: proc() -> toolbox.Project {
 		// (ardoise.com, the console launcher: a window detaches; the server, the CLI and the install's commands wait and
 		// give their output and exit code through)
 		launcher = {default_rule = "detach", others = "server,ls,new,attach,run,capture,send,kill,api,events,install,--install,uninstall,--uninstall,status,--status,version,--version,help,-h,--help"},
-		works = {
-			{name = "libghostty-vt (the terminal's emulation)", licence = "MIT", file = "assets/GHOSTTY-LICENSE.txt"},
-		},
+		works = WORKS[:],
 	}
+}
+
+// What else the program links, for its notices. (A package array: a literal's slice would live on project's stack.)
+@(rodata)
+WORKS := [?]toolbox.Project_Work{
+	{name = "libghostty-vt (the terminal's emulation)", licence = "MIT", file = "assets/GHOSTTY-LICENSE.txt"},
 }
 
 // What ardoise does for the person, in one line: the site, the archive, the Windows resource.

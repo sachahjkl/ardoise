@@ -35,7 +35,6 @@ foreign libc {
 	ioctl       :: proc(fd: c.int, request: c.ulong, #c_vararg args: ..any) -> c.int ---
 	tcgetpgrp   :: proc(fd: c.int) -> posix.pid_t ---
 	ptsname_r   :: proc(fd: c.int, buf: [^]u8, len: c.size_t) -> c.int ---
-	environ: [^]cstring
 }
 
 @(private = "file") TIOCSWINSZ :: 0x5414
@@ -74,12 +73,11 @@ start :: proc(o: Options, allocator := context.allocator) -> (p: ^Pty, err: Erro
 		base := command[0][strings.last_index_byte(command[0], '/') + 1:]
 		argv[0] = strings.clone_to_cstring(strings.concatenate({"-", base}, context.temp_allocator), context.temp_allocator)
 	}
-	envp: [^]cstring = environ
-	if o.env != nil {
-		e := make([]cstring, len(o.env) + 1, context.temp_allocator)
-		for kv, i in o.env { e[i] = strings.clone_to_cstring(kv, context.temp_allocator) }
-		envp = raw_data(e)
-	}
+	// (libc's environ is not declared here: a foreign variable gets a mangled name in an optimised build)
+	env := o.env != nil ? o.env : environment_now(context.temp_allocator)
+	e := make([]cstring, len(env) + 1, context.temp_allocator)
+	for kv, i in env { e[i] = strings.clone_to_cstring(kv, context.temp_allocator) }
+	envp := raw_data(e)
 	path, found := find_program(command[0], o.env)
 	if !found { return nil, .Not_Started }
 
@@ -232,9 +230,8 @@ default_shell :: proc(allocator := context.allocator) -> string {
 
 // This process's environment, "NAME=value".
 environment_now :: proc(allocator := context.allocator) -> []string {
-	out := make([dynamic]string, allocator)
-	for i := 0; environ[i] != nil; i += 1 { append(&out, string(environ[i])) }
-	return out[:]
+	env, _ := os.environ(allocator)
+	return env
 }
 
 @(private = "file")

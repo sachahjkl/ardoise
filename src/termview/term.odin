@@ -149,6 +149,9 @@ Source :: struct {
 	selection_text: proc(data: rawptr, allocator: runtime.Allocator) -> string,
 	// Optional: the address of the hyperlink on `cell` (of the rows shown), "" none.
 	link_at: proc(data: rawptr, cell: [2]int, allocator: runtime.Allocator) -> string,
+	// Optional: the images of the picture last taken: their placements into `places` (cleared first), and the pixels of
+	// each image the view has not (has_image) into `pixels`, allocated with the view's allocator.
+	images: proc(data: rawptr, v: ^View, places: ^[dynamic]Image_Place, pixels: ^[dynamic]Image_Pixels),
 }
 
 // How the grid looks, given at each build.
@@ -251,6 +254,10 @@ View :: struct {
 	clicks:       int,      // presses in a row on one cell (2: a word, 3: a line)
 	click_ms:     f64,
 	focus_told:   int,      // the focus last told to the program (mode 1004): 0 never, 1 out, 2 in
+	// The images (images.odin)
+	places:       [dynamic]Image_Place,
+	pixels:       [dynamic]Image_Pixels,
+	textures:     map[u64]Image_Tex,
 	link_uri:     string,   // the hyperlink a click asked to open (Outcome.Open_Link; the frame's temp memory)
 	last_key:     platform.Key,         // the last key pressed: its Text comes after it
 	last_mods:    platform.Modifiers,
@@ -266,6 +273,7 @@ init :: proc(v: ^View, source: Source, cols, rows: int, allocator := context.all
 
 destroy :: proc(v: ^View) {
 	ui.zoom_zone_destroy(&v.zone)
+	images_destroy(v)
 	for _, kept in v.pictures { picture_free(v, kept.pic) }
 	for pic in v.spare { picture_free(v, pic) }
 	delete(v.pictures)
@@ -293,6 +301,13 @@ refresh :: proc(v: ^View) -> bool {
 		sink := Sink{view = v, every = every}
 		v.source.rows(v.source.data, &sink)
 		sink_end(&sink)
+	}
+	if v.source.images != nil {
+		if v.places == nil {
+			v.places = make([dynamic]Image_Place, v.lines.allocator)
+			v.pixels = make([dynamic]Image_Pixels, v.lines.allocator)
+		}
+		v.source.images(v.source.data, v, &v.places, &v.pixels)
 	}
 	v.stale = false
 	return true

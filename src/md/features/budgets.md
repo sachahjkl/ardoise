@@ -32,3 +32,22 @@ Linux PTY at 1 GiB/s and more; a fixed figure would hide where the limit is.
 ## Measured
 
 Filled by `ardoisetool bench` on the reference machine; each row says the build and the date of its run.
+
+To measure at rest. The first runs (November 2026) ran while other builds held the machine (load average 30 to 130,
+the bench at `nice 19`): the same step took from 80 ms to 3 s from one run to the next, so no figure of them is kept.
+The benches run (`ardoisetool bench start|drain|latency|flood|scroll|resize|all`), each bounded: a stuck phase fails
+in a minute and says which.
+
+| Budget | Measured | Build, date |
+|---|---|---|
+| Start, server running | to measure at rest | |
+| Start, with the server's start | to measure at rest | |
+| Raw PTY drain (the reference) | to measure at rest | |
+| Throughput through ardoise | to measure at rest | |
+| Key → drawn frame | to measure at rest | |
+| Scroll, 4K grid | to measure at rest | |
+| Resize, 100 000 lines | to measure at rest | |
+
+What the bench of the start splits: the server answers first (its greeting), then the window opens, then the shell's
+first bytes arrive. The headless window opens on the software renderer, slower to start than a GPU's device: the start
+budget is the real program's (`--trace-start`), which the bench of the start does not replace.

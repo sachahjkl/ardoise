@@ -30,6 +30,7 @@ Screen :: struct {
 	// the interface's alone
 	state:     vt.Render_State,
 	rows_it:   vt.Render_State_Row_Iterator,
+	images_it: vt.Render_State_Image_Iterator,
 	cells:     vt.Render_State_Row_Cells,
 	colors:    vt.Render_State_Colors,
 	key_enc:   vt.Key_Encoder,
@@ -63,6 +64,8 @@ screen_init :: proc(s: ^Screen, cols, rows: int, scrollback := 10_000) -> bool {
 	}
 	vt.render_state_new(nil, &s.state)
 	vt.render_state_row_iterator_new(nil, &s.rows_it)
+	vt.render_state_image_iterator_new(nil, &s.images_it)
+	vt.png_decoder_install()
 	vt.render_state_row_cells_new(nil, &s.cells)
 	vt.key_encoder_new(nil, &s.key_enc)
 	vt.key_event_new(nil, &s.key_ev)
@@ -103,6 +106,7 @@ screen_destroy :: proc(s: ^Screen) {
 	vt.key_encoder_free(s.key_enc)
 	vt.render_state_row_cells_free(s.cells)
 	vt.render_state_row_iterator_free(s.rows_it)
+	vt.render_state_image_iterator_free(s.images_it)
 	vt.render_state_free(s.state)
 	vt.terminal_free(s.term)
 	delete(s.utf)
@@ -221,7 +225,7 @@ screen_source :: proc(s: ^Screen) -> Source {
 			if s.on_write != nil { s.on_write(s.user, bytes) }
 		},
 		modes = vt_modes, encode_key = vt_encode_key, encode_mouse = vt_encode_mouse, encode_focus = vt_encode_focus,
-		select = vt_select, selection_text = vt_selection_text, link_at = vt_link_at,
+		select = vt_select, selection_text = vt_selection_text, link_at = vt_link_at, images = vt_images,
 	}
 }
 
@@ -641,4 +645,86 @@ vt_link_at :: proc(data: rawptr, cell: [2]int, allocator: runtime.Allocator) -> 
 	got: uint
 	if vt.grid_ref_hyperlink_uri(&ref, raw_data(buf), need, &got) != vt.SUCCESS { return "" }
 	return strings.clone(string(buf[:got]), allocator)
+}
+
+// The placements of the picture last taken (the render state's own, read without the lock), and the pixels of the
+// images new to the view (read under the lock: the render state does not copy them), as RGBA.
+@(private)
+vt_images :: proc(data: rawptr, v: ^View, places: ^[dynamic]Image_Place, pixels: ^[dynamic]Image_Pixels) {
+	s := (^Screen)(data)
+	clear(places)
+	if vt.render_state_get(s.state, vt.RENDER_STATE_DATA_IMAGE_ITERATOR, &s.images_it) != vt.SUCCESS { return }
+	// (the terminal's cell, in which the library measures; the view's own, in which it draws)
+	sx := s.cell.x > 0 ? v.metrics.cell_w / f32(s.cell.x) : 1
+	sy := s.cell.y > 0 ? v.metrics.cell_h / f32(s.cell.y) : 1
+	for vt.render_state_image_iterator_next(s.images_it) {
+		protocol: vt.Image_Protocol
+		id: u32
+		generation: u64
+		layer: vt.Image_Layer
+		z, col, row: i32
+		ox, oy, w, h, srcx, srcy, srcw, srch: u32
+		get :: proc(it: vt.Render_State_Image_Iterator, key: vt.Render_State_Image_Data, out: rawptr) { vt.render_state_image_get(it, key, out) }
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_PROTOCOL, &protocol)
+		if protocol != vt.IMAGE_PROTOCOL_KITTY { continue }
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_IMAGE_ID, &id)
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_IMAGE_GENERATION, &generation)
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_LAYER, &layer)
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_Z, &z)
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_VIEWPORT_COL, &col)
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_VIEWPORT_ROW, &row)
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_CELL_OFFSET_X, &ox)
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_CELL_OFFSET_Y, &oy)
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_PIXEL_WIDTH, &w)
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_PIXEL_HEIGHT, &h)
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_SOURCE_X, &srcx)
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_SOURCE_Y, &srcy)
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_SOURCE_WIDTH, &srcw)
+		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_SOURCE_HEIGHT, &srch)
+		key := u64(id) << 32 | (generation & 0xffff_ffff)
+		x := f32(col) * v.metrics.cell_w + f32(ox) * sx
+		y := f32(row) * v.metrics.cell_h + f32(oy) * sy
+		append(places, Image_Place{
+			key = key, layer = Image_Layer(clamp(int(layer), 0, 2)), z = z,
+			dst = {{x, y}, {x + f32(w) * sx, y + f32(h) * sy}},
+			src = {{f32(srcx), f32(srcy)}, {f32(srcx + srcw), f32(srcy + srch)}},
+		})
+		if has_image(v, key) { continue }
+		if p, ok := image_pixels(s, id, key, pixels.allocator); ok { append(pixels, p) }
+	}
+}
+
+// (an image's pixels, as RGBA, under the terminal's lock)
+@(private)
+image_pixels :: proc(s: ^Screen, id: u32, key: u64, allocator: runtime.Allocator) -> (p: Image_Pixels, ok: bool) {
+	sync.lock(&s.lock)
+	defer sync.unlock(&s.lock)
+	g: vt.Kitty_Graphics
+	if vt.terminal_get(s.term, vt.TERMINAL_DATA_KITTY_GRAPHICS, &g) != vt.SUCCESS || g == nil { return }
+	img := vt.kitty_graphics_image(g, id)
+	if img == nil { return }
+	w, h: u32
+	format: vt.Kitty_Image_Format
+	data: vt.String
+	vt.kitty_graphics_image_get(img, vt.KITTY_GRAPHICS_IMAGE_DATA_WIDTH, &w)
+	vt.kitty_graphics_image_get(img, vt.KITTY_GRAPHICS_IMAGE_DATA_HEIGHT, &h)
+	vt.kitty_graphics_image_get(img, vt.KITTY_GRAPHICS_IMAGE_DATA_FORMAT, &format)
+	if vt.kitty_graphics_image_get(img, vt.KITTY_GRAPHICS_IMAGE_DATA_PIXELS, &data) != vt.SUCCESS || w == 0 || h == 0 { return }
+	n := int(w * h)
+	src := data.ptr[:data.len]
+	rgba := make([]u8, n * 4, allocator)
+	switch format {
+	case vt.KITTY_IMAGE_FORMAT_RGBA:
+		copy(rgba, src)
+	case vt.KITTY_IMAGE_FORMAT_RGB:
+		for i in 0 ..< min(n, len(src) / 3) { rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3] = src[i * 3], src[i * 3 + 1], src[i * 3 + 2], 255 }
+	case vt.KITTY_IMAGE_FORMAT_GRAY:
+		for i in 0 ..< min(n, len(src)) { rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3] = src[i], src[i], src[i], 255 }
+	case vt.KITTY_IMAGE_FORMAT_GRAY_ALPHA:
+		for i in 0 ..< min(n, len(src) / 2) { rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3] = src[i * 2], src[i * 2], src[i * 2], src[i * 2 + 1] }
+	case:
+		delete(rgba, allocator)
+		return
+	}
+	return {key = key, width = int(w), height = int(h), rgba = rgba}, true
 }

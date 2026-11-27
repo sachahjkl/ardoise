@@ -1,2 +1,356 @@
 # The texts in fr (docs/i18n.md). Written by the i18n command: a translation left empty is the English.
 language fr
+
+en Switch session…
+fr Changer de session…
+
+en Sessions
+fr Sessions
+
+en New session
+fr Nouvelle session
+
+en Rename the session…
+fr Renommer la session…
+
+en End the session
+fr Terminer la session
+
+en New tab
+fr Nouvel onglet
+
+en Tabs
+fr Onglets
+
+en Close the pane
+fr Fermer le volet
+
+en Panes
+fr Volets
+
+en Close the tab
+fr Fermer l'onglet
+
+en Split right
+fr Diviser à droite
+
+en Split down
+fr Diviser en dessous
+
+en Next tab
+fr Onglet suivant
+
+en Previous tab
+fr Onglet précédent
+
+en Pane on the left
+fr Volet de gauche
+
+en Pane on the right
+fr Volet de droite
+
+en Pane above
+fr Volet du dessus
+
+en Pane below
+fr Volet du dessous
+
+en Previous command
+fr Commande précédente
+
+en Next command
+fr Commande suivante
+
+en Copy
+fr Copier
+
+en Edit
+fr Édition
+
+en Paste
+fr Coller
+
+en Select all
+fr Tout sélectionner
+
+en Clear the history
+fr Effacer l'historique
+
+en Rename the tab…
+fr Renommer l'onglet…
+
+en Settings
+fr Paramètres
+
+en Ardoise
+fr Ardoise
+
+en Keyboard shortcuts
+fr Raccourcis clavier
+
+en All commands…
+fr Toutes les commandes…
+
+en New window
+fr Nouvelle fenêtre
+
+en Window
+fr Fenêtre
+
+en Minimize
+fr Réduire
+
+en Maximize
+fr Agrandir
+
+en Full screen
+fr Plein écran
+
+en Check for updates
+fr Chercher une mise à jour
+
+en Install the update
+fr Installer la mise à jour
+
+en Restart to update
+fr Redémarrer pour mettre à jour
+
+en About Ardoise
+fr À propos d'Ardoise
+
+en Ardoise's website
+fr Le site d'Ardoise
+
+en Report a problem
+fr Signaler un problème
+
+en What's new
+fr Nouveautés
+
+en Open the settings folder
+fr Ouvrir le dossier des paramètres
+
+en Copy the version
+fr Copier la version
+
+en Next theme
+fr Thème suivant
+
+en Appearance
+fr Apparence
+
+en Previous theme
+fr Thème précédent
+
+en Compact rows
+fr Lignes compactes
+
+en Animations
+fr Animations
+
+en Bigger interface text
+fr Texte de l'interface plus grand
+
+en Smaller interface text
+fr Texte de l'interface plus petit
+
+en Interface text at its size
+fr Texte de l'interface à sa taille
+
+en Restart Ardoise
+fr Redémarrer Ardoise
+
+en Quit (the sessions go on)
+fr Quitter (les sessions continuent)
+
+en The preferences cannot be written
+fr Les préférences ne peuvent pas être écrites
+
+en A program copied to the clipboard
+fr Un programme a copié dans le presse-papiers
+
+en A program ended with code %d
+fr Un programme s'est terminé avec le code %d
+
+en Ardoise in the terminal (on the PATH)
+fr Ardoise dans le terminal (dans le PATH)
+
+en Nothing opens %s
+fr Rien n'ouvre %s
+
+en No file manager opens %s
+fr Aucun gestionnaire de fichiers n'ouvre %s
+
+en No window could be started
+fr Aucune fenêtre n'a pu démarrer
+
+en Switch
+fr Changer
+
+en %d tabs · %s
+fr %d onglets · %s
+
+en 1 tab · %s
+fr 1 onglet · %s
+
+en Another computer: its sessions in a window of their own
+fr Un autre ordinateur : ses sessions dans une fenêtre à part
+
+en New session “%s”
+fr Nouvelle session « %s »
+
+en Ardoise %s, on gui_toolkit %s. %s
+fr Ardoise %s, sur gui_toolkit %s. %s
+
+en The version is copied
+fr La version est copiée
+
+en Theme: %s
+fr Thème : %s
+
+en Comfortable rows
+fr Lignes aérées
+
+en Animations on
+fr Animations activées
+
+en Animations off
+fr Animations désactivées
+
+en Text size: %v
+fr Taille du texte : %v
+
+en Text size of the shells
+fr Taille du texte des shells
+
+en The size of the shells' text, in points. Ctrl and the wheel, or Ctrl+= and Ctrl+-, zoom a pane alone.
+fr La taille du texte des shells, en points. Ctrl et la molette, ou Ctrl+= et Ctrl+-, zooment un seul volet.
+
+en Line height
+fr Hauteur de ligne
+
+en The height of a row of the shells, times the face's own.
+fr La hauteur d'une ligne des shells, en multiple de celle de la police.
+
+en History
+fr Historique
+
+en The lines a pane keeps above its screen. The server keeps them, and a window that attaches gets them all.
+fr Les lignes qu'un volet garde au-dessus de son écran. Le serveur les garde, et une fenêtre qui s'attache les reçoit toutes.
+
+en Blinking cursor
+fr Curseur clignotant
+
+en The cursor blinks when the program asks for it.
+fr Le curseur clignote quand le programme le demande.
+
+en Ligatures
+fr Ligatures
+
+en The face's ligatures (=> and != drawn as one sign). Off: each cell its own letter.
+fr Les ligatures de la police (=> et != dessinés comme un seul signe). Désactivées : chaque cellule sa lettre.
+
+en Copy what is selected
+fr Copier la sélection
+
+en A selection made with the pointer goes to the clipboard at once.
+fr Une sélection faite au pointeur va tout de suite dans le presse-papiers.
+
+en Dim the other panes
+fr Atténuer les autres volets
+
+en The panes without the keyboard are drawn a little darker.
+fr Les volets sans le clavier sont dessinés un peu plus sombres.
+
+en Programs may write the clipboard
+fr Les programmes peuvent écrire le presse-papiers
+
+en A program puts text on the clipboard with OSC 52 (over ssh too). Reading the clipboard is never allowed.
+fr Un programme met du texte dans le presse-papiers avec OSC 52 (aussi par ssh). La lecture du presse-papiers n'est jamais permise.
+
+en Shell
+fr Shell
+
+en The program of a new pane, with its arguments (empty: your account's shell; PowerShell on Windows).
+fr Le programme d'un nouveau volet, avec ses arguments (vide : le shell de votre compte ; PowerShell sous Windows).
+
+en Programs that come back
+fr Programmes qui reviennent
+
+en The programs that may start again by themselves after the server restarts, one name a line (OSC 7577). None by default.
+fr Les programmes qui peuvent redémarrer d'eux-mêmes après un redémarrage du serveur, un nom par ligne (OSC 7577). Aucun par défaut.
+
+en Other computers
+fr Autres ordinateurs
+
+en The computers whose sessions Ctrl+K lists, one ssh://user@host a line. Each needs ardoise installed and your SSH key.
+fr Les ordinateurs dont Ctrl+K liste les sessions, un ssh://utilisateur@hôte par ligne. Chacun doit avoir ardoise installé et votre clé SSH.
+
+en Width
+fr Largeur
+
+en The window's width at its first start, in logical pixels.
+fr La largeur de la fenêtre à son premier démarrage, en pixels logiques.
+
+en Height
+fr Hauteur
+
+en The window's height at its first start, in logical pixels.
+fr La hauteur de la fenêtre à son premier démarrage, en pixels logiques.
+
+en General
+fr Général
+
+en Shells
+fr Shells
+
+en Scrolling
+fr Défilement
+
+en Input
+fr Saisie
+
+en Delays and menus
+fr Délais et menus
+
+en Keys
+fr Touches
+
+en Updates
+fr Mises à jour
+
+en Rendering
+fr Rendu
+
+en Copied
+fr Copié
+
+en Rename the session
+fr Renommer la session
+
+en Rename the tab
+fr Renommer l'onglet
+
+en Empty: the name of what runs in it.
+fr Vide : le nom de ce qui y tourne.
+
+en Rename
+fr Renommer
+
+en Open this link?
+fr Ouvrir ce lien ?
+
+en It is not a web page: a program of this computer opens it.
+fr Ce n'est pas une page web : un programme de cet ordinateur l'ouvre.
+
+en Open
+fr Ouvrir
+
+en Back to the shells
+fr Retour aux shells
+
+en Reaching the server of the sessions…
+fr Connexion au serveur des sessions…
+
+en The server does not answer: trying again (the shells go on)
+fr Le serveur ne répond pas : nouvel essai (les shells continuent)

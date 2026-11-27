@@ -8,6 +8,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
+import pty "../pty"
 import vt "../vt"
 
 Method :: struct {
@@ -580,6 +581,7 @@ m_theme_set :: proc(c: ^Client_Conn, id: i64, params: json.Value) -> (string, st
 	sync.lock(&s.lock)
 	defer sync.unlock(&s.lock)
 	t := &s.theme
+	was_dark, was_set := t.dark, t.set
 	t.set = true
 	t.background = u32(field_int(params, "background"))
 	t.foreground = u32(field_int(params, "foreground", 0xffffff))
@@ -591,9 +593,15 @@ m_theme_set :: proc(c: ^Client_Conn, id: i64, params: json.Value) -> (string, st
 			if n, ok := x.(json.Integer); ok { t.palette[i] = u32(n) }
 		}
 	}
+	// (mode 2031: a program that asked is told at once that the window went light or dark)
+	scheme_moved := was_set && was_dark != t.dark
+	report: [32]u8
+	n: uint
+	if scheme_moved { vt.color_scheme_report_encode(vt.Color_Scheme(t.dark ? vt.COLOR_SCHEME_DARK : vt.COLOR_SCHEME_LIGHT), &report[0], len(report), &n) }
 	for _, p in s.panes {
 		sync.lock(&p.lock)
 		pane_colors(p, t)
+		if scheme_moved && n > 0 && vt.mode_is(p.term, vt.MODE_REPORT_COLOR_SCHEME) { pty.write(p.pty, report[:n]) }
 		sync.unlock(&p.lock)
 	}
 	return "", "", false

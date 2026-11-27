@@ -28,6 +28,11 @@ trace_mark :: proc "contextless" (step: Trace_Step) {
 	sync.atomic_compare_exchange_strong(&trace_ticks[step], 0, now)
 }
 
+// (a bench that starts the window ten times in one process: each start's trace from zero)
+trace_reset :: proc "contextless" () {
+	for step in Trace_Step { sync.atomic_store(&trace_ticks[step], 0) }
+}
+
 trace_at :: proc(step: Trace_Step) -> (ms: f64, ok: bool) {
 	t := sync.atomic_load(&trace_ticks[step])
 	start := sync.atomic_load(&trace_ticks[.Process])

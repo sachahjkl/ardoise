@@ -30,6 +30,7 @@ palette_open_on :: proc(app: ^App, prefix: ui.Palette_Prefix) {
 }
 
 NEW_SESSION_ID :: "new:"
+HOST_ID        :: "host:"
 
 @(private = "file")
 sessions_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
@@ -48,6 +49,10 @@ sessions_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pal
 			if s.host != "" { detail = fmt.tprintf("%s · %s", s.host, detail) }
 			append(&items, ui.palette_item_clone({id = fmt.tprintf("%d", s.id), title = s.name, detail = detail, icon = lucide.LAYERS_2, act = fmt.tprintf("session:%d", s.id)}, al))
 		}
+	}
+	// the other computers of the settings: a window of their own on their sessions
+	for h in app.settings.hosts {
+		append(&items, ui.palette_item_clone({id = strings.concatenate({HOST_ID, h}, context.temp_allocator), title = h, detail = i18n.tr("Another computer: its sessions in a window of their own"), icon = lucide.SERVER}, al))
 	}
 	// (a name typed that no session has: its session, made by Enter)
 	if query != "" && !exact {
@@ -76,6 +81,10 @@ sessions_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 @(private = "file")
 sessions_act :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
 	app := (^App)(src.user)
+	if strings.has_prefix(c.id, HOST_ID) {
+		launch(app, .Attach, app.exe, c.id[len(HOST_ID):])
+		return
+	}
 	if strings.has_prefix(c.id, NEW_SESSION_ID) {
 		session_new(app, c.id[len(NEW_SESSION_ID):])
 		return
