@@ -13,3 +13,11 @@ every_preference_is_documented :: proc(t: ^testing.T) {
 	}
 }
 
+// Every Action enum value is populated in ACTIONS (split across tables at init).
+@(test)
+every_action_is_defined :: proc(t: ^testing.T) {
+	for a in Action {
+		testing.expectf(t, ACTIONS[a].id != "", "ACTIONS[%v] has no id", a)
+	}
+}
+

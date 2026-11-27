@@ -6,6 +6,7 @@ package pty
 // Every wait has a bound: a watchdog interrupts a read that outlives it.
 
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:testing"
@@ -80,15 +81,50 @@ ten_megabytes_arrive_whole :: proc(t: ^testing.T) {
 	testing.expect_value(t, strings.count(got, "a"), SIZE)
 }
 
+@(private = "file")
+thread_sleeping :: proc(tid: int) -> bool {
+	defer free_all(context.temp_allocator)
+	data, err := os.read_entire_file(fmt.tprintf("/proc/self/task/%d/stat", tid), context.temp_allocator)
+	if err != nil { return false }
+	s := string(data)
+	close := strings.last_index_byte(s, ')')
+	return close >= 0 && close + 2 < len(s) && s[close + 2] == 'S'
+}
+
 @(test)
 interrupt_stops_a_read :: proc(t: ^testing.T) {
-	p, err := start({command = {"/bin/sh", "-c", "exec sleep 30"}})
+	p, err := start({command = {"/bin/sh", "-c", "printf ready; exec sleep 30"}})
 	testing.expect_value(t, err, Error.None)
 	if p == nil { return }
 	defer destroy(p)
-	th := thread.create_and_start_with_poly_data(p, proc(p: ^Pty) { time.sleep(50 * time.Millisecond); interrupt(p) })
+	// Wait until the shell has printed "ready" before interrupting the blocking read.
+	w := Watch{p = p}
+	wt := watch_start(&w)
+	buf: [64]u8
+	got := make([dynamic]u8, context.temp_allocator)
+	for !strings.contains(string(got[:]), "ready") {
+		n, ok := read(p, buf[:])
+		if !ok { break }
+		append(&got, ..buf[:n])
+	}
+	sync.atomic_store(&w.done, true)
+	thread.join(wt)
+	thread.destroy(wt)
+	testing.expect(t, !w.fired && strings.contains(string(got[:]), "ready"), "the shell printed ready")
+
+	Interrupter :: struct { p: ^Pty, tid: int, reading: bool }
+	it := Interrupter{p = p, tid = sync.current_thread_id()}
+	th := thread.create_and_start_with_poly_data(&it, proc(it: ^Interrupter) {
+		began := time.tick_now()
+		for time.tick_since(began) < WATCHDOG {
+			if sync.atomic_load(&it.reading) && thread_sleeping(it.tid) { break }
+			time.sleep(time.Millisecond)
+		}
+		interrupt(it.p)
+	})
 	defer { thread.join(th); thread.destroy(th) }
 	began := time.tick_now()
+	sync.atomic_store(&it.reading, true)
 	_ = read_all(t, p)
 	testing.expect(t, time.tick_since(began) < 5 * time.Second)
 }
@@ -122,4 +158,7 @@ the_environment_says_the_terminal :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(joined, "TERM_PROGRAM=ardoise"))
 	testing.expect(t, strings.contains(joined, "EXTRA=1"))
 	testing.expect(t, strings.contains(joined, "PATH=/usr/bin:/bin"))
+	// No empty entry in the inherited environment (Odin dev-2026-11a os.environ trailing "" bug on Linux).
+	inherited := environment(nil, "ardoise", "1.2.3", nil, context.temp_allocator)
+	for kv in inherited { testing.expect(t, len(kv) > 0, "inherited environment has an empty entry") }
 }

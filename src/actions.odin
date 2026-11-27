@@ -63,54 +63,72 @@ Action :: enum u8 {
 	Quit,
 }
 
-ACTIONS := [Action]ui.Command{
-	.Sessions        = {id = "sessions", label = i18n.later("Switch session…"), group = i18n.later("Sessions"), keys = {{.K, {.Ctrl}}}, icon = lucide.LAYERS_2, tags = {"session", "project", "switch", "go to", "ctrl+k"}, scope = .Window},
-	.New_Session     = {id = "new_session", label = i18n.later("New session"), group = i18n.later("Sessions"), keys = {{.N, {.Ctrl, .Shift}}}, icon = lucide.FOLDER_PLUS, tags = {"session", "project", "workspace"}, scope = .Window},
-	.Rename_Session  = {id = "rename_session", label = i18n.later("Rename the session…"), group = i18n.later("Sessions"), icon = lucide.PENCIL, tags = {"name", "title"}, scope = .Window},
-	.Kill_Session    = {id = "kill_session", label = i18n.later("End the session"), group = i18n.later("Sessions"), icon = lucide.TRASH_2, tags = {"kill", "close", "stop", "quit"}, scope = .Window},
-	.New_Tab         = {id = "new_tab", label = i18n.later("New tab"), group = i18n.later("Tabs"), keys = {{.T, {.Ctrl, .Shift}}}, icon = lucide.PLUS, tags = {"tab", "shell", "open"}, scope = .Window},
-	.Close_Pane      = {id = "close_pane", label = i18n.later("Close the pane"), group = i18n.later("Panes"), keys = {{.W, {.Ctrl, .Shift}}}, icon = lucide.X, tags = {"close", "exit", "kill"}, scope = .Window},
-	.Close_Tab       = {id = "close_tab", label = i18n.later("Close the tab"), group = i18n.later("Tabs"), icon = lucide.X, tags = {"close", "exit"}, scope = .Window},
-	.Split_Right     = {id = "split_right", label = i18n.later("Split right"), group = i18n.later("Panes"), keys = {{.D, {.Ctrl, .Shift}}}, icon = lucide.COLUMNS_2, tags = {"split", "vertical", "side by side", "pane"}, scope = .Window},
-	.Split_Down      = {id = "split_down", label = i18n.later("Split down"), group = i18n.later("Panes"), keys = {{.E, {.Ctrl, .Shift}}}, icon = lucide.ROWS_2, tags = {"split", "horizontal", "below", "pane"}, scope = .Window},
-	.Next_Tab        = {id = "next_tab", label = i18n.later("Next tab"), group = i18n.later("Tabs"), keys = {{.Tab, {.Ctrl}}, {.Page_Down, {.Ctrl}}}, icon = lucide.CHEVRON_RIGHT, tags = {"tab", "switch"}, scope = .Window},
-	.Previous_Tab    = {id = "previous_tab", label = i18n.later("Previous tab"), group = i18n.later("Tabs"), keys = {{.Tab, {.Ctrl, .Shift}}, {.Page_Up, {.Ctrl}}}, icon = lucide.CHEVRON_LEFT, tags = {"tab", "switch"}, scope = .Window},
-	.Focus_Left      = {id = "focus_left", label = i18n.later("Pane on the left"), group = i18n.later("Panes"), keys = {{.Left, {.Ctrl, .Alt}}}, icon = lucide.ARROW_LEFT, tags = {"pane", "move", "focus"}, scope = .Window},
-	.Focus_Right     = {id = "focus_right", label = i18n.later("Pane on the right"), group = i18n.later("Panes"), keys = {{.Right, {.Ctrl, .Alt}}}, icon = lucide.ARROW_RIGHT, tags = {"pane", "move", "focus"}, scope = .Window},
-	.Focus_Up        = {id = "focus_up", label = i18n.later("Pane above"), group = i18n.later("Panes"), keys = {{.Up, {.Ctrl, .Alt}}}, icon = lucide.ARROW_UP, tags = {"pane", "move", "focus"}, scope = .Window},
-	.Focus_Down      = {id = "focus_down", label = i18n.later("Pane below"), group = i18n.later("Panes"), keys = {{.Down, {.Ctrl, .Alt}}}, icon = lucide.ARROW_DOWN, tags = {"pane", "move", "focus"}, scope = .Window},
-	.Previous_Prompt = {id = "previous_prompt", label = i18n.later("Previous command"), group = i18n.later("Panes"), keys = {{.Up, {.Ctrl, .Shift}}}, icon = lucide.CHEVRONS_UP, tags = {"prompt", "osc 133", "jump", "scroll"}, scope = .Window},
-	.Next_Prompt     = {id = "next_prompt", label = i18n.later("Next command"), group = i18n.later("Panes"), keys = {{.Down, {.Ctrl, .Shift}}}, icon = lucide.CHEVRONS_DOWN, tags = {"prompt", "osc 133", "jump", "scroll"}, scope = .Window},
-	.Copy            = {id = "copy", label = i18n.later("Copy"), group = i18n.later("Edit"), keys = {{.C, {.Ctrl, .Shift}}}, icon = lucide.COPY, tags = {"clipboard", "selection"}, scope = .Window},
-	.Paste           = {id = "paste", label = i18n.later("Paste"), group = i18n.later("Edit"), keys = {{.V, {.Ctrl, .Shift}}}, icon = lucide.CLIPBOARD_PASTE, tags = {"clipboard"}, scope = .Window},
-	.Select_All      = {id = "select_all", label = i18n.later("Select all"), group = i18n.later("Edit"), keys = {{.A, {.Ctrl, .Shift}}}, icon = lucide.SCAN_TEXT, tags = {"selection", "everything"}, scope = .Window},
-	.Clear           = {id = "clear", label = i18n.later("Clear the history"), group = i18n.later("Edit"), icon = lucide.ERASER, tags = {"clear", "reset", "scrollback"}, scope = .Window},
-	.Rename_Tab      = {id = "rename_tab", label = i18n.later("Rename the tab…"), group = i18n.later("Tabs"), icon = lucide.PENCIL, tags = {"name", "title"}, scope = .Window},
-	.Settings        = {id = "settings", label = i18n.later("Settings"), group = i18n.later("Ardoise"), keys = {{.Comma, {.Ctrl}}}, icon = lucide.SETTINGS, tags = {"preferences", "options", "configuration"}, scope = .Window, toggle = true},
-	.Shortcuts       = {id = "shortcuts", label = i18n.later("Keyboard shortcuts"), group = i18n.later("Ardoise"), keys = {{.F1, {}}}, icon = lucide.KEYBOARD, tags = {"keys", "help", "cheat sheet"}, scope = .Window},
-	.Commands        = {id = "commands", label = i18n.later("All commands…"), group = i18n.later("Ardoise"), keys = {{.P, {.Ctrl, .Shift}}}, icon = lucide.COMMAND, tags = {"palette", "actions"}, scope = .Window},
-	.New_Window      = {id = "new_window", label = i18n.later("New window"), group = i18n.later("Window"), icon = lucide.APP_WINDOW, tags = {"window", "open"}, scope = .Window},
-	.Minimize        = {id = "minimize", label = i18n.later("Minimize"), group = i18n.later("Window"), icon = lucide.MINUS, tags = {"hide", "taskbar"}, scope = .Window},
-	.Maximize        = {id = "maximize", label = i18n.later("Maximize"), group = i18n.later("Window"), icon = lucide.MAXIMIZE, tags = {"window", "restore"}, scope = .Window},
-	.Full_Screen     = {id = "full_screen", label = i18n.later("Full screen"), group = i18n.later("Window"), keys = {{.F11, {}}}, icon = lucide.MAXIMIZE_2, tags = {"fullscreen", "kiosk"}, scope = .Window, toggle = true},
-	.Check_Updates   = {id = "check_updates", label = i18n.later("Check for updates"), group = i18n.later("Ardoise"), icon = lucide.REFRESH_CW, tags = {"update", "version", "new"}, scope = .Window},
-	.Update_Install  = {id = "update_install", label = i18n.later("Install the update"), group = i18n.later("Ardoise"), icon = lucide.DOWNLOAD, tags = {"update"}, scope = .Window},
-	.Update_Restart  = {id = "update_restart", label = i18n.later("Restart to update"), group = i18n.later("Ardoise"), icon = lucide.ROTATE_CW, tags = {"update", "restart"}, scope = .Window},
-	.About           = {id = "about", label = i18n.later("About Ardoise"), group = i18n.later("Ardoise"), icon = lucide.INFO, tags = {"version", "credits"}, scope = .Window},
-	.Website         = {id = "website", label = i18n.later("Ardoise's website"), group = i18n.later("Ardoise"), icon = lucide.GLOBE, tags = {"site", "home page", "web"}, scope = .Window},
-	.Report          = {id = "report", label = i18n.later("Report a problem"), group = i18n.later("Ardoise"), icon = lucide.BUG, tags = {"bug", "issue", "feedback"}, scope = .Window},
-	.Changelog       = {id = "changelog", label = i18n.later("What's new"), group = i18n.later("Ardoise"), icon = lucide.SCROLL_TEXT, tags = {"changes", "release notes", "news"}, scope = .Window},
-	.Settings_Folder = {id = "settings_folder", label = i18n.later("Open the settings folder"), group = i18n.later("Ardoise"), icon = lucide.FOLDER_COG_2, tags = {"config", "preferences", "files"}, scope = .Window},
-	.Version_Copy    = {id = "version_copy", label = i18n.later("Copy the version"), group = i18n.later("Ardoise"), icon = lucide.CLIPBOARD_COPY, tags = {"version", "about"}, scope = .Window},
-	.Theme_Next      = {id = "theme_next", label = i18n.later("Next theme"), group = i18n.later("Appearance"), icon = lucide.PALETTE, tags = {"colours", "look"}, scope = .Window},
-	.Theme_Previous  = {id = "theme_previous", label = i18n.later("Previous theme"), group = i18n.later("Appearance"), icon = lucide.PALETTE, tags = {"colours", "look"}, scope = .Window},
-	.Density         = {id = "density", label = i18n.later("Compact rows"), group = i18n.later("Appearance"), icon = lucide.ROWS_4, tags = {"density", "compact", "comfortable"}, scope = .Window, toggle = true},
-	.Animations      = {id = "animations", label = i18n.later("Animations"), group = i18n.later("Appearance"), icon = lucide.SPARKLES, tags = {"motion", "reduce"}, scope = .Window, toggle = true},
-	.Text_Bigger     = {id = "text_bigger", label = i18n.later("Bigger interface text"), group = i18n.later("Appearance"), icon = lucide.A_LARGE_SMALL, tags = {"font", "size"}, scope = .Window},
-	.Text_Smaller    = {id = "text_smaller", label = i18n.later("Smaller interface text"), group = i18n.later("Appearance"), icon = lucide.A_LARGE_SMALL, tags = {"font", "size"}, scope = .Window},
-	.Text_Reset      = {id = "text_reset", label = i18n.later("Interface text at its size"), group = i18n.later("Appearance"), icon = lucide.A_LARGE_SMALL, tags = {"font", "size", "default"}, scope = .Window},
-	.Restart         = {id = "restart", label = i18n.later("Restart Ardoise"), group = i18n.later("Ardoise"), icon = lucide.ROTATE_CW, tags = {"reload", "relaunch"}, scope = .Window},
-	.Quit            = {id = "quit", label = i18n.later("Quit (the sessions go on)"), group = i18n.later("Ardoise"), keys = {{.Q, {.Ctrl, .Shift}}}, icon = lucide.LOG_OUT, tags = {"exit", "close"}, scope = .Window},
+@(private = "file")
+Action_Def :: struct { action: Action, cmd: ui.Command }
+
+// Split into two tables and filled at init: one non-constant [Action]ui.Command exceeds Odin's 4 KiB codegen warning
+// threshold (i18n.later is a procedure call), while keeping the key and tag slices in static storage.
+@(private = "file")
+TERMINAL_ACTIONS := [?]Action_Def{
+	{.Sessions,        {id = "sessions", label = i18n.later("Switch session…"), group = i18n.later("Sessions"), keys = {{.K, {.Ctrl}}}, icon = lucide.LAYERS_2, tags = {"session", "project", "switch", "go to", "ctrl+k"}, scope = .Window}},
+	{.New_Session,     {id = "new_session", label = i18n.later("New session"), group = i18n.later("Sessions"), keys = {{.N, {.Ctrl, .Shift}}}, icon = lucide.FOLDER_PLUS, tags = {"session", "project", "workspace"}, scope = .Window}},
+	{.Rename_Session,  {id = "rename_session", label = i18n.later("Rename the session…"), group = i18n.later("Sessions"), icon = lucide.PENCIL, tags = {"name", "title"}, scope = .Window}},
+	{.Kill_Session,    {id = "kill_session", label = i18n.later("End the session"), group = i18n.later("Sessions"), icon = lucide.TRASH_2, tags = {"kill", "close", "stop", "quit"}, scope = .Window}},
+	{.New_Tab,         {id = "new_tab", label = i18n.later("New tab"), group = i18n.later("Tabs"), keys = {{.T, {.Ctrl, .Shift}}}, icon = lucide.PLUS, tags = {"tab", "shell", "open"}, scope = .Window}},
+	{.Close_Pane,      {id = "close_pane", label = i18n.later("Close the pane"), group = i18n.later("Panes"), keys = {{.W, {.Ctrl, .Shift}}}, icon = lucide.X, tags = {"close", "exit", "kill"}, scope = .Window}},
+	{.Close_Tab,       {id = "close_tab", label = i18n.later("Close the tab"), group = i18n.later("Tabs"), icon = lucide.X, tags = {"close", "exit"}, scope = .Window}},
+	{.Split_Right,     {id = "split_right", label = i18n.later("Split right"), group = i18n.later("Panes"), keys = {{.D, {.Ctrl, .Shift}}}, icon = lucide.COLUMNS_2, tags = {"split", "vertical", "side by side", "pane"}, scope = .Window}},
+	{.Split_Down,      {id = "split_down", label = i18n.later("Split down"), group = i18n.later("Panes"), keys = {{.E, {.Ctrl, .Shift}}}, icon = lucide.ROWS_2, tags = {"split", "horizontal", "below", "pane"}, scope = .Window}},
+	{.Next_Tab,        {id = "next_tab", label = i18n.later("Next tab"), group = i18n.later("Tabs"), keys = {{.Tab, {.Ctrl}}, {.Page_Down, {.Ctrl}}}, icon = lucide.CHEVRON_RIGHT, tags = {"tab", "switch"}, scope = .Window}},
+	{.Previous_Tab,    {id = "previous_tab", label = i18n.later("Previous tab"), group = i18n.later("Tabs"), keys = {{.Tab, {.Ctrl, .Shift}}, {.Page_Up, {.Ctrl}}}, icon = lucide.CHEVRON_LEFT, tags = {"tab", "switch"}, scope = .Window}},
+	{.Focus_Left,      {id = "focus_left", label = i18n.later("Pane on the left"), group = i18n.later("Panes"), keys = {{.Left, {.Ctrl, .Alt}}}, icon = lucide.ARROW_LEFT, tags = {"pane", "move", "focus"}, scope = .Window}},
+	{.Focus_Right,     {id = "focus_right", label = i18n.later("Pane on the right"), group = i18n.later("Panes"), keys = {{.Right, {.Ctrl, .Alt}}}, icon = lucide.ARROW_RIGHT, tags = {"pane", "move", "focus"}, scope = .Window}},
+	{.Focus_Up,        {id = "focus_up", label = i18n.later("Pane above"), group = i18n.later("Panes"), keys = {{.Up, {.Ctrl, .Alt}}}, icon = lucide.ARROW_UP, tags = {"pane", "move", "focus"}, scope = .Window}},
+	{.Focus_Down,      {id = "focus_down", label = i18n.later("Pane below"), group = i18n.later("Panes"), keys = {{.Down, {.Ctrl, .Alt}}}, icon = lucide.ARROW_DOWN, tags = {"pane", "move", "focus"}, scope = .Window}},
+	{.Previous_Prompt, {id = "previous_prompt", label = i18n.later("Previous command"), group = i18n.later("Panes"), keys = {{.Up, {.Ctrl, .Shift}}}, icon = lucide.CHEVRONS_UP, tags = {"prompt", "osc 133", "jump", "scroll"}, scope = .Window}},
+	{.Next_Prompt,     {id = "next_prompt", label = i18n.later("Next command"), group = i18n.later("Panes"), keys = {{.Down, {.Ctrl, .Shift}}}, icon = lucide.CHEVRONS_DOWN, tags = {"prompt", "osc 133", "jump", "scroll"}, scope = .Window}},
+	{.Copy,            {id = "copy", label = i18n.later("Copy"), group = i18n.later("Edit"), keys = {{.C, {.Ctrl, .Shift}}}, icon = lucide.COPY, tags = {"clipboard", "selection"}, scope = .Window}},
+	{.Paste,           {id = "paste", label = i18n.later("Paste"), group = i18n.later("Edit"), keys = {{.V, {.Ctrl, .Shift}}}, icon = lucide.CLIPBOARD_PASTE, tags = {"clipboard"}, scope = .Window}},
+	{.Select_All,      {id = "select_all", label = i18n.later("Select all"), group = i18n.later("Edit"), keys = {{.A, {.Ctrl, .Shift}}}, icon = lucide.SCAN_TEXT, tags = {"selection", "everything"}, scope = .Window}},
+	{.Clear,           {id = "clear", label = i18n.later("Clear the history"), group = i18n.later("Edit"), icon = lucide.ERASER, tags = {"clear", "reset", "scrollback"}, scope = .Window}},
+	{.Rename_Tab,      {id = "rename_tab", label = i18n.later("Rename the tab…"), group = i18n.later("Tabs"), icon = lucide.PENCIL, tags = {"name", "title"}, scope = .Window}},
+	{.Settings,        {id = "settings", label = i18n.later("Settings"), group = i18n.later("Ardoise"), keys = {{.Comma, {.Ctrl}}}, icon = lucide.SETTINGS, tags = {"preferences", "options", "configuration"}, scope = .Window, toggle = true}},
+	{.Shortcuts,       {id = "shortcuts", label = i18n.later("Keyboard shortcuts"), group = i18n.later("Ardoise"), keys = {{.F1, {}}}, icon = lucide.KEYBOARD, tags = {"keys", "help", "cheat sheet"}, scope = .Window}},
+	{.Commands,        {id = "commands", label = i18n.later("All commands…"), group = i18n.later("Ardoise"), keys = {{.P, {.Ctrl, .Shift}}}, icon = lucide.COMMAND, tags = {"palette", "actions"}, scope = .Window}},
+}
+
+@(private = "file")
+PROGRAM_ACTIONS := [?]Action_Def{
+	{.New_Window,      {id = "new_window", label = i18n.later("New window"), group = i18n.later("Window"), icon = lucide.APP_WINDOW, tags = {"window", "open"}, scope = .Window}},
+	{.Minimize,        {id = "minimize", label = i18n.later("Minimize"), group = i18n.later("Window"), icon = lucide.MINUS, tags = {"hide", "taskbar"}, scope = .Window}},
+	{.Maximize,        {id = "maximize", label = i18n.later("Maximize"), group = i18n.later("Window"), icon = lucide.MAXIMIZE, tags = {"window", "restore"}, scope = .Window}},
+	{.Full_Screen,     {id = "full_screen", label = i18n.later("Full screen"), group = i18n.later("Window"), keys = {{.F11, {}}}, icon = lucide.MAXIMIZE_2, tags = {"fullscreen", "kiosk"}, scope = .Window, toggle = true}},
+	{.Check_Updates,   {id = "check_updates", label = i18n.later("Check for updates"), group = i18n.later("Ardoise"), icon = lucide.REFRESH_CW, tags = {"update", "version", "new"}, scope = .Window}},
+	{.Update_Install,  {id = "update_install", label = i18n.later("Install the update"), group = i18n.later("Ardoise"), icon = lucide.DOWNLOAD, tags = {"update"}, scope = .Window}},
+	{.Update_Restart,  {id = "update_restart", label = i18n.later("Restart to update"), group = i18n.later("Ardoise"), icon = lucide.ROTATE_CW, tags = {"update", "restart"}, scope = .Window}},
+	{.About,           {id = "about", label = i18n.later("About Ardoise"), group = i18n.later("Ardoise"), icon = lucide.INFO, tags = {"version", "credits"}, scope = .Window}},
+	{.Website,         {id = "website", label = i18n.later("Ardoise's website"), group = i18n.later("Ardoise"), icon = lucide.GLOBE, tags = {"site", "home page", "web"}, scope = .Window}},
+	{.Report,          {id = "report", label = i18n.later("Report a problem"), group = i18n.later("Ardoise"), icon = lucide.BUG, tags = {"bug", "issue", "feedback"}, scope = .Window}},
+	{.Changelog,       {id = "changelog", label = i18n.later("What's new"), group = i18n.later("Ardoise"), icon = lucide.SCROLL_TEXT, tags = {"changes", "release notes", "news"}, scope = .Window}},
+	{.Settings_Folder, {id = "settings_folder", label = i18n.later("Open the settings folder"), group = i18n.later("Ardoise"), icon = lucide.FOLDER_COG_2, tags = {"config", "preferences", "files"}, scope = .Window}},
+	{.Version_Copy,    {id = "version_copy", label = i18n.later("Copy the version"), group = i18n.later("Ardoise"), icon = lucide.CLIPBOARD_COPY, tags = {"version", "about"}, scope = .Window}},
+	{.Theme_Next,      {id = "theme_next", label = i18n.later("Next theme"), group = i18n.later("Appearance"), icon = lucide.PALETTE, tags = {"colours", "look"}, scope = .Window}},
+	{.Theme_Previous,  {id = "theme_previous", label = i18n.later("Previous theme"), group = i18n.later("Appearance"), icon = lucide.PALETTE, tags = {"colours", "look"}, scope = .Window}},
+	{.Density,         {id = "density", label = i18n.later("Compact rows"), group = i18n.later("Appearance"), icon = lucide.ROWS_4, tags = {"density", "compact", "comfortable"}, scope = .Window, toggle = true}},
+	{.Animations,      {id = "animations", label = i18n.later("Animations"), group = i18n.later("Appearance"), icon = lucide.SPARKLES, tags = {"motion", "reduce"}, scope = .Window, toggle = true}},
+	{.Text_Bigger,     {id = "text_bigger", label = i18n.later("Bigger interface text"), group = i18n.later("Appearance"), icon = lucide.A_LARGE_SMALL, tags = {"font", "size"}, scope = .Window}},
+	{.Text_Smaller,    {id = "text_smaller", label = i18n.later("Smaller interface text"), group = i18n.later("Appearance"), icon = lucide.A_LARGE_SMALL, tags = {"font", "size"}, scope = .Window}},
+	{.Text_Reset,      {id = "text_reset", label = i18n.later("Interface text at its size"), group = i18n.later("Appearance"), icon = lucide.A_LARGE_SMALL, tags = {"font", "size", "default"}, scope = .Window}},
+	{.Restart,         {id = "restart", label = i18n.later("Restart Ardoise"), group = i18n.later("Ardoise"), icon = lucide.ROTATE_CW, tags = {"reload", "relaunch"}, scope = .Window}},
+	{.Quit,            {id = "quit", label = i18n.later("Quit (the sessions go on)"), group = i18n.later("Ardoise"), keys = {{.Q, {.Ctrl, .Shift}}}, icon = lucide.LOG_OUT, tags = {"exit", "close"}, scope = .Window}},
+}
+
+ACTIONS: [Action]ui.Command
+
+@(init)
+actions_init :: proc "contextless" () {
+	for e in TERMINAL_ACTIONS { ACTIONS[e.action] = e.cmd }
+	for e in PROGRAM_ACTIONS { ACTIONS[e.action] = e.cmd }
 }
 
 actions_known :: proc() -> []ui.Command { return slice.enumerated_array(&ACTIONS) }

@@ -75,8 +75,13 @@ start :: proc(o: Options, allocator := context.allocator) -> (p: ^Pty, err: Erro
 	}
 	// (libc's environ is not declared here: a foreign variable gets a mangled name in an optimised build)
 	env := o.env != nil ? o.env : environment_now(context.temp_allocator)
-	e := make([]cstring, len(env) + 1, context.temp_allocator)
-	for kv, i in env { e[i] = strings.clone_to_cstring(kv, context.temp_allocator) }
+	e := make([dynamic]cstring, 0, len(env) + 1, context.temp_allocator)
+	for kv in env {
+		// Odin dev-2026-11a's os.environ appends a trailing "" on Linux; empty envp entries crash strict children (e.g. Zig).
+		if len(kv) == 0 { continue }
+		append(&e, strings.clone_to_cstring(kv, context.temp_allocator))
+	}
+	append(&e, nil)
 	envp := raw_data(e)
 	path, found := find_program(command[0], o.env)
 	if !found { return nil, .Not_Started }
@@ -231,7 +236,14 @@ default_shell :: proc(allocator := context.allocator) -> string {
 // This process's environment, "NAME=value".
 environment_now :: proc(allocator := context.allocator) -> []string {
 	env, _ := os.environ(allocator)
-	return env
+	// Drop empty entries from Odin dev-2026-11a's os.environ off-by-one bug on Linux.
+	n := 0
+	for kv in env {
+		if len(kv) == 0 { continue }
+		env[n] = kv
+		n += 1
+	}
+	return env[:n]
 }
 
 @(private = "file")
