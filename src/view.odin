@@ -111,7 +111,9 @@ build_title :: proc(app: ^App, em: f32) {
 				if t.id == s.active { selected = i }
 			}
 			ui.next({height = ui.pct(1)})
-			if ui.tabs("###tabs", labels, icons, &selected) { tab_select(app, s.tabs[selected].id) }
+			res := ui.tabs_ex("###tabs", labels, icons, &selected, {style = .Underline})
+			if res.changed { tab_select(app, s.tabs[selected].id) }
+			if res.closed >= 0 { conn_call(app.conn, "tab.close", fmt.tprintf(`{{"tab":%d}}`, s.tabs[res.closed].id)) }
 			tool(app, .New_Tab, em)
 		}
 		ui.next({width = ui.fill(), height = ui.pct(1)})

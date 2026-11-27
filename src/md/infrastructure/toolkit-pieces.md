@@ -19,8 +19,5 @@ What the toolkit itself lacks (not built here: the toolkit is not edited by this
 - **gt:platform: physical keys.** The kitty keyboard protocol reports the key's place on a US layout and the keys a
   layout shifts; gt:platform gives the logical key only, so ardoise encodes the logical one. The keypad's keys, F13 to
   F24 and the media keys are missing too.
-- **gt:render: a CPU first frame** (the `cpu-first` branch): the window's first frame drawn on the CPU while the GPU
-  device starts. ardoise's first frame is already a cheap draw list (the panes' text, no image, no blur); the seam is
-  the host's first frame, which ardoise does not override.
 
 The list grows with each round; the final one is in the report of the work.
