@@ -354,3 +354,70 @@ ssh_targets :: proc(t: ^testing.T) {
 		testing.expectf(t, ok == c.ok && (!ok || host == c.host && port == c.port), "%s: %s %s %v", c.in_, host, port, ok)
 	}
 }
+
+// The protocols a program speaks, through a real shell: what the server records (OSC 7501, 9;4, 133), what it tells
+// the clients (OSC 9, 777, 52), and what it answers (DECRQM of modes 2026 and 2027, the kitty keyboard and graphics
+// queries, mode 2048's size report, mode 2031's report on a theme change). An answer reaches the shell's terminal,
+// whose echo shows it in the output: that is what the test reads.
+@(test)
+the_protocols :: proc(t: ^testing.T) {
+	r := server_up(t, "protocols")
+	defer server_down(r)
+	seen: Seen
+	defer seen_free(&seen)
+	c, why := client_connect(r.opts.dir, {client = "test", vt = "test"}, hooks_of(&seen))
+	if !testing.expect(t, why == "", why) { return }
+	defer client_destroy(c)
+	ids := call(t, c, "session.new", `{"cols":80,"rows":24}`)
+	pane := u32(field_int(ids, "pane"))
+	call(t, c, "events.subscribe", "{}")
+	call(t, c, "pane.attach", fmt.tprintf(`{{"pane":%d,"cols":80,"rows":24}}`, pane))
+	wait_for(t, &seen, "a snapshot", proc(s: ^Seen, _: string) -> bool { return s.snapshots == 1 })
+	run :: proc(c: ^Client, pane: u32, line: string) { client_input(c, pane, transmute([]u8)strings.concatenate({line, "\r"}, context.temp_allocator)) }
+	event_has :: proc(s: ^Seen, what: string) -> bool {
+		for e in s.events { if strings.contains(e, what) { return true } }
+		return false
+	}
+	// told to the clients
+	run(c, pane, `printf '\033]9;hi-nine\033\\'`)
+	wait_for(t, &seen, `"body":"hi-nine"`, event_has)
+	run(c, pane, `printf '\033]777;notify;T777;B777\033\\'`)
+	wait_for(t, &seen, `"title":"T777"`, event_has)
+	run(c, pane, `printf '\033]52;c;aGVsbG8=\033\\'`)
+	wait_for(t, &seen, `"text":"hello"`, event_has)
+	// recorded in the model
+	run(c, pane, `printf '\033]9;4;1;40\033\\\033]7501;state=blocked:kind=question:id=q:app=agent\033\\\033]133;D;3\033\\'`)
+	model_has :: proc(t: ^testing.T, c: ^Client, what: string) -> bool {
+		began := time.tick_now()
+		for time.tick_since(began) < BOUND {
+			result, _ := client_call_wait(c, "session.list", "{}", BOUND, context.temp_allocator)
+			if strings.contains(result, what) { return true }
+			time.sleep(5 * time.Millisecond)
+		}
+		testing.expectf(t, false, "the model says %s", what)
+		return false
+	}
+	model_has(t, c, `"progress":40`)
+	model_has(t, c, `"state":"blocked"`)
+	model_has(t, c, `"last_exit":3`)
+	// answered by the server (seen through the terminal's echo)
+	run(c, pane, `printf '\033[?2026$p'; read -rs -t 3 -d y a; echo "A:${a#?}"`)
+	wait_for(t, &seen, "A:[?2026;", output_has)
+	run(c, pane, `printf '\033[?2027$p'; read -rs -t 3 -d y a; echo "A:${a#?}"`)
+	wait_for(t, &seen, "A:[?2027;", output_has)
+	run(c, pane, `printf '\033[?u'; read -rs -t 3 -d u a; echo "A:${a#?}u"`)
+	wait_for(t, &seen, "A:[?0u", output_has)
+	run(c, pane, `printf '\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\033\\'; read -rs -t 3 -d K a; echo "A:${a#?}K"`)
+	wait_for(t, &seen, "A:_Gi=31;OK", output_has)
+	// (mode 2048 reports once when it is set, at the size then; the next report is the resize's)
+	run(c, pane, `printf '\033[?2048h'; read -rs -t 3 -d t a; echo "A:${a#?}t"; read -rs -t 5 -d t b; echo "B:${b#?}t"`)
+	wait_for(t, &seen, "A:[48;24;80;", output_has)
+	client_size(c, pane, {cols = 72, rows = 20})
+	wait_for(t, &seen, "B:[48;20;72;", output_has)
+	// (the theme changes once the mode is set: its printf's own bytes, not the command line's echo, say so)
+	run(c, pane, `printf '\033[?2031h'; read -rs -t 5 -d n a; echo "A:${a#?}n"`)
+	wait_for(t, &seen, "\x1b[?2031h", output_has)
+	call(t, c, "theme.set", `{"background":0,"foreground":16777215,"dark":true}`)
+	call(t, c, "theme.set", `{"background":16777215,"foreground":0,"dark":false}`)
+	wait_for(t, &seen, "A:[?997;2n", output_has)
+}

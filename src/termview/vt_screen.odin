@@ -481,6 +481,15 @@ mods_of :: proc(m: platform.Modifiers) -> vt.Mods {
 	return v
 }
 
+// The kitty keyboard flags the program set (CSI > flags u), 0 none: what its keys are encoded with.
+screen_kitty_flags :: proc(s: ^Screen) -> u8 {
+	sync.lock(&s.lock)
+	defer sync.unlock(&s.lock)
+	flags: u8
+	vt.terminal_get(s.term, vt.TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &flags)
+	return flags
+}
+
 // A key as Ghostty says it, with the modes the program set (application cursor keys, the kitty keyboard protocol and
 // its flags: releases, every key as an escape code).
 @(private)

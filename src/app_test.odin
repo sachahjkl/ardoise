@@ -171,4 +171,20 @@ the_interface_never_waits :: proc(t: ^testing.T) {
 	testing.expect_value(t, base.blocking_count_here() - before, 0)
 }
 
+// The kitty keyboard protocol: a program that pushes its flags (CSI > 1 u, disambiguate) gets Escape as CSI 27 u, not
+// a lone ESC; the window encodes it from the flags its screen holds.
+@(test)
+keys_follow_the_kitty_protocol :: proc(t: ^testing.T) {
+	s, app := start(t)
+	session.wait_until(s, app, prompt_shown, "the shell's prompt")
+	session.type_text(s, `printf '\033[>1u'; read -rs -t 5 -d u k; printf '\033[<u'; echo "K:${k#?}u"`)
+	session.key(s, .Return)
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		pv := focused_pane(app)
+		return pv != nil && termview.screen_kitty_flags(&pv.screen) != 0
+	}, "the program's kitty flags")
+	session.key(s, .Escape)
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "K:[27u") }, "Escape as CSI 27 u")
+}
+
 _ :: fmt
