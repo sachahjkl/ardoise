@@ -41,7 +41,7 @@ owner_sddl :: proc(allocator := context.temp_allocator) -> (string, bool) {
 	sid_w: win.LPWSTR
 	if !ConvertSidToStringSidW(tu.User.Sid, &sid_w) || sid_w == nil { return "", false }
 	defer win.LocalFree(sid_w)
-	sid, err := win.wstring_to_utf8_alloc(sid_w, -1, context.temp_allocator)
+	sid, err := win.wstring_to_utf8_alloc(win.wstring(sid_w), -1, context.temp_allocator)
 	if err != nil || sid == "" { return "", false }
 	return fmt.aprintf("D:P(A;;GA;;;%s)", sid, allocator = allocator), true
 }
