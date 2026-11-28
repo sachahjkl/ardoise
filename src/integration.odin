@@ -44,7 +44,7 @@ VENDOR_MARK_PNG :: #load("../assets/froment-software-64.png")
 ardoise_identity :: proc() -> desktop.Identity {
 	sync.once_do(&identity_once, proc() {
 		id := desktop.identity_of("Froment Software", APP_TITLE, APP_NAME, runtime.heap_allocator())
-		id.description = "A terminal that keeps your shells alive: close the window, open it again here or from another computer."
+		id.description = "Terminal"
 		id.generic_name, id.categories = "Terminal", "System;TerminalEmulator;"
 		id.keywords = "terminal;shell;console;command;prompt;ssh;session;"
 		id.uninstall_arguments = "--setup"
