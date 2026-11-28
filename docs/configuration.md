@@ -3,7 +3,8 @@
 ardoise's preferences are in `$XDG_CONFIG_HOME/FromentSoftware/Ardoise/prefs` (Windows: `%APPDATA%\FromentSoftware\Ardoise\prefs`),
 one `name = value` a line, set by the settings page (Ctrl+,). `--pref name=value` sets one for a run. The toolkit's own
 (appearance, text, scrolling, input, delays, rendering, keys, updates, messages) are in gui_toolkit's
-`docs/configuration.md`.
+`docs/configuration.md`. `appearance.theme` defaults to `Terminal` (neutral black and classic xterm ANSI colours, with
+a neutral light version); `Ardoise` (slate and chalk) and the toolkit's built-in themes remain selectable beside it.
 
 | Name | Default | What it does |
 |---|---|---|

@@ -28,7 +28,7 @@ CLIPBOARD_PREF     :: "terminal.clipboard_write"
 @(private = "file")
 standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 	d := prefs_page.STANDARD_DEFAULTS
-	d.theme, d.app_name = "Ardoise", APP_TITLE
+	d.theme, d.app_name = THEME_TERMINAL.name, APP_TITLE
 	return d
 }
 
