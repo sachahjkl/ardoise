@@ -28,22 +28,33 @@ foreign advapi32 {
 // SDDL granting full access only to the current process's user account (and SYSTEM): unlike OW (OWNER_RIGHTS), an
 // explicit user SID allows CreateFileW from the same user including elevated administrator tokens.
 @(private = "file")
-owner_sddl :: proc(allocator := context.temp_allocator) -> (string, bool) {
+owner_sddl :: proc(allocator := context.temp_allocator) -> (sddl: string, why: string) {
 	tok: win.HANDLE
-	if !win.OpenProcessToken(win.GetCurrentProcess(), win.TOKEN_QUERY, &tok) { return "", false }
+	if !win.OpenProcessToken(win.GetCurrentProcess(), win.TOKEN_QUERY, &tok) {
+		return "", fmt.tprintf("OpenProcessToken failed (%d)", win.GetLastError())
+	}
 	defer win.CloseHandle(tok)
 	need: win.DWORD
 	_ = win.GetTokenInformation(tok, .TokenUser, nil, 0, &need)
-	if need == 0 { return "", false }
-	buf := make([]u8, int(need), context.temp_allocator)
-	if !win.GetTokenInformation(tok, .TokenUser, raw_data(buf), need, &need) { return "", false }
+	if need == 0 {
+		return "", fmt.tprintf("GetTokenInformation size failed (%d)", win.GetLastError())
+	}
+	// (8-byte aligned: GetTokenInformation requires pointer alignment for TOKEN_USER)
+	buf := make([]u64, (int(need) + 7) / 8, context.temp_allocator)
+	if !win.GetTokenInformation(tok, .TokenUser, raw_data(buf), need, &need) {
+		return "", fmt.tprintf("GetTokenInformation failed (%d)", win.GetLastError())
+	}
 	tu := (^win.TOKEN_USER)(raw_data(buf))
 	sid_w: win.LPWSTR
-	if !ConvertSidToStringSidW(tu.User.Sid, &sid_w) || sid_w == nil { return "", false }
+	if !ConvertSidToStringSidW(tu.User.Sid, &sid_w) || sid_w == nil {
+		return "", fmt.tprintf("ConvertSidToStringSidW failed (%d)", win.GetLastError())
+	}
 	defer win.LocalFree(sid_w)
 	sid, err := win.wstring_to_utf8_alloc(win.wstring(sid_w), -1, context.temp_allocator)
-	if err != nil || sid == "" { return "", false }
-	return fmt.aprintf("D:P(A;;GA;;;%s)", sid, allocator = allocator), true
+	if err != nil || sid == "" {
+		return "", fmt.tprintf("sid utf8 failed (%v)", err)
+	}
+	return fmt.aprintf("D:P(A;;GA;;;%s)", sid, allocator = allocator), ""
 }
 @(private = "file", default_calling_convention = "system")
 foreign kernel32 {
@@ -169,8 +180,11 @@ pipe_make :: proc(ls: ^Listener, first: bool) -> win.HANDLE {
 listen :: proc(dir: string) -> (ls: Listener, why: string) {
 	ls.name = strings.clone(pipe_name(dir))
 	// (current user's SID only: the account that runs the server, no one else, not even to read)
-	sddl, ok_sid := owner_sddl()
-	if !ok_sid || !ConvertStringSecurityDescriptorToSecurityDescriptorW(win.utf8_to_wstring(sddl), 1, &ls.sd, nil) { return {}, "no security descriptor" }
+	sddl, sid_why := owner_sddl()
+	if sid_why != "" { return {}, fmt.tprintf("no security descriptor: %s", sid_why) }
+	if !ConvertStringSecurityDescriptorToSecurityDescriptorW(win.utf8_to_wstring(sddl), 1, &ls.sd, nil) {
+		return {}, fmt.tprintf("no security descriptor: ConvertSD(%q) failed (%d)", sddl, win.GetLastError())
+	}
 	ls.accept_ev = win.CreateEventW(nil, true, false, nil)
 	ls.first = pipe_make(&ls, true)
 	// (FILE_FLAG_FIRST_PIPE_INSTANCE: the name taken means another server holds it)

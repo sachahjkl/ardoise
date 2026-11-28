@@ -72,6 +72,13 @@ jobs:
 
       - uses: ./ext/gui_toolkit/.github/actions/setup-odin
 
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ext/gui_toolkit/build/native
+            build/vt
+          key: win-deps-${{ hashFiles('ext/gui_toolkit/native/**', 'tools/ardoisetool/build.odin') }}
+
       - name: ardoisetool check, package
         shell: pwsh
         run: |
