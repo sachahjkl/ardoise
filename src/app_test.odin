@@ -19,8 +19,13 @@ import session "gt:testkit/session"
 import ss "shellserver"
 import termview "termview"
 
-@(private = "file", rodata) TEST_SHELL := [?]string{"/bin/sh"}
-@(private = "file", rodata) TEST_ENV := [?]string{"PS1=\x1b[1;33mardoise\x1b[0m:\x1b[34m~/work\x1b[0m$ ", "ENV=", "LANG=C.UTF-8"}
+when ODIN_OS == .Windows {
+	@(private = "file", rodata) TEST_SHELL := [?]string{"cmd.exe", "/Q", "/K", "prompt ardoise:~/work$ "}
+	@(private = "file", rodata) TEST_ENV := [?]string{}
+} else {
+	@(private = "file", rodata) TEST_SHELL := [?]string{"/bin/sh"}
+	@(private = "file", rodata) TEST_ENV := [?]string{"PS1=\x1b[1;33mardoise\x1b[0m:\x1b[34m~/work\x1b[0m$ ", "ENV=", "LANG=C.UTF-8"}
+}
 
 Test_Server :: struct { opts: ss.Server_Options, th: ^thread.Thread }
 
@@ -101,7 +106,7 @@ prompt_shown :: proc(s: ^session.Session, app: ^App) -> bool { return pane_says(
 a_window_shows_a_shell_and_its_echo :: proc(t: ^testing.T) {
 	s, app := start(t)
 	session.wait_until(s, app, prompt_shown, "the shell's prompt")
-	session.type_text(s, "echo hel''lo")
+	session.type_text(s, ODIN_OS == .Windows ? "echo hel^lo" : "echo hel''lo")
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "hello\n") }, "the echo")
 	// the frame drew the pane's rows: its view built them
@@ -121,7 +126,7 @@ a_split_makes_a_second_pane_that_takes_the_keyboard :: proc(t: ^testing.T) {
 		return t != nil && len(t.panes) == 2 && app.focus != 0 && prompt_shown(s, app)
 	}, "two panes")
 	testing.expect(t, app.focus != first, "the new pane has the keyboard")
-	session.type_text(s, "echo sec''ond")
+	session.type_text(s, ODIN_OS == .Windows ? "echo sec^ond" : "echo sec''ond")
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "second") }, "the echo in the new pane")
 }
@@ -162,7 +167,7 @@ the_interface_never_waits :: proc(t: ^testing.T) {
 	s, app := start(t)
 	session.wait_until(s, app, prompt_shown, "the shell's prompt")
 	before := base.blocking_count_here()
-	session.type_text(s, "echo x''y")
+	session.type_text(s, ODIN_OS == .Windows ? "echo x^y" : "echo x''y")
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "xy") }, "the echo")
 	session.key(s, .D, {.Ctrl, .Shift})
@@ -175,6 +180,7 @@ the_interface_never_waits :: proc(t: ^testing.T) {
 // a lone ESC; the window encodes it from the flags its screen holds.
 @(test)
 keys_follow_the_kitty_protocol :: proc(t: ^testing.T) {
+	when ODIN_OS == .Windows { return }   // (uses bash read -rs -t -d; kitty encoding itself is tested in src/vt and src/termview)
 	s, app := start(t)
 	session.wait_until(s, app, prompt_shown, "the shell's prompt")
 	// (explicit bash: /bin/sh on Debian/Ubuntu is dash, where read -rs -t -d fails and pops the flags immediately)
