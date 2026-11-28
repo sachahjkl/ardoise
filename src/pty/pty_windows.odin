@@ -76,13 +76,16 @@ start :: proc(o: Options, allocator := context.allocator) -> (p: ^Pty, err: Erro
 
 	size: win.SIZE_T
 	InitializeProcThreadAttributeList(nil, 1, 0, &size)
-	list := make([]u8, int(size), context.temp_allocator)
+	list := make([]u64, (int(size) + 7) / 8, context.temp_allocator)
 	if !InitializeProcThreadAttributeList(raw_data(list), 1, 0, &size) { return nil, .Not_Started }
 	defer DeleteProcThreadAttributeList(raw_data(list))
 	if !UpdateProcThreadAttribute(raw_data(list), 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, rawptr(console), size_of(HPCON), nil, nil) { return nil, .Not_Started }
 
 	si: STARTUPINFOEXW
 	si.StartupInfo.cb = size_of(STARTUPINFOEXW)
+	// (STARTF_USESTDHANDLES with nil handles prevents NtCreateUserProcess from duplicating the parent's redirected
+	// stdin/stdout/stderr pipes into the child instead of letting ConPTY bind the child's handles to the pseudoconsole)
+	si.StartupInfo.dwFlags = win.STARTF_USESTDHANDLES
 	si.lpAttributeList = raw_data(list)
 	command := o.command
 	if len(command) == 0 { command = {default_shell(context.temp_allocator)} }
