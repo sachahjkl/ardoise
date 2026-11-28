@@ -87,9 +87,12 @@ files_under :: proc(dir: string, out: ^[dynamic]string) {
 	}
 }
 
-// Zig, checked against its SHA-256 before anything of it runs.
+// Zig, checked against its SHA-256 before anything of it runs (or the pinned one already on PATH from nix develop).
 @(private = "file")
 fetch_zig :: proc() -> (zig: string, ok: bool) {
+	if out, code := toolbox.capture({"zig", "version"}); code == 0 && strings.trim_space(out) == ZIG_VERSION {
+		return "zig", true
+	}
 	relative := fmt.tprintf("%s/%s/zig%s", VT_OUT, ZIG_NAME, toolbox.EXE_SUFFIX)
 	// (not os.get_absolute_path: on Linux it fails for what is not there yet)
 	here, err := os.get_working_directory(context.temp_allocator)

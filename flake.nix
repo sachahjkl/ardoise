@@ -248,7 +248,7 @@
 
     devShells.${system}.default = pkgs.mkShell {
       # (cargo and rustc: the toolkit's native library; zig: the emulation's build, the same as ardoisetool fetches)
-      packages = [odin zig] ++ (with pkgs; [cargo rustc]) ++ preCommitCheck.enabledPackages;
+      packages = [odin zig] ++ (with pkgs; [cargo curl rustc]) ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       shellHook =
         preCommitCheck.shellHook
