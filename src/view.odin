@@ -66,6 +66,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 					if app.settings_open { settings_build(app) } else { build_body(app, em) }
 				}
 				menus_build(app, em)
+				about_modal_build(app)
 				install_follow(app)
 			}
 		}
@@ -96,10 +97,12 @@ build_title :: proc(app: ^App, em: f32) {
 	if ui.title_bar("###titlebar") {
 		ui.space(ui.SPACE_2)
 		s := shown_session(app)
-		// the session: its name and a chevron so it visibly reads as a session switcher (Ctrl+K)
+		// the session: left click switches sessions, right click renames/creates/ends sessions
 		name := s != nil ? fmt.tprintf("%s ▾", s.name) : APP_TITLE
 		ui.next({width = ui.text_size(), height = ui.px(em * TOOL_EM), radius = em * 0.4})
-		if ui.button("###session", text = name, icon = lucide.LAYERS_2, o = {tip = ui.command_tip(ACTIONS[.Sessions]), icon_font = ui.lucide_icons()}).clicked { action_run(app, .Sessions) }
+		sig_sess := ui.button("###session", text = name, icon = lucide.LAYERS_2, o = {tip = ui.command_tip(ACTIONS[.Sessions]), icon_font = ui.lucide_icons()})
+		if sig_sess.clicked { action_run(app, .Sessions) }
+		if sig_sess.right_clicked { ui.menu_open(SESSION_MENU, ui.mouse_pos()) }
 		ui.space(ui.CONTROL_GAP)
 		if s != nil && !app.settings_open {
 			labels := make([]string, len(s.tabs), context.temp_allocator)
@@ -113,7 +116,7 @@ build_title :: proc(app: ^App, em: f32) {
 			ui.next({height = ui.pct(1)})
 			res := ui.tabs_ex("###tabs", labels, icons, &selected, {style = .Underline})
 			if res.changed { tab_select(app, s.tabs[selected].id) }
-			if res.closed >= 0 { conn_call(app.conn, "tab.close", fmt.tprintf(`{{"tab":%d}}`, s.tabs[res.closed].id)) }
+			if res.closed >= 0 { tab_close_id(app, s.tabs[res.closed].rex_id) }
 			tool(app, .New_Tab, em)
 		}
 		ui.next({width = ui.fill(), height = ui.pct(1)})
@@ -193,7 +196,16 @@ node_build :: proc(app: ^App, n: ^Node_M, t: ^Tab_M, path: string) {
 		res := ui.splitter(fmt.tprintf("###handle_%d_%s", t.id, path), across ? .X : .Y, &size, 0.1, 0.9, {unit = max(room, 1), default_size = 0.5, flush = true})
 		if res.changed { app.ratios[key] = size }
 		if res.finished {
-			conn_call(app.conn, "pane.ratio", fmt.tprintf(`{{"tab":%d,"path":"%s","ratio":%.4f}}`, t.id, path, size))
+			if s := shown_session(app); s != nil {
+				before_p := tab_pane(t, node_first_pane(n.a))
+				after_p := tab_pane(t, node_first_pane(n.b))
+				if before_p != nil && after_p != nil {
+					dir := across ? "horizontal" : "vertical"
+					conn_call(app.conn, "session.resize_pane", fmt.tprintf(
+						`{{"session_id":%s,"direction":%s,"before_block_id":%s,"after_block_id":%s,"ratio":%.4f}}`,
+						json_quoted(s.rex_id), json_quoted(dir), json_quoted(before_p.rex_id), json_quoted(after_p.rex_id), size))
+				}
+			}
 			n.ratio = size
 			delete_key(&app.ratios, key)
 		}
@@ -261,7 +273,13 @@ colors_follow :: proc(app: ^App) {
 		termview.recolour(&pv.view)
 	}
 	sync.unlock(&c.lock)
-	conn_call(c, "theme.set", term_colors_json(&app.colors))
+	sync.lock(&c.lock)
+	for _, pv in c.panes {
+		payload := fmt.tprintf(`{{"session_id":%s,"block_id":%s,"args":%s}}`,
+			json_quoted(pv.session_rex_id), json_quoted(pv.rex_id), term_colors_rex_json(&app.colors))
+		conn_call(c, "com.superlogical.terminal.set_theme", payload)
+	}
+	sync.unlock(&c.lock)
 }
 
 // A pane the server made for a key (a new tab, a split) takes the keyboard when the model brings it.
@@ -369,8 +387,16 @@ build_status :: proc(app: ^App, em: f32, msg: string) {
 // The pane's menu
 
 MENU_WIDTH_EM :: 15
+SESSION_MENU  :: "###session_menu"
 
 menus_build :: proc(app: ^App, em: f32) {
+	if ui.menu(SESSION_MENU, em * MENU_WIDTH_EM) {
+		item(app, .Sessions)
+		item(app, .New_Session)
+		item(app, .Rename_Session)
+		ui.menu_separator()
+		item(app, .Kill_Session)
+	}
 	if ui.menu(PANE_MENU, em * MENU_WIDTH_EM) {
 		item(app, .Copy)
 		item(app, .Paste)

@@ -96,8 +96,8 @@ terminal_theme_override_respects_user_colors :: proc(t: ^testing.T) {
 // Switching appearance.theme in settings switches between Terminal (#0C0C0C) and Ardoise (#1C2428) live.
 @(test)
 switching_theme_in_settings_updates_terminal_colors :: proc(t: ^testing.T) {
-	s, app := start(t)
-	session.wait_until(s, app, prompt_shown, "the shell's prompt")
+	s, app := start_ui(t)
+	session.frames(s, 2)
 	testing.expect_value(t, app.theme_shown.def.name, "Terminal")
 	testing.expect_value(t, app.colors.background, u32(0x0c0c0c))
 

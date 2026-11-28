@@ -5,7 +5,6 @@ package ardoise
 // window's: a pane never gets them (input.odin leaves them to the interface). Ctrl+K is the sessions' switcher: the
 // palette opened on its sessions (palette_sources.odin).
 
-import "core:fmt"
 import "core:slice"
 import i18n "gt:i18n"
 import lucide "gt:lucide"
@@ -70,7 +69,7 @@ Action_Def :: struct { action: Action, cmd: ui.Command }
 // threshold (i18n.later is a procedure call), while keeping the key and tag slices in static storage.
 @(private = "file")
 TERMINAL_ACTIONS := [?]Action_Def{
-	{.Sessions,        {id = "sessions", label = i18n.later("Switch session…"), group = i18n.later("Sessions"), keys = {{.K, {.Ctrl}}}, icon = lucide.LAYERS_2, tags = {"session", "project", "switch", "go to", "ctrl+k"}, scope = .Window}},
+	{.Sessions,        {id = "sessions", label = i18n.later("Switch session…"), group = i18n.later("Sessions"), keys = {{.K, {.Ctrl, .Shift}}}, icon = lucide.LAYERS_2, tags = {"session", "project", "switch", "go to"}, scope = .Window}},
 	{.New_Session,     {id = "new_session", label = i18n.later("New session"), group = i18n.later("Sessions"), keys = {{.N, {.Ctrl, .Shift}}}, icon = lucide.FOLDER_PLUS, tags = {"session", "project", "workspace"}, scope = .Window}},
 	{.Rename_Session,  {id = "rename_session", label = i18n.later("Rename the session…"), group = i18n.later("Sessions"), icon = lucide.PENCIL, tags = {"name", "title"}, scope = .Window}},
 	{.Kill_Session,    {id = "kill_session", label = i18n.later("End the session"), group = i18n.later("Sessions"), icon = lucide.TRASH_2, tags = {"kill", "close", "stop", "quit"}, scope = .Window}},
@@ -94,7 +93,7 @@ TERMINAL_ACTIONS := [?]Action_Def{
 	{.Rename_Tab,      {id = "rename_tab", label = i18n.later("Rename the tab…"), group = i18n.later("Tabs"), icon = lucide.PENCIL, tags = {"name", "title"}, scope = .Window}},
 	{.Settings,        {id = "settings", label = i18n.later("Settings"), group = i18n.later("Ardoise"), keys = {{.Comma, {.Ctrl}}}, icon = lucide.SETTINGS, tags = {"preferences", "options", "configuration"}, scope = .Window, toggle = true}},
 	{.Shortcuts,       {id = "shortcuts", label = i18n.later("Keyboard shortcuts"), group = i18n.later("Ardoise"), keys = {{.F1, {}}}, icon = lucide.KEYBOARD, tags = {"keys", "help", "cheat sheet"}, scope = .Window}},
-	{.Commands,        {id = "commands", label = i18n.later("All commands…"), group = i18n.later("Ardoise"), keys = {{.P, {.Ctrl, .Shift}}}, icon = lucide.COMMAND, tags = {"palette", "actions"}, scope = .Window}},
+	{.Commands,        {id = "commands", label = i18n.later("Command palette…"), group = i18n.later("Ardoise"), keys = {{.K, {.Ctrl}}, {.P, {.Ctrl, .Shift}}}, icon = lucide.COMMAND, tags = {"palette", "actions", "search", "sessions", "settings"}, scope = .Window}},
 }
 
 @(private = "file")
@@ -166,10 +165,10 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Sessions:        palette_open_on(app, .Go_To)
 	case .New_Session:     session_new(app, "")
 	case .Rename_Session:  rename_ask(app, .Session)
-	case .Kill_Session:    if s := shown_session(app); s != nil { conn_call(app.conn, "session.kill", fmt.tprintf(`{{"session":%d}}`, s.id)) }
+	case .Kill_Session:    session_kill(app)
 	case .New_Tab:         tab_new(app)
-	case .Close_Pane:      if pv := focused_pane(app); pv != nil { conn_call(app.conn, "pane.close", fmt.tprintf(`{{"pane":%d}}`, pv.id)) }
-	case .Close_Tab:       if t := shown_tab(app); t != nil { conn_call(app.conn, "tab.close", fmt.tprintf(`{{"tab":%d}}`, t.id)) }
+	case .Close_Pane:      pane_close(app)
+	case .Close_Tab:       tab_close(app)
 	case .Split_Right:     pane_split(app, "right")
 	case .Split_Down:      pane_split(app, "down")
 	case .Next_Tab:        tab_step(app, 1)
@@ -183,11 +182,11 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Copy:            copy_selection(app)
 	case .Paste:           paste_ask(app)
 	case .Select_All:      if pv := focused_pane(app); pv != nil { select_all_of(pv) }
-	case .Clear:           if pv := focused_pane(app); pv != nil { conn_input(app.conn, pv.id, "\x1b[3J\x0c") }
+	case .Clear:           pane_clear(app)
 	case .Rename_Tab:      rename_ask(app, .Tab)
 	case .Settings:        settings_toggle(app)
 	case .Shortcuts:       ui.shortcuts_sheet_open(&app.sheet, actions_known(), APP_TITLE)
-	case .Commands:        palette_open_on(app, .Commands)
+	case .Commands:        ui.palette_open(&app.palette, "")
 	case .New_Window:      act_new_window(app)
 	case .Minimize:        act_minimize(app)
 	case .Maximize:        act_maximize(app)
@@ -215,7 +214,7 @@ action_run :: proc(app: ^App, a: Action) {
 
 // The window's keys, read in every page before anything else; the palette's first.
 window_keys :: proc(app: ^App) {
-	if ui.key_press(.K, {.Ctrl}) && !ui.palette_is_open(&app.palette) { action_run(app, .Sessions); return }
+	if ui.key_press(.K, {.Ctrl}) && !ui.palette_is_open(&app.palette) { action_run(app, .Commands); return }
 	if palette_keys(app) { return }
 	for a in Action {
 		if a == .Sessions { continue }

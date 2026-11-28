@@ -1,18 +1,21 @@
 # ardoise: intent
 
-ardoise is a terminal whose shells outlive its window. A server, the same program without a window, owns every
-pseudo-terminal; a window is a client of it, and so is a window on another computer over SSH, and so is the command
-line. This folder follows <https://srcmd.org>: it records why the code has its shape. The plan is
-[ROADMAP.md](../../ROADMAP.md); the developer's how-to is [docs/development.md](../../docs/development.md).
+Ardoise is a native terminal client for Rex (`rex.control.v1` + `rex.data.terminal.v1`). Shells and session layout
+live on the Rex server; Ardoise renders terminal panes through libghostty-vt and `gui_toolkit`. This folder follows
+<https://srcmd.org>: it records why the code has its shape. The plan is [ROADMAP.md](../../ROADMAP.md); the
+developer's how-to is [docs/development.md](../../docs/development.md).
 
 ## Overview
 
 - Odin on gui_toolkit (collection `gt`), for Windows and Linux. Emulation: libghostty-vt 1.0 (MIT), linked
   statically, built from its tag with Zig 0.17.0 pinned (`src/vt`).
-- Three roles, one binary: `ardoise` (a window), `ardoise server` (no window: the sessions), `ardoise <verb>`
-  (the command line: `ls`, `new`, `attach`, `run`, `capture`, `send`, `kill`, `api`, `events`). Each client speaks one
-  protocol to the server ([api/protocol.md](api/protocol.md)): JSON for what controls, binary frames for the bytes of a
-  pane.
+- Rex client (`src/rex`): pure Odin RFC 6455 WebSocket client over Unix domain sockets (Linux: `$REX_SERVER`,
+  `$XDG_RUNTIME_DIR/rex/server.sock`, `/run/rex/server.sock`) and named pipes (Windows). Control calls use
+  `/api/control` (`rex.control.v1`, API rev 24: `session.bootstrap`, `session.create`, `session.set_label`,
+  `session.destroy`, `session.new_window`, `session.new_split`, `session.resize_pane`, `block.close`,
+  `com.superlogical.terminal.write`/`resize`/`clear`/`set_theme`). Terminal streams use `/api/data`
+  (`rex.data.terminal.v1`) decoding Rex's `GHOSTSNP` binary snapshot and nonce-verified `rex1` APC messages directly
+  into `termview`.
 - The server owns the model: sessions hold tabs, tabs hold a tree of panes, a pane is a PTY and a reference terminal.
   It keeps the layout, the folders and the programs' resume commands on disk, and gives them back after a restart
   ([data/sessions.md](data/sessions.md)).

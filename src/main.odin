@@ -24,21 +24,10 @@ main :: proc() {
 	cli.exit(run(os.args[1:]))
 }
 
-USAGE :: `ardoise: a terminal that keeps your shells alive
+USAGE :: `ardoise: a native terminal client for Rex
 
-  ardoise                       a window on your sessions (a running ardoise opens a new tab in its window)
-  ardoise ls                    the sessions, their tabs and panes
-  ardoise new [name] [--dir d]  a session
-  ardoise run [--wait] [--capture] [--session id] -- command...
-                                a command in a new tab; --wait gives its exit code (and its output with --capture)
-  ardoise capture <pane> [--vt|--html]   a pane's screen and scrollback
-  ardoise send <pane> <text>    text typed into a pane
-  ardoise kill <session>        a session's panes hung up
-  ardoise attach [ssh://user@host]   a window on another computer's sessions
-  ardoise api list | describe <method> | call <method> [json]   the server's API
-  --host ssh://user@host        (with the verbs above) another computer's server, over ssh
-  ardoise events                the server's events, one JSON line each
-  ardoise server [--stdio]      the server (--stdio: this machine's server on the standard input and output, for ssh)
+  ardoise                       open a window on your Rex sessions (or a new tab in the running window)
+  ardoise -S <endpoint>         connect to a specific Rex server socket or endpoint
   ardoise --setup | --install | --uninstall | --status   the install
   ardoise version
   --pref name=value             a preference for this run only
@@ -52,10 +41,6 @@ run :: proc(given: []string) -> cli.Exit {
 	setup_asked := cmd == .Setup
 	if len(args) > 0 {
 		switch args[0] {
-		case "server":
-			return server_main(args[1:])
-		case "ls", "new", "run", "capture", "send", "kill", "api", "events":
-			return cli_main(args)
 		case "version", "--version":
 			fmt.println(APP_NAME, APP_VERSION)
 			return .Done
@@ -71,7 +56,7 @@ run :: proc(given: []string) -> cli.Exit {
 		switch {
 		case a == "--trace-start":
 			trace_on = true
-		case a == "attach" && i + 1 < len(args):
+		case (a == "-S" || a == "--server" || a == "attach") && i + 1 < len(args):
 			i += 1
 			remote = args[i]
 		case a == "--pref" && i + 1 < len(args):

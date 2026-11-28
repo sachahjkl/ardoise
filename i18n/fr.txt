@@ -88,8 +88,8 @@ fr Ardoise
 en Keyboard shortcuts
 fr Raccourcis clavier
 
-en All commands…
-fr Toutes les commandes…
+en Command palette…
+fr Palette de commandes…
 
 en New window
 fr Nouvelle fenêtre
@@ -187,11 +187,20 @@ fr Aucune fenêtre n'a pu démarrer
 en Switch
 fr Changer
 
-en %d tabs · %s
-fr %d onglets · %s
+en Rex session
+fr Session Rex
 
 en 1 tab · %s
 fr 1 onglet · %s
+
+en 1 tab
+fr 1 onglet
+
+en %d tabs · %s
+fr %d onglets · %s
+
+en %d tabs
+fr %d onglets
 
 en Another computer: its sessions in a window of their own
 fr Un autre ordinateur : ses sessions dans une fenêtre à part
@@ -199,8 +208,8 @@ fr Un autre ordinateur : ses sessions dans une fenêtre à part
 en New session “%s”
 fr Nouvelle session « %s »
 
-en Ardoise %s, on gui_toolkit %s. %s
-fr Ardoise %s, sur gui_toolkit %s. %s
+en Repository
+fr Dépôt
 
 en The version is copied
 fr La version est copiée

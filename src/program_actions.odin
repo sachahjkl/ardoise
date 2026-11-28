@@ -6,10 +6,14 @@ package ardoise
 
 import "base:runtime"
 import "core:fmt"
+import "core:sync"
 import config "gt:config"
 import i18n "gt:i18n"
+import lucide "gt:lucide"
 import "gt:platform"
+import png "gt:png"
 import prefs_page "gt:prefs_page"
+import "gt:render"
 import update "gt:update"
 import "gt:ui"
 
@@ -40,8 +44,52 @@ update_installed :: proc(app: ^App) -> bool { return app.updates.updater != nil 
 ////////////////////////////////
 // About ardoise
 
+@(private = "file")
+LOGO_128_PNG :: #load("../assets/logo_128.png")
+
 act_about :: proc(app: ^App) {
-	say(app, i18n.tr("Ardoise %s, on gui_toolkit %s. %s"), APP_VERSION, ui.VERSION, SITE_URL)
+	app.about_open = true
+}
+
+@(private = "file")
+about_logo_ensure :: proc(app: ^App) -> render.Texture {
+	if app.about_logo != 0 { return app.about_logo }
+	rgba, w, h, ok := png.decode(LOGO_128_PNG, context.temp_allocator)
+	if !ok || w <= 0 || h <= 0 { return 0 }
+	tex := render.create_texture_rgba(&app.shared.r, w, h)
+	if tex != 0 { render.update_texture_rgba(&app.shared.r, tex, 0, 0, w, h, rgba) }
+	app.about_logo = tex
+	return tex
+}
+
+about_modal_build :: proc(app: ^App) {
+	if !app.about_open { return }
+	links := [1]ui.About_Link{
+		{label = i18n.tr("Repository"), url = REPOSITORY_URL, icon = lucide.GIT_BRANCH},
+	}
+	endpoint := app.conn != nil && app.conn.remote != "" ? app.conn.remote : "local Rex server"
+	state := app.conn != nil ? sync.atomic_load(&app.conn.state) : .Lost
+	diag := fmt.tprintf("Renderer: %s\nRex endpoint: %s (%v)\nlibghostty-vt: %s",
+		render.backend_name(), endpoint, state, VT_COMMIT[:8])
+	ui.about_modal("###ardoise_about", &app.about_open, {
+		name         = APP_TITLE,
+		version      = APP_VERSION,
+		licence      = "MIT",
+		copyright    = "Copyright (c) 2026 Froment Software",
+		logo         = about_logo_ensure(app),
+		icon         = lucide.TERMINAL,
+		on_whats_new = proc(user: rawptr) {
+			app := (^App)(user)
+			app.settings_open = true
+			app.settings_page.current = prefs_page.CHANGELOG_PAGE
+		},
+		website_url  = SITE_URL,
+		releases_url = REPOSITORY_URL + "/releases",
+		links        = links[:],
+		diagnostics  = diag,
+		on_link      = proc(url: string, user: rawptr) { launch((^App)(user), .Url, url) },
+		user         = app,
+	})
 }
 
 act_website :: proc(app: ^App) { launch(app, .Url, SITE_URL) }

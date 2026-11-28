@@ -194,7 +194,7 @@
           name = "ardoise";
           desktopName = "Ardoise";
           genericName = "Terminal";
-          comment = "A terminal that keeps your shells alive.";
+          comment = "Terminal";
           exec = "ardoise";
           icon = "ardoise";
           categories = ["System" "TerminalEmulator"];
@@ -215,7 +215,7 @@
       '';
 
       meta = {
-        description = "A terminal that keeps your shells alive.";
+        description = "Terminal";
         license = lib.licenses.mit;
         platforms = [system];
         mainProgram = "ardoise";

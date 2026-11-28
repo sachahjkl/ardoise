@@ -1,12 +1,9 @@
 # Ardoise
 
-A terminal that keeps your shells alive: close the window, open it again here or from another computer, and every pane
-is where you left it.
+Terminal client for Rex.
 
-- **Sessions, tabs and panes.** A session is a project: its tabs, each split into panes. Ctrl+K switches between them,
-  and makes a new one from the same field.
-- **Nothing dies with the window.** The shells run in ardoise's server. Open the window again: each pane comes back with
-  its screen and all its history.
+- **Sessions, tabs and panes.** A session holds tabs (Rex windows), each split into panes (Rex terminal blocks). Ctrl+K opens the command palette (commands, sessions, and settings); `@` or clicking the session button switches sessions directly.
+- **Powered by Rex.** Shells run in your Rex server (`/run/user/<uid>/rex/server.sock` or `/run/rex/server.sock`). Close the window and open it again: each pane restores from Rex's Ghostty snapshot stream.
 - **Another computer, over SSH.** `ssh://you@host` lists that computer's sessions beside yours.
 - **What runs is visible.** A tab shows that a build runs (OSC 9;4), that an agent waits for an answer (OSC 7501), that
   a command failed (OSC 133); the taskbar's button shows the progress and asks for your attention.

@@ -6,7 +6,6 @@ package ardoise
 // interface's thread.
 
 import "base:runtime"
-import "core:strings"
 import i18n "gt:i18n"
 import lucide "gt:lucide"
 import prefs_page "gt:prefs_page"
@@ -75,12 +74,4 @@ settings_reread :: proc(app: ^App) {
 	resume_rules_send(app)
 }
 
-// The programs whose resume commands may run (OSC 7577), given to the server, which keeps them.
-resume_rules_send :: proc(app: ^App) {
-	if app.conn == nil { return }
-	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, `{"programs":[`)
-	for p, i in app.settings.resume { if i > 0 { strings.write_byte(&b, ',') }; strings.write_string(&b, json_quoted(p)) }
-	strings.write_string(&b, "]}")
-	conn_call(app.conn, "resume.rules", strings.to_string(b))
-}
+resume_rules_send :: proc(app: ^App) {}

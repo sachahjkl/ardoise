@@ -1,9 +1,9 @@
 package ardoise
 
-// The window's link to its server (shellserver's client). Its thread connects, or starts the server and connects,
-// then subscribes to the sessions' events; it begins before the window opens (main). The client's reader feeds each
-// pane's screen and swaps the model; a sender thread writes what the interface asks (keys, sizes, requests): the
-// interface never touches the socket. src/md/features/attach.md.
+// The window's connection to the Rex server (src/rex). Its worker thread connects via rex.control_connect, runs
+// session.bootstrap (fetching sessions, active session view, and initial data tickets in one round trip), creates a
+// first session when the server is empty, and keeps the model fresh from Rex server events. All requests and terminal
+// input go through an ordered sender thread so the interface thread never waits on I/O.
 
 import "base:runtime"
 import "core:encoding/json"
@@ -12,65 +12,69 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
-import "gt:process"
-import ss "shellserver"
+import rex "rex"
 import termview "termview"
 
-Conn_State :: enum u8 {
-	Connecting,   // the first link on its way (the server started if none answered)
-	Ready,
-	Lost,         // the link ended: the thread tries again, the panes resume from their offsets
-	Refused,      // another protocol: Conn.why says which side to update
-}
+Conn_State :: enum u8 { Connecting, Ready, Lost, Refused }
 
+@(private = "file")
 Out_Kind :: enum u8 { Request, Input, Size, Stop }
 
+@(private = "file")
 Out :: struct {
-	kind:   Out_Kind,
-	pane:   u32,
-	data:   string,   // owned: the bytes typed, the method's params
-	method: string,   // (a constant)
-	size:   ss.Size,
-	done:   ss.Reply_Proc,
-	user:   rawptr,
+	kind:           Out_Kind,
+	method:         string,
+	session_rex_id: string,   // owned
+	block_rex_id:   string,   // owned
+	data:           string,   // owned: JSON payload (Request) or bytes (Input)
+	size:           Pane_Size,
+	done:           rex.Reply_Proc,
+	user:           rawptr,
 }
 
-// A connection event the interface takes (bell, notify, clipboard, exit): its JSON, owned.
 Conn :: struct {
-	remote:   string,          // ssh://user@host, or "" (this computer)
-	state:    Conn_State,      // (atomic)
-	why:      string,          // why it was refused (owned)
-	client:   ^ss.Client,      // (the connection thread's; the sender's while Ready)
-	worker:   ^thread.Thread,
-	sender:   ^thread.Thread,
-	stopping: bool,            // (atomic)
-	// what the interface asks, in order
-	out_lock: sync.Mutex,
-	out_cond: sync.Cond,
-	outbox:   [dynamic]Out,
-	// shared with the interface (under lock)
-	lock:     sync.Mutex,
-	model:    ^Model,          // the last sessions' event (nil: none yet)
-	serial:   u64,             // models given so far
-	panes:    map[u32]^Pane_View,
-	graveyard: [dynamic]^Pane_View,   // detached, freed once the reader holds none (model_take)
-	events:   [dynamic]string, // what came besides the model
-	estimate: ss.Size,         // the grid a first attach asks, before a frame measured one
-	shown:    u32,             // the session the window shows (0: the first)
-	asked_session: bool,       // a session was asked for an empty server
-	// waking the interface
-	wake:     proc(user: rawptr),
-	wake_user: rawptr,
-	wake_owed: bool,           // (atomic) a wake is on its way
-	connected_ms: f64,
+	remote:        string,                // Rex server endpoint ("": local default socket)
+	state:         Conn_State,            // (atomic)
+	stopping:      bool,                  // (atomic)
+	wake:          proc(user: rawptr),
+	wake_user:     rawptr,
+	wake_owed:     bool,                  // (atomic)
+
+	ctrl:          ^rex.Control,
+	worker:        ^thread.Thread,
+	sender:        ^thread.Thread,
+	out_lock:      sync.Mutex,
+	out_cond:      sync.Cond,
+	outbox:        [dynamic]Out,
+
+	lock:          sync.Mutex,
+	why:           string,                // last error/refusal (owned)
+	model:         ^Model,                // latest parsed model (handed to interface via model_take)
+	serial:        u64,
+	events:        [dynamic]string,       // JSON events for the interface (exit, bell, ...)
+	panes:         map[u32]^Pane_View,
+	graveyard:     [dynamic]^Pane_View,
+	estimate:      Pane_Size,
+
+	// Rex state (guarded by lock)
+	sessions:      [dynamic]Rex_Session_Entry,
+	views:         map[string]string,     // session_id -> raw JSON view
+	revisions:     map[string]i64,        // session_id -> highest applied revision
+	attached_sids: map[string]bool,       // sessions attached on the current control connection
+	tickets:       map[string]string,     // block_id -> unused bootstrap ticket
+	asked_session: bool,
+	reconnect_tok: string,                // latest control reconnect token
 }
 
-// Starts the connection's thread: the server reached (started when none answers) while the window opens.
 conn_start :: proc(remote: string) -> ^Conn {
 	context.allocator = runtime.heap_allocator()
 	c := new(Conn)
 	c.remote = strings.clone(remote)
 	c.panes = make(map[u32]^Pane_View)
+	c.views = make(map[string]string)
+	c.revisions = make(map[string]i64)
+	c.attached_sids = make(map[string]bool)
+	c.tickets = make(map[string]string)
 	c.estimate = {cols = 100, rows = 30}
 	c.worker = thread.create_and_start_with_poly_data(c, conn_run)
 	c.sender = thread.create_and_start_with_poly_data(c, conn_send)
@@ -84,32 +88,73 @@ conn_stop :: proc(c: ^Conn) {
 	conn_out(c, {kind = .Stop})
 	thread.join(c.sender)
 	thread.destroy(c.sender)
-	if cl := c.client; cl != nil { cl.link.close(cl.link) }
+	if ctrl := c.ctrl; ctrl != nil { rex.ws_close(ctrl.ws) }
 	thread.join(c.worker)
 	thread.destroy(c.worker)
-	if c.client != nil { ss.client_destroy(c.client) }
+	if c.ctrl != nil { rex.control_destroy(c.ctrl); c.ctrl = nil }
+
 	context.allocator = runtime.heap_allocator()
-	for _, pv in c.panes { pane_view_free(pv) }
-	delete(c.panes)
+	// Close every remaining pane stream before freeing Pane_Views
+	sync.lock(&c.lock)
+	for _, pv in c.panes {
+		sync.atomic_store(&pv.gone, true)
+		sync.lock(&pv.stream_lock)
+		st := pv.stream
+		pv.stream = nil
+		sync.unlock(&pv.stream_lock)
+		if st != nil { rex.stream_close(st) }
+		append(&c.graveyard, pv)
+	}
+	clear(&c.panes)
+	sync.unlock(&c.lock)
+	// Wait briefly for detached stream threads to drop holds
+	began := time.tick_now()
+	for len(c.graveyard) > 0 && time.tick_since(began) < 2 * time.Second {
+		for i := len(c.graveyard) - 1; i >= 0; i -= 1 {
+			if sync.atomic_load(&c.graveyard[i].holds) == 0 {
+				pane_view_free(c.graveyard[i])
+				unordered_remove(&c.graveyard, i)
+			}
+		}
+		if len(c.graveyard) > 0 { time.sleep(2 * time.Millisecond) }
+	}
 	for pv in c.graveyard { pane_view_free(pv) }
 	delete(c.graveyard)
+	delete(c.panes)
 	model_free(c.model)
 	for e in c.events { delete(e) }
 	delete(c.events)
-	for o in c.outbox { delete(o.data) }
+	for o in c.outbox { out_free(o) }
 	delete(c.outbox)
-	delete(c.remote)
+	for s in c.sessions { delete(s.rex_id); delete(s.label) }
+	delete(c.sessions)
+	for k, v in c.views { delete(k); delete(v) }
+	delete(c.views)
+	for k in c.revisions { delete(k) }
+	delete(c.revisions)
+	for k in c.attached_sids { delete(k) }
+	delete(c.attached_sids)
+	for k, v in c.tickets { delete(k); delete(v) }
+	delete(c.tickets)
 	delete(c.why)
+	delete(c.remote)
+	delete(c.reconnect_tok)
 	free(c)
 }
 
-// The interface is woken once per burst: the first output after a frame posts a wake, the frame takes it back.
+@(private = "file")
+out_free :: proc(o: Out) {
+	heap := runtime.heap_allocator()
+	delete(o.session_rex_id, heap)
+	delete(o.block_rex_id, heap)
+	delete(o.data, heap)
+}
+
 conn_wake :: proc(c: ^Conn) {
 	if c.wake == nil || sync.atomic_exchange(&c.wake_owed, true) { return }
 	c.wake(c.wake_user)
 }
 
-// What the interface asks: in order, sent by the sender's thread.
 conn_out :: proc(c: ^Conn, o: Out) {
 	sync.lock(&c.out_lock)
 	append(&c.outbox, o)
@@ -117,15 +162,32 @@ conn_out :: proc(c: ^Conn, o: Out) {
 	sync.unlock(&c.out_lock)
 }
 
-conn_call :: proc(c: ^Conn, method: string, params := "{}", done: ss.Reply_Proc = nil, user: rawptr = nil) {
+conn_call :: proc(c: ^Conn, method: string, params := "", done: rex.Reply_Proc = nil, user: rawptr = nil) {
+	if c == nil { return }
 	conn_out(c, {kind = .Request, method = method, data = strings.clone(params, runtime.heap_allocator()), done = done, user = user})
 }
 
-conn_input :: proc(c: ^Conn, pane: u32, bytes: string) {
-	conn_out(c, {kind = .Input, pane = pane, data = strings.clone(bytes, runtime.heap_allocator())})
+conn_input :: proc(c: ^Conn, session_rex_id, block_rex_id, bytes: string) {
+	if c == nil || session_rex_id == "" || block_rex_id == "" || bytes == "" { return }
+	heap := runtime.heap_allocator()
+	conn_out(c, {
+		kind           = .Input,
+		session_rex_id = strings.clone(session_rex_id, heap),
+		block_rex_id   = strings.clone(block_rex_id, heap),
+		data           = strings.clone(bytes, heap),
+	})
 }
 
-conn_size :: proc(c: ^Conn, pane: u32, size: ss.Size) { conn_out(c, {kind = .Size, pane = pane, size = size}) }
+conn_size :: proc(c: ^Conn, session_rex_id, block_rex_id: string, size: Pane_Size) {
+	if c == nil || session_rex_id == "" || block_rex_id == "" { return }
+	heap := runtime.heap_allocator()
+	conn_out(c, {
+		kind           = .Size,
+		session_rex_id = strings.clone(session_rex_id, heap),
+		block_rex_id   = strings.clone(block_rex_id, heap),
+		size           = size,
+	})
+}
 
 @(private = "file")
 conn_send :: proc(c: ^Conn) {
@@ -135,68 +197,54 @@ conn_send :: proc(c: ^Conn) {
 	for {
 		sync.lock(&c.out_lock)
 		for len(c.outbox) == 0 { sync.cond_wait(&c.out_cond, &c.out_lock) }
-		// (while there is no link, what waits stays: sent once it comes, the keys typed meanwhile in their order)
-		cl := sync.atomic_load(&c.state) == .Ready ? c.client : nil
-		stop := false
 		clear(&batch)
-		for o in c.outbox { if o.kind == .Stop { stop = true } }
-		if cl != nil || stop {
-			append(&batch, ..c.outbox[:])
-			clear(&c.outbox)
-		}
+		append(&batch, ..c.outbox[:])
+		clear(&c.outbox)
 		sync.unlock(&c.out_lock)
-		if cl == nil && !stop { time.sleep(5 * time.Millisecond); continue }
 		for o in batch {
-			if cl != nil {
-				switch o.kind {
-				case .Request: ss.client_call(cl, o.method, o.data, o.done, o.user)
-				case .Input:   ss.client_input(cl, o.pane, transmute([]u8)o.data)
-				case .Size:    ss.client_size(cl, o.pane, o.size)
-				case .Stop:
-				}
+			if o.kind == .Stop { out_free(o); return }
+			ctrl := c.ctrl
+			if ctrl == nil || sync.atomic_load(&c.state) != .Ready {
+				if o.done != nil { o.done(o.user, "", "offline", "not connected") }
+				out_free(o)
+				continue
 			}
-			delete(o.data)
+			switch o.kind {
+			case .Stop:
+			case .Request:
+				rex.control_call(ctrl, o.method, o.data, o.done, o.user)
+			case .Input:
+				payload := fmt.tprintf(`{{"session_id":%s,"block_id":%s,"args":{{"data":%s}}}}`,
+					rex.json_quote(o.session_rex_id), rex.json_quote(o.block_rex_id), rex.json_quote(o.data))
+				rex.control_call(ctrl, "com.superlogical.terminal.write", payload)
+			case .Size:
+				payload: string
+				if o.size.cell_w > 0 && o.size.cell_h > 0 {
+					payload = fmt.tprintf(`{{"session_id":%s,"block_id":%s,"args":{{"columns":%d,"rows":%d,"cell_width_px":%d,"cell_height_px":%d}}}}`,
+						rex.json_quote(o.session_rex_id), rex.json_quote(o.block_rex_id), o.size.cols, o.size.rows, o.size.cell_w, o.size.cell_h)
+				} else {
+					payload = fmt.tprintf(`{{"session_id":%s,"block_id":%s,"args":{{"columns":%d,"rows":%d}}}}`,
+						rex.json_quote(o.session_rex_id), rex.json_quote(o.block_rex_id), o.size.cols, o.size.rows)
+				}
+				rex.control_call(ctrl, "com.superlogical.terminal.resize", payload)
+			}
+			out_free(o)
 		}
-		if stop { return }
 		free_all(context.temp_allocator)
 	}
 }
 
-// The executable that is the server: this program, `server`. (Read once per start of the server.)
-@(private = "file")
-server_command :: proc() -> []string {
-	cmd := make([]string, 2, context.temp_allocator)
-	cmd[0], cmd[1] = process.executable_path(context.temp_allocator), "server"
-	return cmd
-}
-
-@(private = "file")
-conn_hello :: proc() -> ss.Hello { return {client = "window", program = APP_NAME, version = APP_VERSION, vt = VT_COMMIT} }
-
-// The connection's thread: connected (the server started if needed), subscribed, the first session asked for an
-// empty server; after a loss, again, with backoff, the panes resuming from their offsets.
 @(private = "file")
 conn_run :: proc(c: ^Conn) {
 	context.allocator = runtime.heap_allocator()
 	tries := 0
 	for !sync.atomic_load(&c.stopping) {
-		cl: ^ss.Client
-		why: string
-		if c.remote == "" {
-			cl, why = ss.client_connect(ss.runtime_dir(APP_NAME, context.temp_allocator), conn_hello(), conn_hooks(c), server_command())
-		} else {
-			cl, why = ss.ssh_connect(c.remote, APP_NAME, conn_hello(), conn_hooks(c))
-		}
-		if cl == nil {
-			if strings.contains(why, "update") {
-				sync.lock(&c.lock)
-				delete(c.why)
-				c.why = strings.clone(why)
-				sync.unlock(&c.lock)
-				sync.atomic_store(&c.state, .Refused)
-				conn_wake(c)
-				return
-			}
+		ctrl, why := rex.control_connect(c.remote, APP_TITLE, APP_VERSION, conn_hooks(c), c.reconnect_tok)
+		if ctrl == nil {
+			sync.lock(&c.lock)
+			delete(c.why)
+			c.why = strings.clone(why)
+			sync.unlock(&c.lock)
 			tries += 1
 			sync.atomic_store(&c.state, tries == 1 ? .Connecting : .Lost)
 			conn_wake(c)
@@ -205,84 +253,171 @@ conn_run :: proc(c: ^Conn) {
 		}
 		trace_mark(.Server_Up)
 		tries = 0
-		c.client = cl
+		if ctrl.reconnect_token != "" {
+			delete(c.reconnect_tok)
+			c.reconnect_tok = strings.clone(ctrl.reconnect_token)
+		}
+		c.ctrl = ctrl
 		sync.atomic_store(&c.state, .Ready)
-		ss.client_call(cl, "events.subscribe")
-		// (the panes this window had: their streams again, from where they stopped)
-		sync.lock(&c.lock)
-		for _, pv in c.panes { if pv.attached { pane_attach_send(c, pv, resume = true) } }
-		sync.unlock(&c.lock)
+		conn_bootstrap(c, ctrl)
 		conn_wake(c)
-		// (the reader runs until the link ends; this thread waits for it)
 		for sync.atomic_load(&c.state) == .Ready && !sync.atomic_load(&c.stopping) { time.sleep(20 * time.Millisecond) }
 		if sync.atomic_load(&c.stopping) { return }
-		c.client = nil
-		ss.client_destroy(cl)
+		c.ctrl = nil
+		rex.control_destroy(ctrl)
 		free_all(context.temp_allocator)
 	}
 }
 
 @(private = "file")
-conn_hooks :: proc(c: ^Conn) -> ss.Client_Hooks {
+conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
+	req := `{"event_scope":"session","data_tickets":[{"creator_name":"com.superlogical.terminal","data_ref_id":"terminal","subprotocol":"rex.data.terminal.v1"}]}`
+	res, ec, _ := rex.control_call_wait(ctrl, "session.bootstrap", req, allocator = context.temp_allocator)
+	if ec != "" { return }
+	v, err := json.parse_string(res, parse_integers = true, allocator = context.temp_allocator)
+	if err != nil { return }
+
+	heap := runtime.heap_allocator()
+	sync.lock(&c.lock)
+	// Reset connection-scoped attachment state
+	for k in c.attached_sids { delete(k, heap) }
+	clear(&c.attached_sids)
+	for k, val in c.tickets { delete(k, heap); delete(val, heap) }
+	clear(&c.tickets)
+
+	// 1. Pre-issued data tickets for every visible terminal block
+	if dt, ok := json_field(v, "data_tickets").(json.Array); ok {
+		for item in dt {
+			bid := json_text(item, "block_id")
+			tok := json_text(item, "ticket")
+			if bid != "" && tok != "" { c.tickets[strings.clone(bid, heap)] = strings.clone(tok, heap) }
+		}
+	}
+
+	// 2. Full session list from attach_all
+	conn_sessions_replace_locked(c, json_field(json_field(v, "attach_all"), "sessions"))
+
+	// 3. Selected session view (already attached by bootstrap)
+	has_selected := false
+	if sel := json_field(v, "selected_session"); sel != nil {
+		if view_v := json_field(sel, "view"); view_v != nil {
+			sid := json_text(view_v, "session_id")
+			rev := json_int(view_v, "revision")
+			if sid != "" {
+				has_selected = true
+				c.attached_sids[strings.clone(sid, heap)] = true
+				if raw_view := extract_view_json(res); raw_view != "" {
+					conn_view_set_locked(c, sid, rev, raw_view)
+				}
+			}
+		}
+	}
+	empty := len(c.sessions) == 0
+	ask := empty && !c.asked_session
+	if ask { c.asked_session = true }
+	conn_rebuild_model_locked(c)
+	sync.unlock(&c.lock)
+
+	if ask {
+		rex.control_call(ctrl, "session.create", `{"initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`, proc(user: rawptr, res, ec, _em: string) {
+			if ec != "" { return }
+			c := (^Conn)(user)
+			v, err := json.parse_string(res, parse_integers = true, allocator = context.temp_allocator)
+			if err != nil { return }
+			if sid := json_text(v, "session_id"); sid != "" { conn_attach_session(c, sid) }
+		}, c)
+	} else if !has_selected && len(c.sessions) > 0 {
+		sync.lock(&c.lock)
+		first := strings.clone(c.sessions[0].rex_id, context.temp_allocator)
+		sync.unlock(&c.lock)
+		conn_attach_session(c, first)
+	}
+	conn_wake(c)
+}
+
+// Attaches to `sid` (if not yet attached) and fetches its view.
+conn_attach_session :: proc(c: ^Conn, sid: string) {
+	if c == nil || sid == "" { return }
+	payload := fmt.tprintf(`{{"session_id":%s}}`, json_quoted(sid))
+	conn_call(c, "session.attach", payload, proc(user: rawptr, res, ec, _em: string) {
+		if ec != "" { return }
+		c := (^Conn)(user)
+		v, err := json.parse_string(res, parse_integers = true, allocator = context.temp_allocator)
+		if err != nil { return }
+		view_v := json_field(v, "view")
+		if view_v == nil { return }
+		sid := json_text(view_v, "session_id")
+		rev := json_int(view_v, "revision")
+		raw_view := extract_view_json(res)
+		if sid == "" || raw_view == "" { return }
+		sync.lock(&c.lock)
+		if sid not_in c.attached_sids { c.attached_sids[strings.clone(sid, runtime.heap_allocator())] = true }
+		conn_view_set_locked(c, sid, rev, raw_view)
+		conn_rebuild_model_locked(c)
+		sync.unlock(&c.lock)
+		conn_wake(c)
+	}, c)
+}
+
+@(private = "file")
+conn_fetch_view :: proc(c: ^Conn, sid: string) {
+	if sid == "" { return }
+	payload := fmt.tprintf(`{{"session_id":%s}}`, json_quoted(sid))
+	conn_call(c, "session.view", payload, proc(user: rawptr, res, ec, _em: string) {
+		if ec != "" { return }
+		c := (^Conn)(user)
+		v, err := json.parse_string(res, parse_integers = true, allocator = context.temp_allocator)
+		if err != nil { return }
+		sid := json_text(v, "session_id")
+		rev := json_int(v, "revision")
+		if sid == "" { return }
+		sync.lock(&c.lock)
+		conn_view_set_locked(c, sid, rev, res)
+		conn_rebuild_model_locked(c)
+		sync.unlock(&c.lock)
+		conn_wake(c)
+	}, c)
+}
+
+@(private = "file")
+conn_refresh_sessions :: proc(c: ^Conn) {
+	conn_call(c, "session.list", "", proc(user: rawptr, res, ec, _em: string) {
+		if ec != "" { return }
+		c := (^Conn)(user)
+		v, err := json.parse_string(res, parse_integers = true, allocator = context.temp_allocator)
+		if err != nil { return }
+		sync.lock(&c.lock)
+		conn_sessions_replace_locked(c, json_field(v, "sessions"))
+		conn_rebuild_model_locked(c)
+		sync.unlock(&c.lock)
+		conn_wake(c)
+	}, c)
+}
+
+@(private = "file")
+conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 	return {
 		user = c,
-		output = proc(user: rawptr, pane: u32, offset: u64, data: []u8) {
+		event = proc(user: rawptr, name: string, raw_json: string) {
 			c := (^Conn)(user)
-			pv := pane_hold(c, pane)
-			if pv == nil { return }
-			defer pane_unhold(pv)
-			termview.screen_feed(&pv.screen, data)
-			sync.atomic_store(&pv.offset, offset + u64(len(data)))
-			trace_mark(.First_Bytes)
-			conn_wake(c)
-		},
-		snapshot = proc(user: rawptr, pane: u32, offset: u64, cols, rows: u16, native: bool, data: []u8) {
-			c := (^Conn)(user)
-			pv := pane_hold(c, pane)
-			if pv == nil { return }
-			defer pane_unhold(pv)
-			termview.screen_load(&pv.screen, data, native, int(cols), int(rows))
-			sync.atomic_store(&pv.size_cols, int(cols))
-			sync.atomic_store(&pv.size_rows, int(rows))
-			sync.atomic_store(&pv.offset, offset)
-			sync.atomic_store(&pv.loaded, true)
-			conn_wake(c)
-		},
-		size = proc(user: rawptr, pane: u32, size: ss.Size) {
-			c := (^Conn)(user)
-			pv := pane_hold(c, pane)
-			if pv == nil { return }
-			defer pane_unhold(pv)
-			termview.screen_resize(&pv.screen, int(size.cols), int(size.rows), {int(size.cell_w), int(size.cell_h)})
-			sync.atomic_store(&pv.size_cols, int(size.cols))
-			sync.atomic_store(&pv.size_rows, int(size.rows))
-			conn_wake(c)
-		},
-		event = proc(user: rawptr, event: string) {
-			c := (^Conn)(user)
-			v, err := json.parse_string(event, parse_integers = true, allocator = context.temp_allocator)
+			v, err := json.parse_string(raw_json, parse_integers = true, allocator = context.temp_allocator)
 			if err != nil { return }
-			if json_text(v, "event") == "sessions" {
-				m := model_parse(json_field(v, "data"), c.remote)
-				if m == nil { return }
+			sid := json_text(v, "session_id")
+			pl := json_field(v, "payload")
+			switch name {
+			case "session_view_changed":
+				rev := json_int(pl, "revision")
+				need := false
 				sync.lock(&c.lock)
-				c.serial += 1
-				m.serial = c.serial
-				old := c.model
-				c.model = m
-				empty := len(m.sessions) == 0
-				ask := empty && !c.asked_session
-				if ask { c.asked_session = true }
-				if !empty { conn_preattach(c, m) }
+				if cur, has := c.revisions[sid]; !has || rev > cur { need = true }
 				sync.unlock(&c.lock)
-				model_free(old)
-				if ask { conn_call(c, "session.new", fmt.tprintf(`{{"cols":%d,"rows":%d}}`, c.estimate.cols, c.estimate.rows)) }
-			} else {
-				sync.lock(&c.lock)
-				append(&c.events, strings.clone(event, runtime.heap_allocator()))
-				sync.unlock(&c.lock)
+				if need { conn_fetch_view(c, sid) }
+			case "session_created", "session_destroyed", "session_moved", "session_label_changed":
+				conn_refresh_sessions(c)
+				if name == "session_label_changed" && sid != "" { conn_fetch_view(c, sid) }
+			case "block_closed", "block_created":
+				if sid != "" { conn_fetch_view(c, sid) }
 			}
-			conn_wake(c)
 		},
 		lost = proc(user: rawptr) {
 			c := (^Conn)(user)
@@ -292,17 +427,157 @@ conn_hooks :: proc(c: ^Conn) -> ss.Client_Hooks {
 	}
 }
 
-// (under the lock, on the reader: the first model) The panes of the session shown, attached at once: by the
-// window's first frame their screens have the prompt.
 @(private = "file")
-conn_preattach :: proc(c: ^Conn, m: ^Model) {
-	if c.shown != 0 && model_session(m, c.shown) != nil { return }
-	if len(c.panes) > 0 { return }
-	s := &m.sessions[0]
-	c.shown = s.id
-	t := session_tab(s, s.active)
-	if t == nil { return }
-	ids := make([dynamic]u32, context.temp_allocator)
-	node_panes_m(t.layout, &ids)
-	for id in ids { pane_view_attach(c, id, c.estimate) }
+conn_sessions_replace_locked :: proc(c: ^Conn, arr_val: json.Value) {
+	heap := runtime.heap_allocator()
+	for s in c.sessions { delete(s.rex_id, heap); delete(s.label, heap) }
+	clear(&c.sessions)
+	arr, ok := arr_val.(json.Array)
+	if !ok { return }
+	for sv in arr {
+		sid := json_text(sv, "session_id")
+		lbl := json_text(sv, "label")
+		if sid != "" { append(&c.sessions, Rex_Session_Entry{strings.clone(sid, heap), strings.clone(lbl, heap)}) }
+	}
+}
+
+@(private = "file")
+conn_view_set_locked :: proc(c: ^Conn, sid: string, rev: i64, raw_view: string) {
+	heap := runtime.heap_allocator()
+	if cur, has := c.revisions[sid]; has && rev < cur { return }
+	if prev, has := c.views[sid]; has {
+		delete(prev, heap)
+		c.views[sid] = strings.clone(raw_view, heap)
+	} else {
+		c.views[strings.clone(sid, heap)] = strings.clone(raw_view, heap)
+	}
+	if sid in c.revisions {
+		c.revisions[sid] = rev
+	} else {
+		c.revisions[strings.clone(sid, heap)] = rev
+	}
+}
+
+@(private = "file")
+conn_rebuild_model_locked :: proc(c: ^Conn) {
+	m := model_from_rex(c.sessions[:], c.views, c.remote)
+	if m == nil { return }
+	c.serial += 1
+	m.serial = c.serial
+	old := c.model
+	c.model = m
+	model_free(old)
+}
+
+// Extracts the "view":{...} JSON object from a session.bootstrap or session.attach response.
+@(private = "file")
+extract_view_json :: proc(raw: string) -> string {
+	needle := `"view":`
+	idx := strings.index(raw, needle)
+	if idx < 0 { return "" }
+	i := idx + len(needle)
+	for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r') { i += 1 }
+	if i >= len(raw) || raw[i] != '{' { return "" }
+	start := i
+	d, in_str, esc := 0, false, false
+	for j := start; j < len(raw); j += 1 {
+		ch := raw[j]
+		if in_str {
+			if esc { esc = false } else if ch == '\\' { esc = true } else if ch == '"' { in_str = false }
+			continue
+		}
+		if ch == '"' { in_str = true } else if ch == '{' { d += 1 } else if ch == '}' {
+			d -= 1
+			if d == 0 { return raw[start : j + 1] }
+		}
+	}
+	return ""
+}
+
+// The interface's side: takes a newer model, attaches the panes of the tab shown, detaches the ones that went, and
+// takes the events.
+model_take :: proc(app: ^App) {
+	c := app.conn
+	if c == nil { return }
+	sync.atomic_store(&c.wake_owed, false)
+	sync.lock(&c.lock)
+	if c.model != nil && c.model.serial != app.model_serial {
+		old := app.model
+		app.model = c.model
+		c.model = nil
+		app.model_serial = app.model.serial
+		sync.unlock(&c.lock)
+		model_free(old)
+		model_reconcile(app)
+		sync.lock(&c.lock)
+	}
+	events: []string
+	if len(c.events) > 0 {
+		events = make([]string, len(c.events), context.temp_allocator)
+		copy(events, c.events[:])
+		clear(&c.events)
+	}
+	// Reap detached panes whose stream threads have finished
+	for i := len(c.graveyard) - 1; i >= 0; i -= 1 {
+		if sync.atomic_load(&c.graveyard[i].holds) == 0 {
+			pane_view_free(c.graveyard[i])
+			unordered_remove(&c.graveyard, i)
+		}
+	}
+	sync.unlock(&c.lock)
+	for e in events {
+		event_take(app, e)
+		delete(e, runtime.heap_allocator())
+	}
+}
+
+@(private = "file")
+model_reconcile :: proc(app: ^App) {
+	m := app.model
+	if m == nil { return }
+	s := model_session(m, app.session)
+	if s == nil {
+		// Prefer a session that already has tabs loaded (the bootstrapped/attached one), else the first session.
+		for &cand in m.sessions {
+			if len(cand.tabs) > 0 { s = &cand; break }
+		}
+		if s == nil && len(m.sessions) > 0 { s = &m.sessions[0] }
+		app.session = s != nil ? s.id : 0
+		app.focus = 0
+	}
+	if s != nil && len(s.tabs) == 0 {
+		// Selected session is not yet attached: attach it now.
+		need_attach := false
+		sync.lock(&app.conn.lock)
+		need_attach = s.rex_id not_in app.conn.attached_sids
+		sync.unlock(&app.conn.lock)
+		if need_attach { conn_attach_session(app.conn, s.rex_id) }
+	}
+	t := shown_tab(app)
+	wanted := make(map[u32]bool, 8, context.temp_allocator)
+	if t != nil {
+		ids := make([dynamic]u32, context.temp_allocator)
+		node_panes_m(t.layout, &ids)
+		sync.lock(&app.conn.lock)
+		for id in ids {
+			wanted[id] = true
+			if p := tab_pane(t, id); p != nil {
+				sz := Pane_Size{cols = u16(max(p.cols, 2)), rows = u16(max(p.rows, 2))}
+				pv := pane_view_attach(app.conn, id, p.rex_id, p.session_id, sz)
+				termview.screen_colors(&pv.screen, app.colors.background, app.colors.foreground, app.colors.cursor, &app.colors.palette)
+			}
+		}
+		// Keep panes of the shown session attached so tab switches are instant; detach panes that no longer exist.
+		live := make(map[u32]bool, 16, context.temp_allocator)
+		if s != nil {
+			for &tab in s.tabs {
+				for &p in tab.panes { live[p.id] = true }
+			}
+		}
+		stale := make([dynamic]^Pane_View, context.temp_allocator)
+		for id, pv in app.conn.panes { if !live[id] { append(&stale, pv) } }
+		for pv in stale { pane_view_detach(app.conn, pv) }
+		sync.unlock(&app.conn.lock)
+		if !wanted[app.focus] { app.focus = wanted[t.active] ? t.active : (len(ids) > 0 ? ids[0] : 0) }
+	}
 }

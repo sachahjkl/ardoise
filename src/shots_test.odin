@@ -32,14 +32,14 @@ shots :: proc(t: ^testing.T) {
 	for light in ([]bool{false, true}) {
 		prefs := light ? []string{"--pref", "appearance.mode=light"} : nil
 		s, app := start(t, {1280, 760}, prefs)
-		session.wait_until(s, app, prompt_shown, "the shell's prompt")
+		session.wait_until(s, app, shell_ready, "the shell's prompt")
 		session.type_text(s, "clear; " + DEMO_LEFT)
 		session.key(s, .Return)
 		session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "日本語") }, "the demo")
 		session.key(s, .D, {.Ctrl, .Shift})
 		session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			t := shown_tab(app)
-			return t != nil && len(t.panes) == 2 && prompt_shown(s, app)
+			return t != nil && len(t.panes) == 2 && shell_ready(s, app)
 		}, "two panes")
 		session.type_text(s, "clear; " + DEMO_RIGHT)
 		session.key(s, .Return)
@@ -47,7 +47,7 @@ shots :: proc(t: ^testing.T) {
 		session.key(s, .T, {.Ctrl, .Shift})
 		session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			ss_ := shown_session(app)
-			return ss_ != nil && len(ss_.tabs) == 2 && prompt_shown(s, app)
+			return ss_ != nil && len(ss_.tabs) == 2 && shell_ready(s, app)
 		}, "a second tab")
 		session.key(s, .Tab, {.Ctrl})
 		session.frames(s, 4)

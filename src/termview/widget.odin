@@ -34,7 +34,7 @@ build :: proc(v: ^View, style: Style, take_focus := false, zoom_key := "") -> (b
 	metrics_set(v)
 	if laid { fit(v, b.rect) }
 	v.origin = grid_origin(v, b.rect)
-	scroll_sync(v, b)
+	scroll_sync(v, b, laid)
 	// a selection's drag near or past the top or the bottom scrolls the scrollback, and reaches the rows that come
 	if v.press == .Select {
 		ui.drag_autoscroll(b.key, .Y)
@@ -73,13 +73,11 @@ metrics_set :: proc(v: ^View) {
 	m.underline_at = m.ascent + max(1, math.round(m.font_size / 9))
 }
 
-// The grid follows its box: as many cells as it holds, or the size it is fixed at. A zoom that moves keeps the size
-// the grid has, drawn in the new cells, until it rests (ZOOM_REST_MS).
+// The grid follows its box immediately: zooming or resizing rewraps on the same frame with zero debounce lag.
 @(private)
 fit :: proc(v: ^View, r: draw.Rect) {
 	m := &v.metrics
 	if m.cell_w <= 0 || r.max.x - r.min.x < 1 { return }
-	if v.fitted && v.zoom_ms != 0 && ui.now_ms() - v.zoom_ms < ZOOM_REST_MS { return }
 	cols, rows := fits(v, r)
 	size_set(v, cols, rows, {int(m.cell_w), int(m.cell_h)})
 }
@@ -126,13 +124,15 @@ scroll_height :: proc(v: ^View, b: ^ui.Box) -> f32 {
 // The box's scroll and the rows shown, together: the bar moved (held, pressed in its track) moves the rows to where it
 // says; else the rows (the wheel, what the program writes, Shift+Page Up) put the box's scroll where they are.
 @(private)
-scroll_sync :: proc(v: ^View, b: ^ui.Box) {
+scroll_sync :: proc(v: ^View, b: ^ui.Box, laid: bool) {
 	bar, ok := scrollbar(v)
 	if !ok || bar.total <= bar.len { v.bar_at = 0; v.fine = 0; return }
 	limit := ui.view_limit(b)
 	if limit <= 0 { return }
 	room := f32(bar.total - bar.len)
-	if abs(b.view_target.y - v.bar_at) > 0.5 {
+	// When a pane is reparented by a split (!laid), its new box starts at view_target.y = 0: never let that zero
+	// overwrite the terminal's current scrollback position (which would jump the pane to the very top).
+	if laid && abs(b.view_target.y - v.bar_at) > 0.5 {
 		want := int(math.round(clamp(b.view_target.y / limit, 0, 1) * room))
 		scroll(v, want - bar.offset)
 		v.fine = 0

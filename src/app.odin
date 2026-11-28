@@ -22,7 +22,6 @@ import "gt:render"
 import setup "gt:setup"
 import tasks "gt:tasks"
 import "gt:ui"
-import termview "termview"
 
 PROGRAM_CATALOGUES :: []i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
 CHANGELOG :: #load("../CHANGELOG.md", string)
@@ -52,6 +51,8 @@ App :: struct {
 	changelog:     prefs_page.Changelog,
 	settings_open: bool,
 	settings_page: prefs_page.Page,
+	about_open:    bool,
+	about_logo:    render.Texture,
 
 	keymap:        ui.Keymap,
 	views:         ui.Views,
@@ -197,6 +198,7 @@ app_close :: proc(app: ^App) {
 	prefs_page.install_end(&app.install)
 	prefs_page.changelog_destroy(&app.changelog)
 	crash_bar.destroy(&app.crash_bar)
+	if app.about_logo != 0 { render.destroy_texture(&app.shared.r, app.about_logo); app.about_logo = 0 }
 	ui.views_destroy(&app.views)
 	host.host_close(&app.main)
 	prefs_page.install_launch(&app.install)
@@ -261,66 +263,3 @@ say :: proc(app: ^App, format: string, args: ..any) {
 STATUS_SHOWN_MS :: 3000
 
 
-////////////////////////////////
-// The model and the panes, each frame
-
-// The connection's newest model taken, and what follows it: the session shown kept (or the first), its panes attached,
-// the panes of other sessions let go, the events read.
-model_take :: proc(app: ^App) {
-	c := app.conn
-	if c == nil { return }
-	sync.lock(&c.lock)
-	defer sync.unlock(&c.lock)
-	if c.model != nil && c.model.serial != app.model_serial {
-		model_free(app.model)
-		app.model, app.model_serial = c.model, c.model.serial
-		c.model = nil
-		// (the frame's model stays the App's; the connection's next one replaces it)
-	}
-	m := app.model
-	if m != nil {
-		if model_session(m, app.session) == nil { app.session = len(m.sessions) > 0 ? m.sessions[0].id : 0 }
-		c.shown = app.session
-		panes_follow(app, m)
-	}
-	events := c.events
-	c.events = make([dynamic]string, runtime.heap_allocator())
-	sync.unlock(&c.lock)
-	for e in events { event_take(app, e); delete(e, runtime.heap_allocator()) }
-	delete(events)
-	sync.lock(&c.lock)
-	// the panes detached whose reader let go
-	for i := len(c.graveyard) - 1; i >= 0; i -= 1 {
-		pv := c.graveyard[i]
-		if sync.atomic_load(&pv.holds) == 0 { unordered_remove(&c.graveyard, i); pane_view_free(pv) }
-	}
-}
-
-// (under the connection's lock) The panes of the session shown are attached, each tab's; the others are let go.
-@(private = "file")
-panes_follow :: proc(app: ^App, m: ^Model) {
-	c := app.conn
-	want := make(map[u32]bool, allocator = context.temp_allocator)
-	if s := model_session(m, app.session); s != nil {
-		for &t in s.tabs {
-			ids := make([dynamic]u32, context.temp_allocator)
-			node_panes_m(t.layout, &ids)
-			for id in ids {
-				want[id] = true
-				if c.panes[id] == nil {
-					p := tab_pane(&t, id)
-					size := c.estimate
-					if p != nil && p.cols > 0 { size.cols, size.rows = u16(p.cols), u16(p.rows) }
-					pv := pane_view_attach(c, id, size)
-					termview.screen_colors(&pv.screen, app.colors.background, app.colors.foreground, app.colors.cursor, &app.colors.palette)
-				}
-			}
-		}
-		if t := session_tab(s, s.active); t != nil {
-			if app.focus == 0 || tab_pane(t, app.focus) == nil { app.focus = t.active }
-		}
-	}
-	gone := make([dynamic]^Pane_View, context.temp_allocator)
-	for id, pv in c.panes { if !want[id] { append(&gone, pv) } }
-	for pv in gone { pane_view_detach(c, pv) }
-}

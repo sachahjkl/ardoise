@@ -1,36 +1,40 @@
 package ardoise
 
-// The window's copy of the server's model: the sessions' event, parsed on the connection's reader into one arena and
-// swapped whole (connection.odin). The interface reads it under the connection's lock for the few things a frame needs,
-// or keeps the pointer it was given until the next swap (models are freed on the interface's thread: model_drop).
+// The window's copy of Rex's session/window/layout/block model, parsed into one arena and swapped whole
+// (connection.odin). Each Rex UUID string ("session:...", "window:...", "block:...") is kept as `rex_id` for RPCs,
+// alongside a deterministic non-zero u32 `id` for fast UI keys, focus tracking and pane lookup.
 
 import "core:encoding/json"
+import "core:hash"
 import "core:mem/virtual"
 import "core:strings"
 
 Axis_M :: enum u8 { Right, Down }
 
 Node_M :: struct {
-	pane:  u32,        // a leaf's (0: a split)
-	axis:  Axis_M,
-	ratio: f32,
-	a, b:  ^Node_M,
+	pane:     u32,        // a leaf's (0: a split)
+	split_id: string,
+	axis:     Axis_M,
+	ratio:    f32,
+	a, b:     ^Node_M,
 }
 
 Pane_M :: struct {
 	id:          u32,
+	rex_id:      string,
+	session_id:  string,
 	title, pwd, dir, program: string,
 	cols, rows:  int,
 	progress:    int,     // -1 none, -2 indeterminate
 	progress_error, bell, exited: bool,
 	last_exit, exit_code: int,
-	status:      string,  // OSC 7501: idle, working, done, blocked, error ("": none)
+	status:      string,  // idle, working, done, blocked, error ("": none)
 	status_kind, status_message, status_title, status_app: string,
-	resume:      []string,
 }
 
 Tab_M :: struct {
 	id:     u32,
+	rex_id: string,
 	title:  string,
 	active: u32,
 	layout: ^Node_M,
@@ -39,11 +43,12 @@ Tab_M :: struct {
 
 Session_M :: struct {
 	id:     u32,
+	rex_id: string,
 	name, dir: string,
-	group:  string,   // the program whose session it is ("": the person's; "tower")
+	group:  string,
 	active: u32,
 	tabs:   []Tab_M,
-	host:   string,   // the computer it lives on ("": this one)
+	host:   string,
 }
 
 Model :: struct {
@@ -52,43 +57,72 @@ Model :: struct {
 	serial:   u64,
 }
 
-// The sessions' event's data parsed into a new model (nil: not one).
-model_parse :: proc(data: json.Value, host: string) -> ^Model {
+Rex_Session_Entry :: struct {
+	rex_id: string,
+	label:  string,
+}
+
+// Deterministic non-zero u32 ID from a Rex string ID.
+rex_id_u32 :: proc(s: string) -> u32 {
+	if s == "" { return 0 }
+	h := hash.fnv32a(transmute([]u8)s)
+	return h != 0 ? h : 1
+}
+
+// Builds a new Model from Rex's session list and per-session raw `session.view` JSON objects.
+model_from_rex :: proc(list: []Rex_Session_Entry, views: map[string]string, host: string) -> ^Model {
 	m := new(Model)
 	if virtual.arena_init_growing(&m.arena) != nil { free(m); return nil }
 	context.allocator = virtual.arena_allocator(&m.arena)
-	sessions, _ := json_field(data, "sessions").(json.Array)
-	out := make([]Session_M, len(sessions))
-	for sv, i in sessions {
+	out := make([]Session_M, len(list))
+	for entry, i in list {
 		s := &out[i]
-		s.id, s.active = u32(json_int(sv, "id")), u32(json_int(sv, "active"))
-		s.name, s.dir = strings.clone(json_text(sv, "name")), strings.clone(json_text(sv, "dir"))
-		s.group = strings.clone(json_text(sv, "group"))
+		s.rex_id = strings.clone(entry.rex_id)
+		s.id = rex_id_u32(entry.rex_id)
+		s.name = strings.clone(entry.label)
 		s.host = strings.clone(host)
-		tabs, _ := json_field(sv, "tabs").(json.Array)
-		s.tabs = make([]Tab_M, len(tabs))
-		for tv, ti in tabs {
-			t := &s.tabs[ti]
-			t.id, t.active = u32(json_int(tv, "id")), u32(json_int(tv, "active"))
-			t.title = strings.clone(json_text(tv, "title"))
-			t.layout = node_parse(json_field(tv, "layout"))
-			panes, _ := json_field(tv, "panes").(json.Array)
-			t.panes = make([]Pane_M, len(panes))
-			for pv, pi in panes {
-				p := &t.panes[pi]
-				p.id = u32(json_int(pv, "id"))
-				p.title, p.pwd, p.dir, p.program = strings.clone(json_text(pv, "title")), strings.clone(json_text(pv, "pwd")), strings.clone(json_text(pv, "dir")), strings.clone(json_text(pv, "program"))
-				p.cols, p.rows = int(json_int(pv, "cols")), int(json_int(pv, "rows"))
-				p.progress, p.last_exit, p.exit_code = int(json_int(pv, "progress", -1)), int(json_int(pv, "last_exit", -1)), int(json_int(pv, "exit_code"))
-				p.progress_error, p.bell, p.exited = json_bool(pv, "progress_error"), json_bool(pv, "bell"), json_bool(pv, "exited")
-				if st := json_field(pv, "status"); st != nil {
-					p.status, p.status_kind = strings.clone(json_text(st, "state")), strings.clone(json_text(st, "kind"))
-					p.status_message, p.status_title, p.status_app = strings.clone(json_text(st, "message")), strings.clone(json_text(st, "title")), strings.clone(json_text(st, "app"))
+		if raw_view, has := views[entry.rex_id]; has && raw_view != "" {
+			if vv, err := json.parse_string(raw_view, parse_integers = true, allocator = context.temp_allocator); err == nil {
+				if lbl := json_text(vv, "label"); lbl != "" { s.name = strings.clone(lbl) }
+				s.active = rex_id_u32(json_text(vv, "active_window_id"))
+				wins, _ := json_field(vv, "windows").(json.Array)
+				s.tabs = make([]Tab_M, len(wins))
+				for wv, wi in wins {
+					t := &s.tabs[wi]
+					w_rex := json_text(wv, "window_id")
+					t.rex_id = strings.clone(w_rex)
+					t.id = rex_id_u32(w_rex)
+					t.title = strings.clone(json_text(wv, "label"))
+					t.active = rex_id_u32(json_text(wv, "focused_block_id"))
+					layers, _ := json_field(wv, "layers").(json.Array)
+					// Use the tiled layer (kind == "tiled", or first layer)
+					for lv in layers {
+						kind := json_text(lv, "kind")
+						if kind != "tiled" && len(layers) > 1 { continue }
+						t.layout = rex_node_parse(json_field(lv, "layout"))
+						blocks, _ := json_field(lv, "blocks").(json.Array)
+						panes := make([dynamic]Pane_M, 0, len(blocks))
+						for bv in blocks {
+							bid := json_text(bv, "block_id")
+							if bid == "" { continue }
+							p := Pane_M{
+								id         = rex_id_u32(bid),
+								rex_id     = strings.clone(bid),
+								session_id = s.rex_id,
+								title      = strings.clone(json_text(bv, "label")),
+								cols       = 80,
+								rows       = 24,
+								progress   = -1,
+								last_exit  = -1,
+							}
+							append(&panes, p)
+						}
+						t.panes = panes[:]
+						if t.active == 0 && len(t.panes) > 0 { t.active = t.panes[0].id }
+						break
+					}
 				}
-				if r, has := json_field(pv, "resume").(json.Array); has {
-					p.resume = make([]string, len(r))
-					for x, k in r { if s, ok := x.(json.String); ok { p.resume[k] = strings.clone(s) } }
-				}
+				if s.active == 0 && len(s.tabs) > 0 { s.active = s.tabs[0].id }
 			}
 		}
 	}
@@ -97,16 +131,21 @@ model_parse :: proc(data: json.Value, host: string) -> ^Model {
 }
 
 @(private = "file")
-node_parse :: proc(v: json.Value) -> ^Node_M {
+rex_node_parse :: proc(v: json.Value) -> ^Node_M {
 	if v == nil { return nil }
 	n := new(Node_M)
-	if split := json_text(v, "split"); split != "" {
-		n.axis = split == "down" ? .Down : .Right
-		n.ratio = f32(json_float(v, "ratio", 0.5))
-		n.a, n.b = node_parse(json_field(v, "a")), node_parse(json_field(v, "b"))
+	if sp := json_field(v, "split"); sp != nil {
+		dir := json_text(sp, "direction")
+		n.split_id = strings.clone(json_text(sp, "split_id"))
+		n.axis = dir == "vertical" ? .Down : .Right
+		n.ratio = clamp(f32(json_float(sp, "ratio", 0.5)), 0.05, 0.95)
+		n.a = rex_node_parse(json_field(sp, "before"))
+		n.b = rex_node_parse(json_field(sp, "after"))
 		return n
 	}
-	n.pane = u32(json_int(v, "pane"))
+	bid := json_text(v, "block_id")
+	if bid == "" { return nil }
+	n.pane = rex_id_u32(bid)
 	return n
 }
 
@@ -119,6 +158,12 @@ model_free :: proc(m: ^Model) {
 model_session :: proc(m: ^Model, id: u32) -> ^Session_M {
 	if m == nil { return nil }
 	for &s in m.sessions { if s.id == id { return &s } }
+	return nil
+}
+
+model_session_by_rex :: proc(m: ^Model, rex_id: string) -> ^Session_M {
+	if m == nil || rex_id == "" { return nil }
+	for &s in m.sessions { if s.rex_id == rex_id { return &s } }
 	return nil
 }
 
@@ -137,26 +182,37 @@ tab_pane :: proc(t: ^Tab_M, id: u32) -> ^Pane_M {
 // The panes of a layout, left to right and top to bottom.
 node_panes_m :: proc(n: ^Node_M, out: ^[dynamic]u32) {
 	if n == nil { return }
-	if n.a == nil { append(out, n.pane); return }
+	if n.a == nil { if n.pane != 0 { append(out, n.pane) }; return }
 	node_panes_m(n.a, out)
 	node_panes_m(n.b, out)
 }
 
-// A tab's title: the person's, else its active pane's program's title, else its folder's name.
+node_first_pane :: proc(n: ^Node_M) -> u32 {
+	if n == nil { return 0 }
+	if n.a == nil { return n.pane }
+	if id := node_first_pane(n.a); id != 0 { return id }
+	return node_first_pane(n.b)
+}
+
+// A tab's title: the window label if set, else its active pane's title/label, else "Shell".
 tab_label :: proc(t: ^Tab_M) -> string {
-	if t.title != "" { return t.title }
+	if t.title != "" && !strings.has_prefix(t.title, "Window ") { return t.title }
 	p := tab_pane(t, t.active)
 	if p == nil && len(t.panes) > 0 { p = &t.panes[0] }
-	if p == nil { return "" }
-	if p.title != "" { return p.title }
-	dir := p.pwd != "" ? p.pwd : p.dir
-	base := dir[strings.last_index_any(dir, "/\\") + 1:]
-	if p.program != "" && base != "" { return strings.concatenate({p.program, " · ", base}, context.temp_allocator) }
-	return base != "" ? base : p.program
+	if p != nil {
+		if p.title != "" && p.title != "shell" { return p.title }
+		dir := p.pwd != "" ? p.pwd : p.dir
+		if dir != "" {
+			base := dir[strings.last_index_any(dir, "/\\") + 1:]
+			if base != "" { return base }
+		}
+		if p.title != "" { return p.title }
+	}
+	return t.title != "" ? t.title : "Shell"
 }
 
 ////////////////////////////////
-// JSON
+// JSON helpers
 
 json_field :: proc(v: json.Value, key: string) -> json.Value {
 	obj, is := v.(json.Object)

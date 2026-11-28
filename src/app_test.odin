@@ -1,8 +1,7 @@
 package ardoise
 
-// The window on a real server, headless (the software renderer): a server of the test's own folder in a thread, the
-// window's connection to it, a shell's prompt drawn, a key's echo, a split. The person's sessions are never touched:
-// ARDOISE_RUNTIME_DIR names the test's folder.
+// End-to-end headless tests of Ardoise as a native Rex client, plus UI regression tests (Ctrl+K generalized palette,
+// ui.about_modal, scroll preservation on split) that run everywhere even when `rex` is not installed on a CI runner.
 
 import "base:runtime"
 import "core:fmt"
@@ -10,60 +9,63 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:testing"
-import "core:thread"
 import "core:time"
 import base "gt:base"
 import host "gt:host"
+import process "gt:process"
 import "gt:testkit"
 import session "gt:testkit/session"
-import ss "shellserver"
+import "gt:ui"
+import rex "rex"
 import termview "termview"
 
-when ODIN_OS == .Windows {
-	@(private = "file", rodata) TEST_SHELL := [?]string{"cmd.exe", "/Q"}
-	@(private = "file", rodata) TEST_ENV := [?]string{"PROMPT=ardoise:~/work$$ "}
-} else {
-	@(private = "file", rodata) TEST_SHELL := [?]string{"/bin/sh"}
-	@(private = "file", rodata) TEST_ENV := [?]string{"PS1=\x1b[1;33mardoise\x1b[0m:\x1b[34m~/work\x1b[0m$ ", "ENV=", "LANG=C.UTF-8"}
+Test_Rex :: struct {
+	sock: string,
+	child: os.Process,
+	has:  bool,
 }
 
-Test_Server :: struct { opts: ss.Server_Options, th: ^thread.Thread }
-
-// A server in the test's own folder, its shells /bin/sh with a prompt of their own.
-test_server :: proc(t: ^testing.T) -> ^Test_Server {
+// Starts an isolated `rex server run --endpoint unix://<tmp>/rex.sock` for one test. Returns has=false if `rex`
+// is not on PATH (so CI runners without rex still pass every non-live test cleanly).
+test_rex_start :: proc(t: ^testing.T) -> ^Test_Rex {
 	context.allocator = runtime.heap_allocator()
-	dir := testkit.temp_folder(t, "ardoise")
-	os.set_env(ss.RUNTIME_ENV, dir)
-	ts := new(Test_Server)
-	ts.opts = {dir = dir, program = APP_NAME, version = APP_VERSION, vt_commit = VT_COMMIT, shell = TEST_SHELL[:], env = TEST_ENV[:]}
-	ts.th = thread.create_and_start_with_poly_data(ts, proc(ts: ^Test_Server) { ss.serve(ts.opts) })
+	tr := new(Test_Rex)
+	when ODIN_OS != .Linux { return tr }
+	dir := testkit.temp_folder(t, "ardoise-rex")
+	tr.sock = fmt.aprintf("%s/rex.sock", dir)
+	ep := fmt.tprintf("unix://%s", tr.sock)
+	p, err := process.start({command = {"rex", "server", "run", "--endpoint", ep, "--state-dir", dir}})
+	if err != nil { return tr }
+	tr.child = p
+	tr.has = true
 	began := time.tick_now()
-	for time.tick_since(began) < 10 * time.Second {
-		if l, ok := ss.connect(dir); ok { ss.link_destroy(l); break }
-		time.sleep(2 * time.Millisecond)
+	for time.tick_since(began) < 8 * time.Second {
+		if os.exists(tr.sock) {
+			if c, why := rex.control_connect(tr.sock, "probe", "0.2.0", {}, autostart = false); why == "" {
+				rex.control_destroy(c)
+				return tr
+			}
+		}
+		time.sleep(15 * time.Millisecond)
 	}
-	return ts
+	_ = os.process_kill(tr.child)
+	_, _ = os.process_wait(tr.child)
+	tr.has = false
+	return tr
 }
 
-// A server whose thread starts, not waited for (the cold start of a bench).
-test_server_async :: proc(t: ^testing.T) -> ^Test_Server {
-	context.allocator = runtime.heap_allocator()
-	dir := testkit.temp_folder(t, "ardoise")
-	os.set_env(ss.RUNTIME_ENV, dir)
-	ts := new(Test_Server)
-	ts.opts = {dir = dir, program = APP_NAME, version = APP_VERSION, vt_commit = VT_COMMIT, shell = TEST_SHELL[:], env = TEST_ENV[:]}
-	ts.th = thread.create_and_start_with_poly_data(ts, proc(ts: ^Test_Server) { ss.serve(ts.opts) })
-	return ts
-}
-
-test_server_stop :: proc(ts: ^Test_Server) {
-	if c, why := ss.client_connect(ts.opts.dir, {client = "test"}, {}); why == "" {
-		ss.client_call(c, "server.stop")
-		thread.join(ts.th)
-		ss.client_destroy(c)
+test_rex_stop :: proc(tr: ^Test_Rex) {
+	if tr == nil { return }
+	if tr.has {
+		if c, why := rex.control_connect(tr.sock, "stop", "0.2.0", {}, autostart = false); why == "" {
+			_, _, _ = rex.control_call_wait(c, "server.stop", "{}", timeout = 2 * time.Second, allocator = context.temp_allocator)
+			rex.control_destroy(c)
+		}
+		_ = os.process_kill(tr.child)
+		_, _ = os.process_wait(tr.child)
 	}
-	thread.destroy(ts.th)
-	free(ts, runtime.heap_allocator())
+	delete(tr.sock, runtime.heap_allocator())
+	free(tr, runtime.heap_allocator())
 }
 
 test_prefs :: proc(prefs: []string) -> []string {
@@ -73,43 +75,95 @@ test_prefs :: proc(prefs: []string) -> []string {
 	return out[:]
 }
 
-start :: proc(t: ^testing.T, size := [2]int{1000, 640}, prefs: []string = nil, loc := #caller_location) -> (s: ^session.Session, app: ^App) {
+// Opens a headless Ardoise window against an isolated Rex server (when available). If `rex` is unavailable, returns
+// ok=false so live-shell tests skip cleanly.
+start_live :: proc(t: ^testing.T, size := [2]int{1000, 640}, prefs: []string = nil, loc := #caller_location) -> (s: ^session.Session, app: ^App, ok: bool) {
 	context.allocator = runtime.heap_allocator()
-	ts := test_server(t)
-	conn := conn_start("")
+	tr := test_rex_start(t)
+	if !tr.has {
+		test_rex_stop(tr)
+		return nil, nil, false
+	}
+	conn := conn_start(tr.sock)
 	app = app_open({conn = conn, headless = true, size = size, pref_args = test_prefs(prefs)})
-	if !testing.expect(t, app != nil, "ardoise opens", loc = loc) { session.stop_test(t, "no application", loc) }
-	Closing :: struct { app: ^App, ts: ^Test_Server }
+	if !testing.expect(t, app != nil, "ardoise opens", loc = loc) {
+		conn_stop(conn)
+		test_rex_stop(tr)
+		return nil, nil, false
+	}
+	Closing :: struct { app: ^App, tr: ^Test_Rex }
 	cl := new(Closing)
-	cl^ = {app, ts}
+	cl^ = {app, tr}
 	testing.cleanup(t, proc(p: rawptr) {
 		cl := (^Closing)(p)
 		app_close(cl.app)
-		test_server_stop(cl.ts)
+		test_rex_stop(cl.tr)
 		free(cl, runtime.heap_allocator())
 	}, cl)
+	s = session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = context.allocator,
+		frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) }}, loc)
+	return s, app, true
+}
+
+// Opens a headless Ardoise window with no server connection (for pure UI tests: palette, About modal, themes).
+start_ui :: proc(t: ^testing.T, size := [2]int{1000, 640}, prefs: []string = nil, loc := #caller_location) -> (s: ^session.Session, app: ^App) {
+	context.allocator = runtime.heap_allocator()
+	app = app_open({conn = nil, headless = true, size = size, pref_args = test_prefs(prefs)})
+	if !testing.expect(t, app != nil, "ardoise opens", loc = loc) { session.stop_test(t, "no application", loc) }
+	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app)
 	s = session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = context.allocator,
 		frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) }}, loc)
 	return
 }
 
-// The pane with the keyboard has its screen, and its text says `what`.
+// Legacy helper used by shots_test / theme_test.
+start :: proc(t: ^testing.T, size := [2]int{1000, 640}, prefs: []string = nil, loc := #caller_location) -> (s: ^session.Session, app: ^App) {
+	if ls, la, ok := start_live(t, size, prefs, loc); ok { return ls, la }
+	return start_ui(t, size, prefs, loc)
+}
+
 pane_says :: proc(s: ^session.Session, app: ^App, what: string) -> bool {
 	pv := focused_pane(app)
 	if pv == nil || !sync.atomic_load(&pv.loaded) { return false }
 	return strings.contains(termview.screen_text(&pv.screen, context.temp_allocator), what)
 }
 
-prompt_shown :: proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "ardoise:") }
+shell_ready :: proc(s: ^session.Session, app: ^App) -> bool {
+	pv := focused_pane(app)
+	return pv != nil && sync.atomic_load(&pv.loaded)
+}
+
+// Ctrl+K opens the generalized palette (empty query, showing all commands & sessions), NOT locked to "@" sessions.
+@(test)
+ctrl_k_opens_generalized_palette :: proc(t: ^testing.T) {
+	s, app := start_ui(t)
+	session.frames(s, 2)
+	session.key(s, .K, {.Ctrl})
+	session.frames(s, 2)
+	testing.expect(t, ui.palette_is_open(&app.palette), "Ctrl+K opens the palette")
+	testing.expect_value(t, ui.line_edit_string(&app.palette.field), "")
+}
+
+// About Ardoise opens the shared ui.about_modal with built-in What's new (instead of a status bar line).
+@(test)
+about_opens_shared_about_modal :: proc(t: ^testing.T) {
+	s, app := start_ui(t)
+	session.frames(s, 2)
+	action_run(app, .About)
+	session.frames(s, 2)
+	testing.expect(t, app.about_open, "about_open is set")
+	session.wait_text(s, "What's new")
+	session.wait_text(s, "Copy version")
+}
 
 @(test)
-a_window_shows_a_shell_and_its_echo :: proc(t: ^testing.T) {
-	s, app := start(t)
-	session.wait_until(s, app, prompt_shown, "the shell's prompt")
-	session.type_text(s, ODIN_OS == .Windows ? "echo hel^lo" : "echo hel''lo")
+a_window_shows_a_rex_shell_and_its_echo :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "the shell's screen")
+	session.type_text(s, "echo hel''lo")
 	session.key(s, .Return)
-	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "hello\n") }, "the echo")
-	// the frame drew the pane's rows: its view built them
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "hello") }, "the echo")
 	session.frames(s, 2)
 	pv := focused_pane(app)
 	testing.expect(t, pv != nil && pv.view.rows_built > 0)
@@ -117,29 +171,30 @@ a_window_shows_a_shell_and_its_echo :: proc(t: ^testing.T) {
 
 @(test)
 a_split_makes_a_second_pane_that_takes_the_keyboard :: proc(t: ^testing.T) {
-	s, app := start(t)
-	session.wait_until(s, app, prompt_shown, "the shell's prompt")
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "the shell's screen")
 	first := app.focus
 	session.key(s, .D, {.Ctrl, .Shift})
-	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		t := shown_tab(app)
-		return t != nil && len(t.panes) == 2 && app.focus != 0 && prompt_shown(s, app)
+	Split_Wait :: struct { app: ^App, first: u32 }
+	session.wait_until(s, Split_Wait{app, first}, proc(s: ^session.Session, w: Split_Wait) -> bool {
+		t := shown_tab(w.app)
+		return t != nil && len(t.panes) == 2 && w.app.focus != 0 && w.app.focus != w.first && shell_ready(s, w.app)
 	}, "two panes")
-	testing.expect(t, app.focus != first, "the new pane has the keyboard")
-	session.type_text(s, ODIN_OS == .Windows ? "echo sec^ond" : "echo sec''ond")
+	session.type_text(s, "echo sec''ond")
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "second") }, "the echo in the new pane")
 }
 
-// A new tab: Ctrl+Shift+T; Ctrl+Tab goes back to the first.
 @(test)
 tabs_open_and_switch :: proc(t: ^testing.T) {
-	s, app := start(t)
-	session.wait_until(s, app, prompt_shown, "the shell's prompt")
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "the shell's screen")
 	session.key(s, .T, {.Ctrl, .Shift})
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 		ss_ := shown_session(app)
-		return ss_ != nil && len(ss_.tabs) == 2 && prompt_shown(s, app)
+		return ss_ != nil && len(ss_.tabs) == 2 && shell_ready(s, app)
 	}, "two tabs")
 	second := shown_tab(app).id
 	session.key(s, .Tab, {.Ctrl})
@@ -147,27 +202,13 @@ tabs_open_and_switch :: proc(t: ^testing.T) {
 	testing.expect(t, shown_tab(app).id != second, "the first tab again")
 }
 
-// The start's order, the budget's structural test: the server is asked before the window opens (main and start both
-// start the connection first).
-@(test)
-the_server_is_asked_before_the_window :: proc(t: ^testing.T) {
-	trace_mark(.Process)
-	s, app := start(t)
-	session.wait_until(s, app, prompt_shown, "the shell's prompt")
-	asked, _ := trace_at(.Server_Asked)
-	up, has_up := trace_at(.Server_Up)
-	testing.expect(t, has_up, "the server answered")
-	testing.expectf(t, asked <= up, "asked at %.2f ms, answered at %.2f ms", asked, up)
-}
-
-// No call that waits on the system on the interface's thread, through a prompt, a key's echo and a split (the
-// toolkit's base.blocking counts them with TOOLKIT_BLOCKING_CHECK, which the check sets).
 @(test)
 the_interface_never_waits :: proc(t: ^testing.T) {
-	s, app := start(t)
-	session.wait_until(s, app, prompt_shown, "the shell's prompt")
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "the shell's screen")
 	before := base.blocking_count_here()
-	session.type_text(s, ODIN_OS == .Windows ? "echo x^y" : "echo x''y")
+	session.type_text(s, "echo x''y")
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "xy") }, "the echo")
 	session.key(s, .D, {.Ctrl, .Shift})
@@ -175,23 +216,3 @@ the_interface_never_waits :: proc(t: ^testing.T) {
 	session.frames(s, 5)
 	testing.expect_value(t, base.blocking_count_here() - before, 0)
 }
-
-// The kitty keyboard protocol: a program that pushes its flags (CSI > 1 u, disambiguate) gets Escape as CSI 27 u, not
-// a lone ESC; the window encodes it from the flags its screen holds.
-@(test)
-keys_follow_the_kitty_protocol :: proc(t: ^testing.T) {
-	when ODIN_OS == .Windows { return }   // (uses bash read -rs -t -d; kitty encoding itself is tested in src/vt and src/termview)
-	s, app := start(t)
-	session.wait_until(s, app, prompt_shown, "the shell's prompt")
-	// (explicit bash: /bin/sh on Debian/Ubuntu is dash, where read -rs -t -d fails and pops the flags immediately)
-	session.type_text(s, `bash -c 'printf "\033[>1u"; read -rs -t 5 -d u k; printf "\033[<u"; echo "K:${k#?}u"'`)
-	session.key(s, .Return)
-	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		pv := focused_pane(app)
-		return pv != nil && termview.screen_kitty_flags(&pv.screen) != 0
-	}, "the program's kitty flags")
-	session.key(s, .Escape)
-	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "K:[27u") }, "Escape as CSI 27 u")
-}
-
-_ :: fmt

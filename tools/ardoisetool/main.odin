@@ -32,7 +32,7 @@ project :: proc() -> toolbox.Project {
 		features = {.Lucide_Subset, .Devtools, .Accessibility},
 		// (ardoise.com, the console launcher: a window detaches; the server, the CLI and the install's commands wait and
 		// give their output and exit code through)
-		launcher = {default_rule = "detach", others = "server,ls,new,attach,run,capture,send,kill,api,events,install,--install,uninstall,--uninstall,status,--status,version,--version,help,-h,--help"},
+		launcher = {default_rule = "detach", others = "install,--install,uninstall,--uninstall,status,--status,version,--version,help,-h,--help"},
 		works = WORKS[:],
 	}
 }
@@ -44,7 +44,7 @@ WORKS := [?]toolbox.Project_Work{
 }
 
 // What ardoise does for the person, in one line: the site, the archive, the Windows resource.
-DESCRIPTION :: "A terminal that keeps your shells alive: close the window, open it again here or from another computer, and every pane is where you left it."
+DESCRIPTION :: "Terminal"
 
 // The `licence` and `paddle` commands: ardoise's licence (src/licence), its development pair, its Paddle catalogue.
 LICENCE_TOOL :: toolbox.Licence_Tool{

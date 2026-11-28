@@ -40,8 +40,7 @@ ZIG_NAME :: "zig-x86_64-" + ZIG_SYSTEM + "-" + ZIG_VERSION
 // The packages that have tests. One thread for the program's: its tests share one interface. The pieces that move to
 // the toolkit have their own.
 @(rodata) TESTS := [?]toolbox.Test_Package{
-	{path = "src", one_thread = true}, {path = "src/vt"}, {path = "src/pty"}, {path = "src/termview", one_thread = true},
-	{path = "src/shellserver"},
+	{path = "src", one_thread = true}, {path = "src/vt"}, {path = "src/termview", one_thread = true}, {path = "src/rex"},
 }
 @(rodata) CHECKS := [?]toolbox.Build_Check{check_vt_binding}
 

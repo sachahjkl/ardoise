@@ -106,3 +106,17 @@ term_colors_json :: proc(t: ^Term_Colors) -> string {
 	strings.write_string(&b, "]}")
 	return strings.to_string(b)
 }
+
+
+// Rex com.superlogical.terminal.set_theme args JSON: hex strings ("#RRGGBB") + scheme.
+term_colors_rex_json :: proc(c: ^Term_Colors) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	fmt.sbprintf(&b, `{{"foreground":"#%06x","background":"#%06x","cursor":"#%06x","scheme":"%s","palette":[`,
+		c.foreground, c.background, c.cursor, c.dark ? "dark" : "light")
+	for p, i in c.palette {
+		if i > 0 { strings.write_byte(&b, ',') }
+		fmt.sbprintf(&b, `"%d=%06x"`, i, p)
+	}
+	strings.write_string(&b, "]}}")
+	return strings.to_string(b)
+}

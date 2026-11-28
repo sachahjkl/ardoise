@@ -44,8 +44,14 @@ sessions_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pal
 		for &s in m.sessions {
 			if strings.equal_fold(s.name, query) { exact = true }
 			tabs := len(s.tabs)
-			detail := fmt.tprintf(i18n.tr("%d tabs · %s"), tabs, s.dir)
-			if tabs == 1 { detail = fmt.tprintf(i18n.tr("1 tab · %s"), s.dir) }
+			detail: string
+			switch {
+			case tabs == 0:                detail = i18n.tr("Rex session")
+			case tabs == 1 && s.dir != "": detail = fmt.tprintf(i18n.tr("1 tab · %s"), s.dir)
+			case tabs == 1:                detail = i18n.tr("1 tab")
+			case s.dir != "":              detail = fmt.tprintf(i18n.tr("%d tabs · %s"), tabs, s.dir)
+			case:                          detail = fmt.tprintf(i18n.tr("%d tabs"), tabs)
+			}
 			// (another program's session, Tower's: its name says whose)
 			if s.group != "" { detail = fmt.tprintf("%s · %s", s.group, detail) }
 			if s.host != "" { detail = fmt.tprintf("%s · %s", s.host, detail) }
