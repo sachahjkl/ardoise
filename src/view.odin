@@ -96,8 +96,8 @@ build_title :: proc(app: ^App, em: f32) {
 	if ui.title_bar("###titlebar") {
 		ui.space(ui.SPACE_2)
 		s := shown_session(app)
-		// the session: its name, a button that opens the switcher
-		name := s != nil ? s.name : APP_TITLE
+		// the session: its name and a chevron so it visibly reads as a session switcher (Ctrl+K)
+		name := s != nil ? fmt.tprintf("%s ▾", s.name) : APP_TITLE
 		ui.next({width = ui.text_size(), height = ui.px(em * TOOL_EM), radius = em * 0.4})
 		if ui.button("###session", text = name, icon = lucide.LAYERS_2, o = {tip = ui.command_tip(ACTIONS[.Sessions]), icon_font = ui.lucide_icons()}).clicked { action_run(app, .Sessions) }
 		ui.space(ui.CONTROL_GAP)

@@ -22,6 +22,28 @@ foreign import kernel32 "system:Kernel32.lib"
 @(private = "file", default_calling_convention = "system")
 foreign advapi32 {
 	ConvertStringSecurityDescriptorToSecurityDescriptorW :: proc(sddl: win.wstring, revision: win.DWORD, sd: ^rawptr, size: ^win.ULONG) -> win.BOOL ---
+	ConvertSidToStringSidW :: proc(sid: win.PSID, str: ^win.LPWSTR) -> win.BOOL ---
+}
+
+// SDDL granting full access only to the current process's user account (and SYSTEM): unlike OW (OWNER_RIGHTS), an
+// explicit user SID allows CreateFileW from the same user including elevated administrator tokens.
+@(private = "file")
+owner_sddl :: proc(allocator := context.temp_allocator) -> (string, bool) {
+	tok: win.HANDLE
+	if !win.OpenProcessToken(win.GetCurrentProcess(), win.TOKEN_QUERY, &tok) { return "", false }
+	defer win.CloseHandle(tok)
+	need: win.DWORD
+	_ = win.GetTokenInformation(tok, .TokenUser, nil, 0, &need)
+	if need == 0 { return "", false }
+	buf := make([]u8, int(need), context.temp_allocator)
+	if !win.GetTokenInformation(tok, .TokenUser, raw_data(buf), need, &need) { return "", false }
+	tu := (^win.TOKEN_USER)(raw_data(buf))
+	sid_w: win.LPWSTR
+	if !ConvertSidToStringSidW(tu.User.Sid, &sid_w) || sid_w == nil { return "", false }
+	defer win.LocalFree(sid_w)
+	sid, err := win.wstring_to_utf8_alloc(sid_w, -1, context.temp_allocator)
+	if err != nil || sid == "" { return "", false }
+	return fmt.aprintf("D:P(A;;GA;;;%s)", sid, allocator = allocator), true
 }
 @(private = "file", default_calling_convention = "system")
 foreign kernel32 {
@@ -146,8 +168,9 @@ pipe_make :: proc(ls: ^Listener, first: bool) -> win.HANDLE {
 
 listen :: proc(dir: string) -> (ls: Listener, why: string) {
 	ls.name = strings.clone(pipe_name(dir))
-	// (owner rights only: the account that runs the server, no one else, not even to read)
-	if !ConvertStringSecurityDescriptorToSecurityDescriptorW(win.utf8_to_wstring("D:P(A;;GA;;;OW)"), 1, &ls.sd, nil) { return {}, "no security descriptor" }
+	// (current user's SID only: the account that runs the server, no one else, not even to read)
+	sddl, ok_sid := owner_sddl()
+	if !ok_sid || !ConvertStringSecurityDescriptorToSecurityDescriptorW(win.utf8_to_wstring(sddl), 1, &ls.sd, nil) { return {}, "no security descriptor" }
 	ls.accept_ev = win.CreateEventW(nil, true, false, nil)
 	ls.first = pipe_make(&ls, true)
 	// (FILE_FLAG_FIRST_PIPE_INSTANCE: the name taken means another server holds it)

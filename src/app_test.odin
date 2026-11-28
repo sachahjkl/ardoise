@@ -20,8 +20,8 @@ import ss "shellserver"
 import termview "termview"
 
 when ODIN_OS == .Windows {
-	@(private = "file", rodata) TEST_SHELL := [?]string{"cmd.exe", "/Q", "/K", "prompt ardoise:~/work$ "}
-	@(private = "file", rodata) TEST_ENV := [?]string{}
+	@(private = "file", rodata) TEST_SHELL := [?]string{"cmd.exe", "/Q"}
+	@(private = "file", rodata) TEST_ENV := [?]string{"PROMPT=ardoise:~/work$$ "}
 } else {
 	@(private = "file", rodata) TEST_SHELL := [?]string{"/bin/sh"}
 	@(private = "file", rodata) TEST_ENV := [?]string{"PS1=\x1b[1;33mardoise\x1b[0m:\x1b[34m~/work\x1b[0m$ ", "ENV=", "LANG=C.UTF-8"}
