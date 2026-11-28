@@ -10,6 +10,7 @@ import "core:fmt"
 import "core:strings"
 import "core:sync"
 import "core:thread"
+import "core:time"
 import rex "rex"
 import termview "termview"
 
@@ -34,7 +35,13 @@ Pane_View :: struct {
 	loaded:         bool,        // (atomic) initial snapshot loaded
 	size_cols, size_rows: int,   // (atomic) current grid size
 	size_sent:      Pane_Size,   // last size requested from Rex
+	revives:        int,         // streams reopened in a row, each less than REVIVE_WINDOW after the last (stream_lock)
+	revived_at:     time.Tick,   // (stream_lock)
 }
+
+// A stream that keeps ending this fast, REVIVE_LIMIT times in a row, is left closed: its block refuses to stream.
+@(private = "file") REVIVE_WINDOW :: 2 * time.Second
+@(private = "file") REVIVE_LIMIT  :: 5
 
 // (under the connection's lock) A pane's view, made and attached with `size` when it has none.
 pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string, size: Pane_Size) -> ^Pane_View {
@@ -197,8 +204,9 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 			sync.unlock(&pv.conn.lock)
 			conn_wake(pv.conn)
 		},
-		closed = proc(user: rawptr, _ok: bool) {
+		closed = proc(user: rawptr, ok: bool) {
 			pv := (^Pane_View)(user)
+			if !ok && sync.atomic_load(&pv.conn.state) == .Ready { pane_stream_revive(pv.conn, pv) }
 			pane_unhold(pv)
 		},
 	}
@@ -216,6 +224,37 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 	}
 	pv.stream = st
 	sync.unlock(&pv.stream_lock)
+}
+
+// (any thread but the UI's, never under the connection's lock) Opens a new stream for a pane still shown whose stream
+// ended without being asked, or whose stream belongs to a lost control connection: a pane never stays blank.
+pane_stream_revive :: proc(c: ^Conn, pv: ^Pane_View) {
+	if sync.atomic_load(&pv.gone) || sync.atomic_load(&c.stopping) { return }
+	sync.lock(&pv.stream_lock)
+	now := time.tick_now()
+	pv.revives = pv.revived_at != {} && time.tick_diff(pv.revived_at, now) < REVIVE_WINDOW ? pv.revives + 1 : 0
+	pv.revived_at = now
+	give_up := pv.revives >= REVIVE_LIMIT
+	old := pv.stream
+	pv.stream = nil
+	sync.unlock(&pv.stream_lock)
+	if old != nil {
+		thread.create_and_start_with_poly_data(old, proc(st: ^rex.Stream) { rex.stream_close(st) }, self_cleanup = true)
+	}
+	if give_up { return }
+	sync.atomic_store(&pv.offset, 0)
+	ticket := ""
+	sync.lock(&c.lock)
+	for k, val in c.tickets {
+		if k == pv.rex_id {
+			ticket = val
+			delete_key(&c.tickets, k)
+			delete(k, runtime.heap_allocator())
+			break
+		}
+	}
+	sync.unlock(&c.lock)
+	pane_stream_start(c, pv, ticket)
 }
 
 // (under the connection's lock) The pane leaves the window: its stream is closed asynchronously and freed once holds == 0.

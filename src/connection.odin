@@ -316,7 +316,12 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 	ask := empty && !c.asked_session
 	if ask { c.asked_session = true }
 	conn_rebuild_model_locked(c)
+	kept := make([dynamic]^Pane_View, 0, len(c.panes), context.temp_allocator)
+	for _, pv in c.panes { append(&kept, pv) }
 	sync.unlock(&c.lock)
+
+	// The panes shown before the control connection was lost read streams of that connection: open them again.
+	for pv in kept { pane_stream_revive(c, pv) }
 
 	if ask {
 		rex.control_call(ctrl, "session.create", `{"initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`, proc(user: rawptr, res, ec, _em: string) {

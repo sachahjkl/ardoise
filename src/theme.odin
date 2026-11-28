@@ -117,6 +117,6 @@ term_colors_rex_json :: proc(c: ^Term_Colors) -> string {
 		if i > 0 { strings.write_byte(&b, ',') }
 		fmt.sbprintf(&b, `"%d=%06x"`, i, p)
 	}
-	strings.write_string(&b, "]}}")
+	strings.write_string(&b, "]}")
 	return strings.to_string(b)
 }

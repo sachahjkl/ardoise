@@ -1,5 +1,6 @@
 package ardoise
 
+import "core:encoding/json"
 import "core:testing"
 import config "gt:config"
 import prefs_page "gt:prefs_page"
@@ -110,4 +111,20 @@ switching_theme_in_settings_updates_terminal_colors :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	testing.expect_value(t, app.theme_shown.def.name, "Terminal")
 	testing.expect_value(t, app.colors.background, u32(0x0c0c0c))
+}
+
+// The theme Ardoise sends to Rex is one JSON object: a stray brace makes the server drop the whole control connection.
+@(test)
+rex_theme_args_are_one_json_object :: proc(t: ^testing.T) {
+	for light in ([2]bool{false, true}) {
+		shown := ui.Theme_Shown{def = THEME_TERMINAL, light = light}
+		c := term_colors(&shown)
+		raw := term_colors_rex_json(&c)
+		v, err := json.parse_string(raw, allocator = context.temp_allocator)
+		testing.expectf(t, err == nil, "set_theme args are not JSON (%v): %s", err, raw)
+		obj, ok := v.(json.Object)
+		testing.expect(t, ok)
+		pal, has := obj["palette"].(json.Array)
+		testing.expect(t, has && len(pal) == 256)
+	}
 }
