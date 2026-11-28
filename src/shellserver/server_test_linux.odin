@@ -19,8 +19,7 @@ import vt "../vt"
 BOUND :: 10 * time.Second
 
 // (package-level: the server's options keep slices of them for its whole life)
-// (explicit bash: /bin/sh on Debian/Ubuntu is dash, where read -rs -t -d fails)
-@(private = "file", rodata) TEST_SHELL := [?]string{"/usr/bin/env", "bash", "--norc", "--noprofile"}
+@(private = "file", rodata) TEST_SHELL := [?]string{"/bin/sh"}
 @(private = "file", rodata) TEST_ENV := [?]string{"PS1=$ ", "ENV="}
 
 @(private = "file")
@@ -401,22 +400,22 @@ the_protocols :: proc(t: ^testing.T) {
 	model_has(t, c, `"progress":40`)
 	model_has(t, c, `"state":"blocked"`)
 	model_has(t, c, `"last_exit":3`)
-	// answered by the server (seen through the terminal's echo)
-	run(c, pane, `printf '\033[?2026$p'; read -rs -t 3 -d y a; echo "A:${a#?}"`)
+	// answered by the server (seen through the terminal's echo; explicit bash because /bin/sh on Ubuntu is dash)
+	run(c, pane, `bash -c 'printf "\033[?2026\$p"; read -rs -t 3 -d y a; echo "A:${a#?}"'`)
 	wait_for(t, &seen, "A:[?2026;", output_has)
-	run(c, pane, `printf '\033[?2027$p'; read -rs -t 3 -d y a; echo "A:${a#?}"`)
+	run(c, pane, `bash -c 'printf "\033[?2027\$p"; read -rs -t 3 -d y a; echo "A:${a#?}"'`)
 	wait_for(t, &seen, "A:[?2027;", output_has)
-	run(c, pane, `printf '\033[?u'; read -rs -t 3 -d u a; echo "A:${a#?}u"`)
+	run(c, pane, `bash -c 'printf "\033[?u"; read -rs -t 3 -d u a; echo "A:${a#?}u"'`)
 	wait_for(t, &seen, "A:[?0u", output_has)
-	run(c, pane, `printf '\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\033\\'; read -rs -t 3 -d K a; echo "A:${a#?}K"`)
+	run(c, pane, `bash -c 'printf "\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\033\\"; read -rs -t 3 -d K a; echo "A:${a#?}K"'`)
 	wait_for(t, &seen, "A:_Gi=31;OK", output_has)
 	// (mode 2048 reports once when it is set, at the size then; the next report is the resize's)
-	run(c, pane, `printf '\033[?2048h'; read -rs -t 3 -d t a; echo "A:${a#?}t"; read -rs -t 5 -d t b; echo "B:${b#?}t"`)
+	run(c, pane, `bash -c 'printf "\033[?2048h"; read -rs -t 3 -d t a; echo "A:${a#?}t"; read -rs -t 5 -d t b; echo "B:${b#?}t"'`)
 	wait_for(t, &seen, "A:[48;24;80;", output_has)
 	client_size(c, pane, {cols = 72, rows = 20})
 	wait_for(t, &seen, "B:[48;20;72;", output_has)
 	// (the theme changes once the mode is set: its printf's own bytes, not the command line's echo, say so)
-	run(c, pane, `printf '\033[?2031h'; read -rs -t 5 -d n a; echo "A:${a#?}n"`)
+	run(c, pane, `bash -c 'printf "\033[?2031h"; read -rs -t 5 -d n a; echo "A:${a#?}n"'`)
 	wait_for(t, &seen, "\x1b[?2031h", output_has)
 	call(t, c, "theme.set", `{"background":0,"foreground":16777215,"dark":true}`)
 	call(t, c, "theme.set", `{"background":16777215,"foreground":0,"dark":false}`)
