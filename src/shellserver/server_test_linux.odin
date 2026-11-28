@@ -19,7 +19,8 @@ import vt "../vt"
 BOUND :: 10 * time.Second
 
 // (package-level: the server's options keep slices of them for its whole life)
-@(private = "file", rodata) TEST_SHELL := [?]string{"/bin/sh"}
+// (explicit bash: /bin/sh on Debian/Ubuntu is dash, where read -rs -t -d fails)
+@(private = "file", rodata) TEST_SHELL := [?]string{"/usr/bin/env", "bash", "--norc", "--noprofile"}
 @(private = "file", rodata) TEST_ENV := [?]string{"PS1=$ ", "ENV="}
 
 @(private = "file")
