@@ -177,7 +177,8 @@ the_interface_never_waits :: proc(t: ^testing.T) {
 keys_follow_the_kitty_protocol :: proc(t: ^testing.T) {
 	s, app := start(t)
 	session.wait_until(s, app, prompt_shown, "the shell's prompt")
-	session.type_text(s, `printf '\033[>1u'; read -rs -t 5 -d u k; printf '\033[<u'; echo "K:${k#?}u"`)
+	// (explicit bash: /bin/sh on Debian/Ubuntu is dash, where read -rs -t -d fails and pops the flags immediately)
+	session.type_text(s, `bash -c 'printf "\033[>1u"; read -rs -t 5 -d u k; printf "\033[<u"; echo "K:${k#?}u"'`)
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 		pv := focused_pane(app)
