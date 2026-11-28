@@ -2,3 +2,19 @@
 
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
+
+## [0.2.0] - 2026-11-28 14:22
+
+### Added
+- **Ardoise, a terminal that keeps your shells alive.** Sessions hold tabs, tabs hold panes split right or down; Ctrl+K
+switches sessions and makes a new one from the same field. The shells live in ardoise's server: close the window and
+open it again, and every pane comes back with its screen and all its history; `ardoise attach ssh://user@host` opens
+another computer's sessions over SSH, and the computers of the settings are in Ctrl+K's list. Two windows on one pane share it at the smaller one's size. A tab shows what its
+programs say (a build's progress, an agent waiting for an answer, a command that failed); the taskbar's button shows the
+progress and asks for attention. The kitty keyboard protocol and its images, hyperlinks (Ctrl and a click), the remote clipboard
+(OSC 52, writes only), notifications (OSC 9 and 777), synchronized output, light and dark reports (told again when the theme changes), styled and coloured
+underlines, wide characters, and programs that come back after a restart (OSC 7577) when a rule of the settings trusts
+them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
+`api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
+
+[0.2.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.2.0

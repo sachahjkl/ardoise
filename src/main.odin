@@ -12,7 +12,7 @@ import prefs_page "gt:prefs_page"
 import "gt:process"
 import setup "gt:setup"
 
-APP_VERSION :: "0.1.0"
+APP_VERSION :: "0.2.0"
 APP_NAME    :: "ardoise"
 APP_TITLE   :: "Ardoise"
 APP_FOLDER  :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
