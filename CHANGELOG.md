@@ -3,6 +3,14 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.3.0] - 2026-11-28 15:57
+
+### Changed
+- **Native Rex client.** Ardoise now connects directly to your Rex server (`rex.control.v1` and `rex.data.terminal.v1` with Ghostty snapshot streaming) instead of running its own duplicate shell server. Right-click the session button or open the palette to rename (`session.set_label`), create, or end sessions.
+
+### Fixed
+- **Generalized Ctrl+K palette, About modal, instant zoom rewrap, and split scroll position.** `Ctrl+K` now opens the full command palette (commands, sessions, and settings) while `Ctrl+Shift+K` or the session button filters sessions; About Ardoise opens the shared About modal with built-in What's new; zooming rewraps immediately on the same frame without lag; splitting a pane preserves the existing pane's scrollback position instead of jumping to the top.
+
 ## [0.2.0] - 2026-11-28 14:22
 
 ### Added
@@ -17,4 +25,5 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.3.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.3.0
 [0.2.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.2.0
