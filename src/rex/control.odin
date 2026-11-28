@@ -328,7 +328,7 @@ jint :: proc(v: json.Value, key: string, def: i64 = 0) -> i64 {
 }
 
 // Extracts the raw JSON value substring for top-level key `name` (e.g. "payload") without re-marshalling.
-@(private = "file")
+@(private)
 json_extract_raw_field :: proc(raw: string, name: string) -> string {
 	needle := fmt.tprintf(`"%s":`, name)
 	// Scan top-level JSON object keys only (depth 1) so nested "payload" keys are skipped.

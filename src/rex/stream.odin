@@ -44,7 +44,7 @@ Stream :: struct {
 }
 
 // Decodes a 22-char unpadded base64url Rex ticket into 16 raw bytes.
-@(private = "file")
+@(private)
 decode_ticket :: proc(b64url: string) -> (out: [16]u8, ok: bool) {
 	// Convert URL-safe alphabet and pad to multiple of 4
 	pad := (4 - len(b64url) % 4) % 4
@@ -222,7 +222,7 @@ handle_rex_apc :: proc(st: ^Stream, raw: []u8) {
 	}
 }
 
-@(private = "file")
+@(private)
 bytes_index :: proc(hay, needle: []u8) -> int {
 	if len(needle) == 0 || len(needle) > len(hay) { return -1 }
 	first := needle[0]
@@ -239,7 +239,7 @@ bytes_index :: proc(hay, needle: []u8) -> int {
 }
 
 // Returns how many trailing bytes of `buf` match a non-empty proper prefix of `needle`.
-@(private = "file")
+@(private)
 partial_prefix_tail :: proc(buf, needle: []u8) -> int {
 	max_k := min(len(buf), len(needle) - 1)
 	for k := max_k; k > 0; k -= 1 {
