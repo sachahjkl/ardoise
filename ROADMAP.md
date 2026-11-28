@@ -2,10 +2,6 @@
 
 ## Now
 
-- **The first version.** A terminal whose shells live in a server: sessions, tabs and panes, the window closed and
-  opened again with every pane where it was, another computer joined over SSH, Ctrl+K to switch sessions, the command
-  line and its JSON API (src/md/README.md).
-
 ## Next
 
 - **Read-only sharing.** A session shown to another person, who watches without typing.
