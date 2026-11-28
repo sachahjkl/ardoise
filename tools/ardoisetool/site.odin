@@ -25,7 +25,7 @@ SITE_LD :: [?][2]string{
 }
 
 site_meta :: proc() -> tk_site.Meta {
-	m := tk_site.meta_default(name = "Ardoise", url = "https://ardoise.froment.software/", repository = REPOSITORY, tagline = "A terminal that keeps your shells alive", theme = "#1f292f", accent = "#e3b77a")
+	m := tk_site.meta_default(name = "Ardoise", url = "https://ardoise.froment.software/", repository = REPOSITORY, tagline = "Terminal", theme = "#1f292f", accent = "#e3b77a")
 	@(static) ld := SITE_LD
 	m.ld_fields = ld[:]   // (static: the site command keeps the Meta as long as the tool runs)
 	return m
