@@ -3,6 +3,18 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.4.0] - 2026-11-30 20:40
+
+### Added
+- **Binary cache for `nix run`**: `nix run github:sachahjkl/ardoise` downloads the built program from https://cache.froment.software instead of building it.
+
+### Changed
+- **Paper Mono in the shells, and a font picker.** The shells now use Paper Mono by default. Settings › Appearance › Text chooses another monospace face and its OpenType features. Drawing a frame costs less work on the graphics card.
+
+### Fixed
+- **Tabs, splits and sessions update live.** Ardoise now unwraps Rex's event envelope (including `session_event`), so creating, closing, splitting or renaming tabs and sessions shows up in the window right away instead of waiting for a restart.
+- **A shell at the first start.** Ardoise no longer opens on a blank pane: the colours it sends to Rex were malformed and made the server drop the connection, and a pane whose output stream ends now opens a new one.
+
 ## [0.3.0] - 2026-11-28 15:57
 
 ### Changed
@@ -25,5 +37,6 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.4.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.4.0
 [0.3.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.3.0
 [0.2.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.2.0
