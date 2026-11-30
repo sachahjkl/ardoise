@@ -6,7 +6,7 @@ licence, whose text follows. This file is written by the notices command of the 
 - gui_toolkit: MIT
 - gui_toolkit's attributions (the RAD Debugger's design, MIT; Slug's shader, MIT): MIT
 - Roboto (the embedded interface font): Apache-2.0
-- Inconsolata (the embedded monospace font): OFL-1.1
+- Paper Mono (the embedded monospace font): OFL-1.1
 - Lucide (the icons): ISC
 - The Nix snowflake (the setup's screen for a copy from the Nix store): CC-BY-4.0
 - Odin's core library: BSD-3-Clause
@@ -148,13 +148,14 @@ may be used freely for any purpose provided credit is given, as here. License (M
 
 ## Embedded fallback fonts
 
-Compiled into the exes and used only when the Windows fonts (Segoe UI, Consolas) are missing, e.g. under Wine:
+Compiled into the exes: Roboto when the Windows fonts (Segoe UI) are missing, e.g. under Wine; Paper Mono as the
+monospace face of a program that gives none:
 
 - `src/lucide/lucide.ttf`: Lucide, copyright (c) Lucide Icons and Contributors, ISC License (`src/lucide/LICENSE.txt`).
 - `src/font/data/Roboto-Regular.ttf`: Roboto, font data copyright Google 2011, Apache License 2.0
   (`src/font/data/Roboto-LICENSE.txt`).
-- `src/font/data/Inconsolata-Regular.ttf`: Inconsolata, copyright (c) 2006-2012 Raph Levien, copyright (c) 2011-2012
-  Cyreal, SIL Open Font License 1.1 (`src/font/data/Inconsolata-OFL.txt`).
+- `src/font/data/PaperMono.ttf`: Paper Mono, copyright 2025 The Paper-Mono.Git Project Authors, SIL Open Font License
+  1.1 (`src/font/data/PaperMono-OFL.txt`).
 
 ## Emoji (optional, `font.set_emoji_source`)
 
@@ -403,14 +404,14 @@ Apache License
    limitations under the License.
 
 ================================================================================
-Inconsolata (the embedded monospace font) (OFL-1.1)
+Paper Mono (the embedded monospace font) (OFL-1.1)
 ================================================================================
 
-Copyright 2006 The Inconsolata Project Authors
+Copyright 2025 The Paper-Mono.Git Project Authors (https://github.com/paper-design/paper-mono.git)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
-http://scripts.sil.org/OFL
+https://openfontlicense.org
 
 
 -----------------------------------------------------------

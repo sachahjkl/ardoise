@@ -39,17 +39,17 @@
     "gui_toolkit": {
       "flake": false,
       "locked": {
-        "lastModified": 1795873095,
-        "narHash": "sha256-MIqCSgn6dvn3TvlQp+QdzGEskl5uHR341P/uCas9Iuw=",
+        "lastModified": 1796070303,
+        "narHash": "sha256-2SRLoJc8un1J2h1iqbyjk3QeHG1uxvnuCT4IAxhxm9E=",
         "owner": "sachahjkl",
         "repo": "gui_toolkit",
-        "rev": "676b24d663870a3f8eab69ee713fbacd61661798",
+        "rev": "4dd8933775be18f9346cb8124e8686ad9b71bce1",
         "type": "github"
       },
       "original": {
         "owner": "sachahjkl",
         "repo": "gui_toolkit",
-        "rev": "676b24d663870a3f8eab69ee713fbacd61661798",
+        "rev": "4dd8933775be18f9346cb8124e8686ad9b71bce1",
         "type": "github"
       }
     },
