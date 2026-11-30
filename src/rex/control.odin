@@ -17,8 +17,10 @@ CONTROL_SUBPROTOCOL :: "rex.control.v1"
 
 Control_Hooks :: struct {
 	user:  rawptr,
-	// Called on the control reader thread for every server-pushed event message (raw JSON object string).
-	event: proc(user: rawptr, event_name: string, raw_json: string),
+	// Called on the control reader thread for every server-pushed event message.
+	// Unwraps Rex's event envelope (and inner session_event): event_name is the event's type,
+	// session_id is set for session events, and payload holds the event's fields.
+	event: proc(user: rawptr, event_name: string, session_id: string, payload: json.Value),
 	// Called once when the control WebSocket closes.
 	lost:  proc(user: rawptr),
 }
@@ -280,11 +282,37 @@ control_reader :: proc(c: ^Control) {
 			}
 		case "event":
 			if c.hooks.event != nil {
-				c.hooks.event(c.hooks.user, jstr(v, "event"), raw)
+				ev_name, sid, ev_pl := parse_event_envelope(v)
+				if ev_name != "" {
+					c.hooks.event(c.hooks.user, ev_name, sid, ev_pl)
+				}
 			}
 		}
 		free_all(context.temp_allocator)
 	}
+}
+
+// Unwraps Rex's control event envelope:
+//   {"type":"event","seq":N,"payload":{"type":"<name>","payload":<fields>}}
+// When <name> is "session_event", unwraps one more level:
+//   {"session_id":"...","event":{"type":"<inner>","payload":<fields>}}
+@(private)
+parse_event_envelope :: proc(v: json.Value) -> (name: string, session_id: string, payload: json.Value) {
+	outer := jfield(v, "payload")
+	if outer == nil { return }
+	outer_type := jstr(outer, "type")
+	outer_pl := jfield(outer, "payload")
+	if outer_type == "session_event" {
+		session_id = jstr(outer_pl, "session_id")
+		inner := jfield(outer_pl, "event")
+		if inner == nil { return }
+		name = jstr(inner, "type")
+		payload = jfield(inner, "payload")
+		return
+	}
+	name = outer_type
+	payload = outer_pl
+	return
 }
 
 ////////////////////////////////

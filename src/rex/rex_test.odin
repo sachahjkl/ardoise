@@ -1,5 +1,6 @@
 package rex
 
+import "core:encoding/json"
 import "core:testing"
 
 // Cross-platform unit tests for Rex protocol framing helpers (ticket decoding, JSON quoting/extraction, APC scanning).
@@ -22,4 +23,24 @@ rex_protocol_helpers :: proc(t: ^testing.T) {
 	testing.expect_value(t, bytes_index(hay, needle), 5)
 	testing.expect_value(t, partial_prefix_tail(transmute([]u8)string("abc\x1b_rex"), needle), 5)
 	testing.expect_value(t, partial_prefix_tail(transmute([]u8)string("abcdef"), needle), 0)
+}
+
+// Rex pushes events wrapped in payload.type / payload.payload, with session events nested under session_event.
+@(test)
+rex_event_envelope_unwraps_server_and_session_events :: proc(t: ^testing.T) {
+	srv_raw := `{"type":"event","seq":1,"payload":{"type":"session_created","payload":{"session":{"session_id":"session:1","label":"work"}}}}`
+	v1, err1 := json.parse_string(srv_raw, parse_integers = true, allocator = context.temp_allocator)
+	testing.expect(t, err1 == nil)
+	name1, sid1, pl1 := parse_event_envelope(v1)
+	testing.expect_value(t, name1, "session_created")
+	testing.expect_value(t, sid1, "")
+	testing.expect_value(t, jstr(jfield(pl1, "session"), "session_id"), "session:1")
+
+	ses_raw := `{"type":"event","seq":2,"payload":{"type":"session_event","payload":{"session_id":"session:42","event":{"type":"session_view_changed","payload":{"revision":7}}}}}`
+	v2, err2 := json.parse_string(ses_raw, parse_integers = true, allocator = context.temp_allocator)
+	testing.expect(t, err2 == nil)
+	name2, sid2, pl2 := parse_event_envelope(v2)
+	testing.expect_value(t, name2, "session_view_changed")
+	testing.expect_value(t, sid2, "session:42")
+	testing.expect_value(t, jint(pl2, "revision"), i64(7))
 }

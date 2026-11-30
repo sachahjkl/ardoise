@@ -403,12 +403,8 @@ conn_refresh_sessions :: proc(c: ^Conn) {
 conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 	return {
 		user = c,
-		event = proc(user: rawptr, name: string, raw_json: string) {
+		event = proc(user: rawptr, name: string, sid: string, pl: json.Value) {
 			c := (^Conn)(user)
-			v, err := json.parse_string(raw_json, parse_integers = true, allocator = context.temp_allocator)
-			if err != nil { return }
-			sid := json_text(v, "session_id")
-			pl := json_field(v, "payload")
 			switch name {
 			case "session_view_changed":
 				rev := json_int(pl, "revision")
@@ -416,11 +412,11 @@ conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 				sync.lock(&c.lock)
 				if cur, has := c.revisions[sid]; !has || rev > cur { need = true }
 				sync.unlock(&c.lock)
-				if need { conn_fetch_view(c, sid) }
-			case "session_created", "session_destroyed", "session_moved", "session_label_changed":
+				if need && sid != "" { conn_fetch_view(c, sid) }
+			case "session_created", "session_destroyed", "session_moved":
 				conn_refresh_sessions(c)
-				if name == "session_label_changed" && sid != "" { conn_fetch_view(c, sid) }
-			case "block_closed", "block_created":
+			case "session_label_changed":
+				conn_refresh_sessions(c)
 				if sid != "" { conn_fetch_view(c, sid) }
 			}
 		},
