@@ -64,6 +64,20 @@ Conn :: struct {
 	tickets:       map[string]string,     // block_id -> unused bootstrap ticket
 	asked_session: bool,
 	reconnect_tok: string,                // latest control reconnect token
+
+	// What is typed, per pane: Rex runs terminal.write calls at the same time, so two in flight can swap their text.
+	// One write per pane is in flight; what comes meanwhile waits in its lane and goes as one write after the reply.
+	lanes_lock:    sync.Mutex,
+	lanes:         map[string]^Write_Lane, // block_id -> lane (owned)
+}
+
+@(private = "file")
+Write_Lane :: struct {
+	conn:           ^Conn,
+	session_rex_id: string,   // owned
+	block_rex_id:   string,   // owned
+	in_flight:      bool,
+	pending:        [dynamic]u8,
 }
 
 conn_start :: proc(remote: string) -> ^Conn {
@@ -75,6 +89,7 @@ conn_start :: proc(remote: string) -> ^Conn {
 	c.revisions = make(map[string]i64)
 	c.attached_sids = make(map[string]bool)
 	c.tickets = make(map[string]string)
+	c.lanes = make(map[string]^Write_Lane)
 	c.estimate = {cols = 100, rows = 30}
 	c.worker = thread.create_and_start_with_poly_data(c, conn_run)
 	c.sender = thread.create_and_start_with_poly_data(c, conn_send)
@@ -136,6 +151,8 @@ conn_stop :: proc(c: ^Conn) {
 	delete(c.attached_sids)
 	for k, v in c.tickets { delete(k); delete(v) }
 	delete(c.tickets)
+	for _, l in c.lanes { delete(l.session_rex_id); delete(l.block_rex_id); delete(l.pending); free(l) }
+	delete(c.lanes)
 	delete(c.why)
 	delete(c.remote)
 	delete(c.reconnect_tok)
@@ -214,9 +231,7 @@ conn_send :: proc(c: ^Conn) {
 			case .Request:
 				rex.control_call(ctrl, o.method, o.data, o.done, o.user)
 			case .Input:
-				payload := fmt.tprintf(`{{"session_id":%s,"block_id":%s,"args":{{"data":%s}}}}`,
-					rex.json_quote(o.session_rex_id), rex.json_quote(o.block_rex_id), rex.json_quote(o.data))
-				rex.control_call(ctrl, "com.superlogical.terminal.write", payload)
+				lane_write(c, o.session_rex_id, o.block_rex_id, o.data)
 			case .Size:
 				payload: string
 				if o.size.cell_w > 0 && o.size.cell_h > 0 {
@@ -232,6 +247,60 @@ conn_send :: proc(c: ^Conn) {
 		}
 		free_all(context.temp_allocator)
 	}
+}
+
+// Adds typed bytes to the pane's lane, and sends them now when no write of that pane is in flight.
+@(private = "file")
+lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string) {
+	heap := runtime.heap_allocator()
+	sync.lock(&c.lanes_lock)
+	l := c.lanes[block_rex_id]
+	if l == nil {
+		l = new(Write_Lane, heap)
+		l.conn = c
+		l.session_rex_id = strings.clone(session_rex_id, heap)
+		l.block_rex_id = strings.clone(block_rex_id, heap)
+		l.pending = make([dynamic]u8, heap)
+		c.lanes[l.block_rex_id] = l
+	}
+	append(&l.pending, data)
+	send := !l.in_flight
+	if send { l.in_flight = true }
+	sync.unlock(&c.lanes_lock)
+	if send { lane_send(l) }
+}
+
+// Sends what waits in the lane as one write. Its reply sends what came meanwhile; a failure (the connection gone)
+// drops it, as everything typed while the server is away.
+@(private = "file")
+lane_send :: proc(l: ^Write_Lane) {
+	c := l.conn
+	sync.lock(&c.lanes_lock)
+	if len(l.pending) == 0 || c.ctrl == nil {
+		clear(&l.pending)
+		l.in_flight = false
+		sync.unlock(&c.lanes_lock)
+		return
+	}
+	payload := fmt.aprintf(`{{"session_id":%s,"block_id":%s,"args":{{"data":%s}}}}`,
+		rex.json_quote(l.session_rex_id), rex.json_quote(l.block_rex_id), rex.json_quote(string(l.pending[:])), allocator = runtime.heap_allocator())
+	clear(&l.pending)
+	ctrl := c.ctrl
+	sync.unlock(&c.lanes_lock)
+	defer delete(payload, runtime.heap_allocator())
+	rex.control_call(ctrl, "com.superlogical.terminal.write", payload, proc(user: rawptr, _res, ec, _em: string) {
+		l := (^Write_Lane)(user)
+		c := l.conn
+		if ec != "" {
+			// (the reader may hold the control's lock here: no call from this path)
+			sync.lock(&c.lanes_lock)
+			clear(&l.pending)
+			l.in_flight = false
+			sync.unlock(&c.lanes_lock)
+			return
+		}
+		lane_send(l)
+	}, l)
 }
 
 @(private = "file")

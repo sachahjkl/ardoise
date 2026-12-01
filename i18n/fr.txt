@@ -331,6 +331,9 @@ fr Mises à jour
 en Rendering
 fr Rendu
 
+en The server refused: %s
+fr Le serveur a refusé : %s
+
 en Copied
 fr Copié
 

@@ -11,6 +11,7 @@ import "core:sync"
 import "core:testing"
 import "core:time"
 import base "gt:base"
+import debug "gt:debug"
 import host "gt:host"
 import process "gt:process"
 import "gt:testkit"
@@ -25,16 +26,18 @@ Test_Rex :: struct {
 	has:  bool,
 }
 
-// Starts an isolated `rex server run --endpoint unix://<tmp>/rex.sock` for one test. Returns has=false if `rex`
-// is not on PATH (so CI runners without rex still pass every non-live test cleanly).
-test_rex_start :: proc(t: ^testing.T) -> ^Test_Rex {
+// Starts an isolated `rex server run --listen unix://<tmp>/rex.sock` for one test, with its own state and no
+// configuration file of the person's. Returns has=false only when `rex` is not installed (a CI runner): a `rex` that is
+// there and does not start fails the test, so the live tests never skip in silence.
+test_rex_start :: proc(t: ^testing.T, loc := #caller_location) -> ^Test_Rex {
 	context.allocator = runtime.heap_allocator()
 	tr := new(Test_Rex)
 	when ODIN_OS != .Linux { return tr }
 	dir := testkit.temp_folder(t, "ardoise-rex")
 	tr.sock = fmt.aprintf("%s/rex.sock", dir)
 	ep := fmt.tprintf("unix://%s", tr.sock)
-	p, err := process.start({command = {"rex", "server", "run", "--endpoint", ep, "--state-dir", dir}})
+	config := fmt.tprintf("%s/init.lua", dir)
+	p, err := process.start({command = {"rex", "server", "run", "--listen", ep, "--state-dir", dir, "--config", config, "--restore=false"}})
 	if err != nil { return tr }
 	tr.child = p
 	tr.has = true
@@ -51,7 +54,7 @@ test_rex_start :: proc(t: ^testing.T) -> ^Test_Rex {
 	_ = os.process_kill(tr.child)
 	_, _ = os.process_wait(tr.child)
 	tr.has = false
-	return tr
+	testing.fail_now(t, "rex is installed but its test server did not answer", loc)
 }
 
 test_rex_stop :: proc(tr: ^Test_Rex) {
@@ -167,6 +170,17 @@ a_window_shows_a_rex_shell_and_its_echo :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	pv := focused_pane(app)
 	testing.expect(t, pv != nil && pv.view.rows_built > 0)
+}
+
+// The toolkit's debug key reaches the toolkit even while a shell has the keyboard: the pane never sees it.
+@(test)
+the_debug_key_opens_the_debug_window_over_a_shell :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "the shell's screen")
+	session.key(s, .D, {.Ctrl, .Alt, .Shift})
+	session.frames(s, 3)
+	testing.expect(t, debug.shown(&app.main.state), "Ctrl+Alt+Shift+D opens the debug window")
 }
 
 @(test)

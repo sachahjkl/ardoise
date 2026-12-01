@@ -32,6 +32,8 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			}
 		case .Key_Press:
 			if action_key(e.key, e.mods) { break }   // (the window's: read by window_keys in the build)
+			// (the toolkit's debug window: its key is read at the end of the build, so a shell must not take it first)
+			if ui.DEBUG_WINDOW && e.key == .D && e.mods == {.Ctrl, .Alt, .Shift} { break }
 			pv = keyboard
 			if pv != nil { out = termview.event(&pv.view, e) }
 		case .Key_Release, .Text:

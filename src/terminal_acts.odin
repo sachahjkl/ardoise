@@ -43,12 +43,25 @@ focus_post :: proc(app: ^App, session_rex_id, block_rex_id: string) {
 	}, m)
 }
 
+// A call the person asked for that the server refused: its message in the status, on the interface's thread.
+@(private = "file")
+refused_post :: proc(app: ^App, em: string) {
+	Refused :: struct { app: ^App, msg: string }
+	r := new(Refused, runtime.heap_allocator())
+	r^ = {app, strings.clone(em, runtime.heap_allocator())}
+	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
+		r := (^Refused)(data)
+		defer { delete(r.msg, runtime.heap_allocator()); free(r, runtime.heap_allocator()) }
+		say(r.app, i18n.tr("The server refused: %s"), r.msg)
+	}, r)
+}
+
 session_new :: proc(app: ^App, name: string) {
 	lbl := name != "" ? fmt.tprintf(`"label":%s,`, json_quoted(name)) : ""
 	payload := fmt.tprintf(`{{%s"initial_windows":[{{"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}]}}`, lbl)
-	conn_call(app.conn, "session.create", payload, proc(user: rawptr, res, ec, _em: string) {
-		if ec != "" { return }
+	conn_call(app.conn, "session.create", payload, proc(user: rawptr, res, ec, em: string) {
 		app := (^App)(user)
+		if ec != "" { refused_post(app, em != "" ? em : ec); return }
 		v, err := json.parse_string(res, parse_integers = true, allocator = context.temp_allocator)
 		if err != nil { return }
 		sid := json_text(v, "session_id")
@@ -86,9 +99,9 @@ tab_new :: proc(app: ^App) {
 	s := shown_session(app)
 	if s == nil { session_new(app, ""); return }
 	payload := fmt.tprintf(`{{"session_id":%s,"focus":true,"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}`, json_quoted(s.rex_id))
-	conn_call(app.conn, "session.new_window", payload, proc(user: rawptr, res, ec, _em: string) {
-		if ec != "" { return }
+	conn_call(app.conn, "session.new_window", payload, proc(user: rawptr, res, ec, em: string) {
 		app := (^App)(user)
+		if ec != "" { refused_post(app, em != "" ? em : ec); return }
 		v, err := json.parse_string(res, parse_integers = true, allocator = context.temp_allocator)
 		if err != nil { return }
 		if bids, ok := json_field(v, "block_ids").(json.Array); ok && len(bids) > 0 {
@@ -134,12 +147,12 @@ pane_split :: proc(app: ^App, axis: string) {
 	if s == nil || pv == nil { return }
 	dir := axis == "down" ? "vertical" : "horizontal"
 	payload := fmt.tprintf(
-		`{{"session_id":%s,"anchor_id":%s,"direction":%s,"focus":true,"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}`,
+		`{{"session_id":%s,"anchor_id":%s,"direction":%s,"side":"after","focus":true,"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}`,
 		json_quoted(s.rex_id), json_quoted(pv.rex_id), json_quoted(dir),
 	)
-	conn_call(app.conn, "session.new_split", payload, proc(user: rawptr, res, ec, _em: string) {
-		if ec != "" { return }
+	conn_call(app.conn, "session.new_split", payload, proc(user: rawptr, res, ec, em: string) {
 		app := (^App)(user)
+		if ec != "" { refused_post(app, em != "" ? em : ec); return }
 		v, err := json.parse_string(res, parse_integers = true, allocator = context.temp_allocator)
 		if err != nil { return }
 		if bids, ok := json_field(v, "block_ids").(json.Array); ok && len(bids) > 0 {
