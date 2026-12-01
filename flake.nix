@@ -11,7 +11,7 @@
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
     # (gui_toolkit docs/toolbox.md, "The flake's toolkit"; ardoisetool check holds the two equal).
     gui_toolkit = {
-      url = "github:sachahjkl/gui_toolkit/4dd8933775be18f9346cb8124e8686ad9b71bce1";
+      url = "github:sachahjkl/gui_toolkit/acd458a615b2c585435281a755cfda3b1ad334e1";
       flake = false;
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";

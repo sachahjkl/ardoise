@@ -11,7 +11,6 @@ import config "gt:config"
 import i18n "gt:i18n"
 import lucide "gt:lucide"
 import "gt:platform"
-import png "gt:png"
 import prefs_page "gt:prefs_page"
 import "gt:render"
 import update "gt:update"
@@ -44,22 +43,8 @@ update_installed :: proc(app: ^App) -> bool { return app.updates.updater != nil 
 ////////////////////////////////
 // About ardoise
 
-@(private = "file")
-LOGO_128_PNG :: #load("../assets/logo_128.png")
-
 act_about :: proc(app: ^App) {
 	app.about_open = true
-}
-
-@(private = "file")
-about_logo_ensure :: proc(app: ^App) -> render.Texture {
-	if app.about_logo != 0 { return app.about_logo }
-	rgba, w, h, ok := png.decode(LOGO_128_PNG, context.temp_allocator)
-	if !ok || w <= 0 || h <= 0 { return 0 }
-	tex := render.create_texture_rgba(&app.shared.r, w, h)
-	if tex != 0 { render.update_texture_rgba(&app.shared.r, tex, 0, 0, w, h, rgba) }
-	app.about_logo = tex
-	return tex
 }
 
 about_modal_build :: proc(app: ^App) {
@@ -76,8 +61,6 @@ about_modal_build :: proc(app: ^App) {
 		version      = APP_VERSION,
 		licence      = "MIT",
 		copyright    = "Copyright (c) 2026 Froment Software",
-		logo         = about_logo_ensure(app),
-		icon         = lucide.TERMINAL,
 		on_whats_new = proc(user: rawptr) {
 			app := (^App)(user)
 			app.settings_open = true

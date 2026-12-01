@@ -52,7 +52,6 @@ App :: struct {
 	settings_open: bool,
 	settings_page: prefs_page.Page,
 	about_open:    bool,
-	about_logo:    render.Texture,
 
 	keymap:        ui.Keymap,
 	views:         ui.Views,
@@ -144,6 +143,8 @@ app_open :: proc(o: App_Options) -> ^App {
 	app.announcer = {mode = announce_mode(app), window = h.win, state = &h.state}
 	prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap})
 	h.state.icon_font = ui.lucide_icons()
+	// (the program's logo, drawn by the toolkit: the About box shows it)
+	ui.set_logo(&h.state, {ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png})
 	h.params = app_params
 	h.input = app_input
 	h.close_asked = proc(h: ^host.Host) { (^App)(h.user).quit = true }
@@ -207,7 +208,6 @@ app_close :: proc(app: ^App) {
 	prefs_page.install_end(&app.install)
 	prefs_page.changelog_destroy(&app.changelog)
 	crash_bar.destroy(&app.crash_bar)
-	if app.about_logo != 0 { render.destroy_texture(&app.shared.r, app.about_logo); app.about_logo = 0 }
 	ui.views_destroy(&app.views)
 	host.host_close(&app.main)
 	prefs_page.install_launch(&app.install)
