@@ -12,6 +12,7 @@ import "core:testing"
 import "core:time"
 import base "gt:base"
 import debug "gt:debug"
+import "gt:font"
 import host "gt:host"
 import process "gt:process"
 import "gt:testkit"
@@ -322,4 +323,20 @@ ctrl_shift_k_opens_the_sessions :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	testing.expect(t, ui.palette_is_open(&app.palette), "Ctrl+Shift+K opens the palette")
 	testing.expect_value(t, ui.line_edit_string(&app.palette.field), "@")
+}
+
+// Every glyph of the shells' face is one cell wide: a narrow space or a duospace letter would draw a run shorter than
+// its cells, its underline and the cursor past its text.
+@(test)
+the_shells_face_keeps_the_grid :: proc(t: ^testing.T) {
+	s, app := start_ui(t)
+	session.frames(s, 2)
+	if !testing.expect(t, app.term_font != 0, "the shells' face") { return }
+	for face in ([]font.Font_Id{app.term_font, app.term_bold, app.term_italic, app.term_bold_italic}) {
+		cell := font.text_width(&app.shared.fonts, face, 14, "M")
+		for text in ([]string{"i", " ", "l", "opencod", "Desktop  ", "m.,;:|"}) {
+			w := font.text_width(&app.shared.fonts, face, 14, text)
+			testing.expectf(t, abs(w - cell * f32(len(text))) < 0.5, "%q is %.2f wide, %d cells of %.2f", text, w, len(text), cell)
+		}
+	}
 }

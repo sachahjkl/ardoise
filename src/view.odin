@@ -40,6 +40,14 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 		app.term_bold = font.styled_face(&app.shared.fonts, app.term_font, true, false)
 		app.term_italic = font.styled_face(&app.shared.fonts, app.term_font, false, true)
 		app.term_bold_italic = font.styled_face(&app.shared.fonts, app.term_font, true, true)
+		// (Paper Mono's default features draw narrow spaces and duospace letters: a terminal is a grid, every glyph one
+		// cell, so its faces take the grid's set)
+		if font.family_of(&app.shared.fonts, app.term_font) == font.PAPER_MONO_FAMILY {
+			grid := font.PAPER_MONO_GRID_FEATURES[:]
+			for f in ([]^font.Font_Id{&app.term_font, &app.term_bold, &app.term_italic, &app.term_bold_italic}) {
+				if f^ != 0 { f^ = font.with_features(&app.shared.fonts, f^, grid) }
+			}
+		}
 	}
 	model_take(app)
 	colors_follow(app)
