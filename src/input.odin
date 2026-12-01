@@ -112,11 +112,13 @@ pane_pressed :: proc(app: ^App) -> ^Pane_View {
 ////////////////////////////////
 // What the server says besides the model
 
-event_take :: proc(app: ^App, text: string) {
+event_take :: proc(app: ^App, text: string, c: ^Conn) {
 	v, err := json.parse_string(text, parse_integers = true, allocator = context.temp_allocator)
 	if err != nil { return }
 	pane := u32(json_int(v, "pane"))
 	switch json_text(v, "event") {
+	case "perform":
+		perform(app, c, json_text(v, "call_id"), json_text(v, "action"), json_text(v, "url"))
 	case "bell":
 		// (the window not in front: the taskbar asks for attention)
 		if !app.main.win.active { platform.taskbar_attention(app.main.win, true) }
@@ -136,6 +138,23 @@ event_take :: proc(app: ^App, text: string) {
 		code := json_int(v, "code")
 		if code != 0 { say(app, i18n.tr("A program ended with code %d"), code) }
 	}
+}
+
+// What this window does for another client (client.perform): `rex open` asks client.url.open. A web page opens at
+// once; any other link asks first, as a link of a shell does, since any client of the server may ask. The reply goes
+// back on the connection that asked.
+perform :: proc(app: ^App, c: ^Conn, call_id, action, url: string) {
+	reply: string
+	switch {
+	case action != CLIENT_URL_OPEN:
+		reply = fmt.tprintf(`{{"call_id":%s,"error":{{"code":"not_supported","message":%s}}}}`, json_quoted(call_id), json_quoted(fmt.tprintf("Ardoise has no action %s", action)))
+	case url == "":
+		reply = fmt.tprintf(`{{"call_id":%s,"error":{{"code":"bad_request","message":"no url"}}}}`, json_quoted(call_id))
+	case:
+		if strings.has_prefix(url, "http://") || strings.has_prefix(url, "https://") { launch(app, .Url, url) } else { link_ask(app, url) }
+		reply = fmt.tprintf(`{{"call_id":%s,"result":null}}`, json_quoted(call_id))
+	}
+	conn_call(c, "client.reply", reply)
 }
 
 // Whether a pane is in the tab shown.

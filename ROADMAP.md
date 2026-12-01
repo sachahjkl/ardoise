@@ -4,8 +4,6 @@
 
 ## Next
 
-- **rex open.** A link or a file that `rex open` sends from any terminal opens on this computer, `$BROWSER` sign-in
-  flows included: Ardoise answers Rex's `client_perform_requested` and `client_call_requested`.
 - **Calls that survive a lost connection.** A new session, tab or split asked while a host's connection drops is sent
   again with Rex's `idempotency_key`, and is never made twice.
 - **Read-only sharing.** A session shown to another person, who watches without typing.

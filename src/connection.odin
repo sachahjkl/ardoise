@@ -189,6 +189,10 @@ conn_why :: proc(c: ^Conn, otherwise: string) -> string {
 	return c.why != "" ? fmt.tprintf("%s: %s", otherwise, c.why) : otherwise
 }
 
+// The actions this window performs for other clients (client.perform), declared after each connection.
+CLIENT_URL_OPEN     :: "client.url.open"
+CLIENT_ACTIONS_JSON :: `{"server_actions":"none","actions":[{"name":"client.url.open","kind":"client","title":"Open URL","description":"Opens a URL with the app this computer uses for it, such as the browser.","args":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}]}`
+
 // The endpoint that answered (a stream opens on the same server).
 conn_endpoint :: proc(c: ^Conn) -> string { return c.endpoints[sync.atomic_load(&c.at)] }
 
@@ -362,6 +366,7 @@ conn_run :: proc(c: ^Conn) {
 		c.ctrl = ctrl
 		sync.atomic_store(&c.state, .Ready)
 		conn_bootstrap(c, ctrl)
+		conn_call(c, "client.keymap", CLIENT_ACTIONS_JSON)
 		if c.hosts != nil { hosts_refresh(c) }
 		conn_wake(c)
 		for sync.atomic_load(&c.state) == .Ready && !sync.atomic_load(&c.stopping) { time.sleep(20 * time.Millisecond) }
@@ -523,6 +528,13 @@ conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 				if sid != "" { conn_fetch_view(c, sid) }
 			case "block_event":
 				pane_live_event(c, pl)
+			case "client_perform_requested":
+				// (an action asked of this window, such as rex open's client.url.open: the interface does it and replies)
+				sync.lock(&c.lock)
+				append(&c.events, fmt.aprintf(`{{"event":"perform","call_id":%s,"action":%s,"url":%s}}`,
+					json_quoted(json_text(pl, "call_id")), json_quoted(json_text(pl, "action")), json_quoted(json_text(json_field(pl, "args"), "url")), allocator = runtime.heap_allocator()))
+				sync.unlock(&c.lock)
+				conn_wake(c)
 			case "hosts_changed":
 				if c.hosts != nil && hosts_hash_differs(c.hosts, json_text(pl, "hash")) { hosts_refresh(c) }
 			}
@@ -646,7 +658,7 @@ host_take :: proc(app: ^App, h: ^Host) {
 	}
 	sync.unlock(&c.lock)
 	for e in events {
-		event_take(app, e)
+		event_take(app, e, c)
 		delete(e, runtime.heap_allocator())
 	}
 }

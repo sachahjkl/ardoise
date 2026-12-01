@@ -365,3 +365,29 @@ tabs_have_a_menu_and_close_on_a_middle_click :: proc(t: ^testing.T) {
 	session.wait_until_with(s, app, one, "the middle click closed the tab")
 	testing.expect_value(t, shown_session(app).tabs[0].id, first)
 }
+
+// rex open: another client asks this window's client.url.open; the page opens (headless: noted) and the call ends well.
+@(test)
+another_client_opens_a_url_here :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "the shell's screen")
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.conn.ctrl != nil && app.conn.ctrl.client_id != "" }, "this window's client id")
+	other, why := rex.control_connect(conn_endpoint(app.conn), "rex", "0", {}, autostart = false)
+	if !testing.expect(t, why == "", why) { return }
+	defer rex.control_destroy(other)
+	Answer :: struct { done: bool, code: string }
+	answer := new(Answer, runtime.heap_allocator())
+	defer free(answer, runtime.heap_allocator())
+	rex.control_call(other, "client.perform", fmt.tprintf(`{{"client_id":%q,"action":"client.url.open","args":{{"url":"https://example.com/sign-in"}},"origin":"cli"}}`, app.conn.ctrl.client_id),
+		proc(user: rawptr, _res, ec, _em: string) {
+			a := (^Answer)(user)
+			a.code = ec != "" ? "failed" : "ok"
+			sync.atomic_store(&a.done, true)
+		}, answer)
+	session.wait_until_with(s, answer, proc(s: ^session.Session, a: ^Answer) -> bool { return sync.atomic_load(&a.done) }, "the call's answer")
+	testing.expect_value(t, answer.code, "ok")
+	opened := false
+	for o in app.opened { if o == "Url:https://example.com/sign-in" { opened = true } }
+	testing.expect(t, opened, "the page opens")
+}
