@@ -3,6 +3,11 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-01 12:54
+
+### Changed
+- **The caret glides, panes zoom further.** The caret of a field slides to its new place (Settings › Appearance › Caret), a pane zooms from x0.25 to x8, and the About box shows the logo.
+
 ## [0.6.0] - 2026-12-01 10:37
 
 ### Added
@@ -63,6 +68,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.7.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.7.0
 [0.6.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.6.0
 [0.5.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.5.0
 [0.4.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.4.0
