@@ -13,9 +13,9 @@ import "core:time"
 // A Rex server of the test's own, in a folder of its own, with a plain sh and no file of the person's. ok = false only
 // when rex is not installed (a CI runner); a rex that is there and does not answer fails the test.
 @(private = "file")
-own_server :: proc(t: ^testing.T) -> (sock, dir: string, child: os.Process, ok: bool) {
+own_server :: proc(t: ^testing.T, tcp_port := 0) -> (sock, dir: string, child: os.Process, ok: bool) {
 	tmp := os.get_env("TMPDIR", context.temp_allocator)
-	dir = fmt.tprintf("%s/ardoise-rex-test-%d", tmp != "" ? tmp : "/tmp", os.get_pid())
+	dir = fmt.tprintf("%s/ardoise-rex-test-%d-%d", tmp != "" ? tmp : "/tmp", os.get_pid(), tcp_port)
 	_ = os.remove_all(dir)
 	if os.make_directory_all(dir) != nil { return }
 	sock = fmt.tprintf("%s/rex.sock", dir)
@@ -26,8 +26,11 @@ own_server :: proc(t: ^testing.T) -> (sock, dir: string, child: os.Process, ok: 
 		append(&env, kv)
 	}
 	append(&env, fmt.tprintf("HOME=%s", dir), fmt.tprintf("XDG_CONFIG_HOME=%s/config", dir), "SHELL=/bin/sh")
-	p, err := os.process_start({command = {"rex", "server", "run", "--listen", fmt.tprintf("unix://%s", sock), "--state-dir", dir,
-		"--config", fmt.tprintf("%s/init.lua", dir), "--restore=false"}, env = env[:]})
+	command := make([dynamic]string, context.temp_allocator)
+	append(&command, "rex", "server", "run", "--listen", fmt.tprintf("unix://%s", sock), "--state-dir", dir,
+		"--config", fmt.tprintf("%s/init.lua", dir), "--restore=false")
+	if tcp_port != 0 { append(&command, "--extra-listen", fmt.tprintf("http://127.0.0.1:%d", tcp_port), "--allow-anonymous") }
+	p, err := os.process_start({command = command[:], env = env[:]})
 	if err != nil { return }
 	child = p
 	began := time.tick_now()
@@ -40,7 +43,7 @@ own_server :: proc(t: ^testing.T) -> (sock, dir: string, child: os.Process, ok: 
 	testing.fail_now(t, "rex is installed but its test server did not start")
 }
 
-// Live protocol test against a Rex server of its own.
+// Live protocol test against a Rex server of its own, over its Unix socket.
 @(test)
 live_rex_session_and_terminal_stream :: proc(t: ^testing.T) {
 	sock, dir, child, has := own_server(t)
@@ -50,6 +53,32 @@ live_rex_session_and_terminal_stream :: proc(t: ^testing.T) {
 		_, _ = os.process_wait(child)
 		_ = os.remove_all(dir)
 	}
+	session_and_stream(t, sock)
+}
+
+// The same over TCP (a host on the network: host:port is ws://, through gt:http).
+@(test)
+live_rex_over_tcp :: proc(t: ^testing.T) {
+	port := 20000 + os.get_pid() % 20000
+	_, dir, child, has := own_server(t, port)
+	if !has { return }
+	defer {
+		_ = os.process_kill(child)
+		_, _ = os.process_wait(child)
+		_ = os.remove_all(dir)
+	}
+	endpoint := fmt.tprintf("127.0.0.1:%d", port)
+	// (the TCP listener comes up beside the socket: a few tries)
+	began := time.tick_now()
+	for time.tick_since(began) < 5 * time.Second {
+		if c, why := control_connect(endpoint, "probe", "0", {}, autostart = false); why == "" { control_destroy(c); break }
+		time.sleep(20 * time.Millisecond)
+	}
+	session_and_stream(t, endpoint)
+}
+
+@(private = "file")
+session_and_stream :: proc(t: ^testing.T, sock: string) {
 
 	c, why := control_connect(sock, "ardoise-test", "0.2.0", {}, autostart = false)
 	if !testing.expectf(t, why == "", "control_connect failed: %s", why) { return }

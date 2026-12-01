@@ -10,6 +10,7 @@ import "core:encoding/endian"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
+import http "gt:http"
 
 Transport :: struct {
 	read:  proc(t: ^Transport, buf: []u8) -> (n: int, ok: bool),
@@ -33,6 +34,7 @@ WS :: struct {
 	rbuf:       [dynamic]u8,
 	rpos:       int,
 	closed:     bool,   // (atomic)
+	net:        ^http.Socket,   // a server on the network: gt:http's socket, and no transport of ours
 }
 
 @(private = "file")
@@ -113,6 +115,7 @@ ws_open :: proc(tr: ^Transport, host, path, subprotocol: string) -> (ws: ^WS, wh
 ws_close :: proc(ws: ^WS) {
 	if ws == nil { return }
 	if sync.atomic_exchange(&ws.closed, true) { return }
+	if ws.net != nil { http.ws_stop(ws.net); return }
 	ws.tr.close(ws.tr)
 }
 
@@ -126,7 +129,7 @@ ws_send_close :: proc(ws: ^WS, code: u16 = 1000) {
 ws_destroy :: proc(ws: ^WS) {
 	if ws == nil { return }
 	ws_close(ws)
-	ws.tr.free(ws.tr)
+	if ws.net != nil { http.ws_close(ws.net) } else { ws.tr.free(ws.tr) }
 	delete(ws.rbuf)
 	free(ws, runtime.heap_allocator())
 }
@@ -134,6 +137,14 @@ ws_destroy :: proc(ws: ^WS) {
 // Thread-safe masked client WebSocket frame write.
 ws_send :: proc(ws: ^WS, op: WS_Opcode, payload: []u8) -> bool {
 	if ws == nil || sync.atomic_load(&ws.closed) { return false }
+	if ws.net != nil {
+		// (the system's client answers pings and closes: only the messages are ours)
+		#partial switch op {
+		case .Text:   return http.ws_send(ws.net, payload, .Text) == .None
+		case .Binary: return http.ws_send(ws.net, payload, .Binary) == .None
+		}
+		return true
+	}
 	sync.lock(&ws.write_lock)
 	defer sync.unlock(&ws.write_lock)
 	if sync.atomic_load(&ws.closed) { return false }
@@ -169,6 +180,13 @@ ws_send :: proc(ws: ^WS, op: WS_Opcode, payload: []u8) -> bool {
 // Returns payload allocated in `allocator`.
 ws_recv :: proc(ws: ^WS, allocator := context.temp_allocator) -> (op: WS_Opcode, payload: []u8, ok: bool) {
 	if ws == nil { return }
+	if ws.net != nil {
+		m, err := http.ws_recv(ws.net)
+		if err != .None || m.kind == .Close { return .Close, nil, false }
+		out := make([]u8, len(m.data), allocator)
+		copy(out, m.data)
+		return m.kind == .Binary ? .Binary : .Text, out, true
+	}
 	msg := make([dynamic]u8, 0, 256, allocator)
 	msg_op := WS_Opcode.Continuation
 	for !sync.atomic_load(&ws.closed) {

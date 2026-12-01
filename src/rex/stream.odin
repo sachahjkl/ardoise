@@ -67,9 +67,7 @@ decode_ticket :: proc(b64url: string) -> (out: [16]u8, ok: bool) {
 stream_open :: proc(endpoint, ticket_b64: string, hooks: Stream_Hooks) -> (st: ^Stream, why: string) {
 	ticket, tok_ok := decode_ticket(ticket_b64)
 	if !tok_ok { return nil, "malformed Rex data ticket" }
-	tr, dwhy := dial_endpoint(endpoint, autostart = false)
-	if tr == nil { return nil, dwhy }
-	ws, wwhy := ws_open(tr, "rex", DATA_PATH, DATA_SUBPROTOCOL)
+	ws, wwhy := ws_connect_endpoint(endpoint, DATA_PATH, DATA_SUBPROTOCOL)
 	if ws == nil { return nil, wwhy }
 
 	hello: [17]u8

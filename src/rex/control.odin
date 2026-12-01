@@ -60,9 +60,7 @@ Control :: struct {
 // Opens a control connection to the Rex server at `endpoint` (empty: local default socket), completes hello/welcome,
 // and starts the reader thread.
 control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_Hooks, reconnect_token := "", autostart := true) -> (c: ^Control, why: string) {
-	tr, dwhy := dial_endpoint(endpoint, autostart)
-	if tr == nil { return nil, dwhy }
-	ws, wwhy := ws_open(tr, "rex", CONTROL_PATH, CONTROL_SUBPROTOCOL)
+	ws, wwhy := ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL, autostart)
 	if ws == nil { return nil, wwhy }
 
 	when ODIN_OS == .Windows {
