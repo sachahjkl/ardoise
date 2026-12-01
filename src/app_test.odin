@@ -391,3 +391,29 @@ another_client_opens_a_url_here :: proc(t: ^testing.T) {
 	for o in app.opened { if o == "Url:https://example.com/sign-in" { opened = true } }
 	testing.expect(t, opened, "the page opens")
 }
+
+// A new session asked before the connection is ready (or while it is lost) waits and is made once it is: never lost,
+// never made twice (Rex's idempotency_key).
+@(test)
+a_session_asked_offline_is_made_once :: proc(t: ^testing.T) {
+	tr := test_rex_start(t)
+	defer test_rex_stop(tr)
+	if !tr.has { return }
+	c := conn_start({tr.sock}, "far", local = false)
+	defer conn_stop(c)
+	conn_call_safe(c, "session.create", `{"label":"asked-offline","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`)
+	probe, why := rex.control_connect(tr.sock, "probe", "0", {}, autostart = false)
+	if !testing.expect(t, why == "", why) { return }
+	defer rex.control_destroy(probe)
+	count := 0
+	for tries := 0; tries < 400; tries += 1 {
+		res, _, _ := rex.control_call_wait(probe, "session.list", "{}", allocator = context.temp_allocator)
+		count = strings.count(res, "asked-offline")
+		if count > 0 { break }
+		time.sleep(10 * time.Millisecond)
+	}
+	// (every retry answered: a second session, if any, is made by now)
+	for tries := 0; tries < 400 && conn_retries_pending(c) > 0; tries += 1 { time.sleep(10 * time.Millisecond) }
+	res, _, _ := rex.control_call_wait(probe, "session.list", "{}", allocator = context.temp_allocator)
+	testing.expect_value(t, strings.count(res, "asked-offline"), 1)
+}

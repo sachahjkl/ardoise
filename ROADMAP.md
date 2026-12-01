@@ -4,8 +4,6 @@
 
 ## Next
 
-- **Calls that survive a lost connection.** A new session, tab or split asked while a host's connection drops is sent
-  again with Rex's `idempotency_key`, and is never made twice.
 - **Read-only sharing.** A session shown to another person, who watches without typing.
 - **A service at login.** The server started with the session (a systemd user unit, a Windows task), so that the first
   window finds it running.

@@ -7,7 +7,10 @@ package ardoise
 
 import "base:runtime"
 import "core:encoding/json"
+import "core:crypto"
+import "core:encoding/hex"
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -75,7 +78,23 @@ Conn :: struct {
 	lanes:         map[string]^Write_Lane, // block_id -> lane (owned)
 
 	live:          map[string]^Pane_Live,  // block_id -> what its program says (pane_live.odin; guarded by lock)
+
+	// Calls that make something (a session, a tab, a split) asked while the host was away or lost on the way: sent
+	// again when it is back, with the same idempotency_key, so Rex makes each once (guarded by lock).
+	retries:       [dynamic]^Retry,
 }
+
+Retry :: struct {
+	conn:     ^Conn,
+	method:   string,   // owned
+	payload:  string,   // owned, with its idempotency_key
+	done:     rex.Reply_Proc,
+	user:     rawptr,
+	attempts: int,
+}
+
+// How many times a call is sent before its failure is given to its caller.
+RETRY_ATTEMPTS :: 5
 
 @(private = "file")
 Write_Lane :: struct {
@@ -101,6 +120,7 @@ conn_start :: proc(endpoints: []string, label := "", local := true) -> ^Conn {
 	c.tickets = make(map[string]string)
 	c.lanes = make(map[string]^Write_Lane)
 	c.live = make(map[string]^Pane_Live)
+	c.retries = make([dynamic]^Retry)
 	c.estimate = {cols = 100, rows = 30}
 	c.worker = thread.create_and_start_with_poly_data(c, conn_run)
 	c.sender = thread.create_and_start_with_poly_data(c, conn_send)
@@ -165,6 +185,8 @@ conn_stop :: proc(c: ^Conn) {
 	for _, l in c.lanes { delete(l.session_rex_id); delete(l.block_rex_id); delete(l.pending); free(l) }
 	delete(c.lanes)
 	pane_live_free(c)
+	for r in c.retries { retry_free(r) }
+	delete(c.retries)
 	delete(c.why)
 	for e in c.endpoints { delete(e) }
 	delete(c.endpoints)
@@ -278,6 +300,66 @@ conn_send :: proc(c: ^Conn) {
 	}
 }
 
+// A call that makes something, safe to send again: its payload (a JSON object) gets an idempotency_key, and a failure
+// of the connection (offline, closed, timeout) keeps it for the next connection instead of losing it.
+conn_call_safe :: proc(c: ^Conn, method, payload: string, done: rex.Reply_Proc = nil, user: rawptr = nil) {
+	if c == nil { return }
+	heap := runtime.heap_allocator()
+	key: [16]u8
+	crypto.rand_bytes(key[:])
+	body := strings.trim_left_space(payload)
+	if !strings.has_prefix(body, "{") { return }
+	sep := strings.trim_space(body[1:]) == "}" ? "" : ","
+	r := new(Retry, heap)
+	r^ = {conn = c, method = strings.clone(method, heap), done = done, user = user}
+	r.payload = fmt.aprintf(`{{"idempotency_key":"%s"%s%s`, hex.encode(key[:], context.temp_allocator), sep, body[1:], allocator = heap)
+	retry_send(r)
+}
+
+// How many calls wait for the host (a test reads it).
+conn_retries_pending :: proc(c: ^Conn) -> int {
+	sync.lock(&c.lock)
+	defer sync.unlock(&c.lock)
+	return len(c.retries)
+}
+
+@(private = "file")
+retry_send :: proc(r: ^Retry) {
+	r.attempts += 1
+	conn_call(r.conn, r.method, r.payload, proc(user: rawptr, res, ec, em: string) {
+		r := (^Retry)(user)
+		c := r.conn
+		// (the reader may hold the control's lock on this path: no call from here, only the list)
+		lost := ec == "offline" || ec == "closed" || ec == "timeout"
+		if lost && r.attempts < RETRY_ATTEMPTS && !sync.atomic_load(&c.stopping) {
+			sync.lock(&c.lock)
+			append(&c.retries, r)
+			sync.unlock(&c.lock)
+			return
+		}
+		if r.done != nil { r.done(r.user, res, ec, em) }
+		retry_free(r)
+	}, r)
+}
+
+// The connection is back: every kept call goes again, with its key.
+@(private = "file")
+retries_send :: proc(c: ^Conn) {
+	sync.lock(&c.lock)
+	kept := slice.clone(c.retries[:], context.temp_allocator)
+	clear(&c.retries)
+	sync.unlock(&c.lock)
+	for r in kept { retry_send(r) }
+}
+
+@(private = "file")
+retry_free :: proc(r: ^Retry) {
+	heap := runtime.heap_allocator()
+	delete(r.method, heap)
+	delete(r.payload, heap)
+	free(r, heap)
+}
+
 // Adds typed bytes to the pane's lane, and sends them now when no write of that pane is in flight.
 @(private = "file")
 lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string) {
@@ -366,6 +448,7 @@ conn_run :: proc(c: ^Conn) {
 		c.ctrl = ctrl
 		sync.atomic_store(&c.state, .Ready)
 		conn_bootstrap(c, ctrl)
+		retries_send(c)
 		conn_call(c, "client.keymap", CLIENT_ACTIONS_JSON)
 		if c.hosts != nil { hosts_refresh(c) }
 		conn_wake(c)

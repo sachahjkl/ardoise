@@ -28,6 +28,12 @@ answers the programs. Ardoise draws, takes the keyboard and the pointer, and cal
 - **One write in flight per pane.** Rex runs `terminal.write` calls at the same time, so two in flight can swap their
   text. What is typed while a write waits for its reply goes as one write after it.
 - **Errors are said.** A call the person asked for and the server refused puts the server's message in the status bar.
+- **A call that makes something is never lost and never made twice.** `session.create`, `session.new_window` and
+  `session.new_split` carry an `idempotency_key`. If the connection is away or drops before the reply, the call waits
+  and goes again, with the same key, once the host is back (at most 5 times); Rex returns the first answer.
+- **The window performs `client.url.open`.** It declares the action with `client.keymap`, and `rex open` asks it with
+  `client.perform`. A web page opens at once; any other link asks the person first, since any client of the server
+  may ask.
 
 ## Refused
 

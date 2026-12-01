@@ -63,7 +63,7 @@ refused_reply :: proc(user: rawptr, _res, ec, em: string) {
 session_new :: proc(app: ^App, name: string) {
 	lbl := name != "" ? fmt.tprintf(`"label":%s,`, json_quoted(name)) : ""
 	payload := fmt.tprintf(`{{%s"initial_windows":[{{"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}]}}`, lbl)
-	conn_call(app.conn, "session.create", payload, proc(user: rawptr, res, ec, em: string) {
+	conn_call_safe(app.conn, "session.create", payload, proc(user: rawptr, res, ec, em: string) {
 		app := (^App)(user)
 		if ec != "" { refused_post(app, em != "" ? em : ec); return }
 		v, err := json.parse_string(res, parse_integers = true, allocator = context.temp_allocator)
@@ -103,7 +103,7 @@ tab_new :: proc(app: ^App) {
 	s := shown_session(app)
 	if s == nil { session_new(app, ""); return }
 	payload := fmt.tprintf(`{{"session_id":%s,"focus":true,"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}`, json_quoted(s.rex_id))
-	conn_call(app.conn, "session.new_window", payload, proc(user: rawptr, res, ec, em: string) {
+	conn_call_safe(app.conn, "session.new_window", payload, proc(user: rawptr, res, ec, em: string) {
 		app := (^App)(user)
 		if ec != "" { refused_post(app, em != "" ? em : ec); return }
 		v, err := json.parse_string(res, parse_integers = true, allocator = context.temp_allocator)
@@ -154,7 +154,7 @@ pane_split :: proc(app: ^App, axis: string) {
 		`{{"session_id":%s,"anchor_id":%s,"direction":%s,"side":"after","focus":true,"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}`,
 		json_quoted(s.rex_id), json_quoted(pv.rex_id), json_quoted(dir),
 	)
-	conn_call(app.conn, "session.new_split", payload, proc(user: rawptr, res, ec, em: string) {
+	conn_call_safe(app.conn, "session.new_split", payload, proc(user: rawptr, res, ec, em: string) {
 		app := (^App)(user)
 		if ec != "" { refused_post(app, em != "" ? em : ec); return }
 		v, err := json.parse_string(res, parse_integers = true, allocator = context.temp_allocator)
