@@ -3,6 +3,22 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-01 09:59
+
+### Added
+- **Every computer in one window.** A side panel lists this computer and each computer of Rex's host list, with its state and its sessions; a click opens a session wherever it runs. Add a computer by its name and its addresses (a Tailscale name, host:port, or a forwarded socket), or remove one from its menu. Ctrl+Shift+B shows or hides the panel.
+
+### Removed
+- **The sessions.hosts setting and ardoise attach.** Other computers come from Rex's host list, which every device and the rex command line share.
+
+### Fixed
+- **Ctrl+Shift+K switches sessions again.** Before, the key did nothing.
+- **Tabs show what their programs do.** A tab takes the title its program sets, else the name of the program in the foreground, with its icon (an agent such as claude, an editor, ssh). The bell, desktop notifications, copies to the clipboard, exit codes, progress and OSC 7501 statuses reach the window again.
+- **Split right and split down work.** Before, the server refused each split, and nothing showed. A refused action now says why in the status bar.
+- **Fast typing and pastes arrive in order.** Before, characters typed quickly could reach the shell swapped, as in ech'yo for echo.
+- **Ctrl+Alt+Shift+D opens the debug window again.** Before, the shell with the keyboard took the key.
+- **Coming back from the settings keeps the position in the scrollback.** Before, a pane scrolled back into its history jumped to the top of it when you closed the settings.
+
 ## [0.4.0] - 2026-11-30 20:40
 
 ### Added
@@ -37,6 +53,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.5.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.5.0
 [0.4.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.4.0
 [0.3.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.3.0
 [0.2.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.2.0
