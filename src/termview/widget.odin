@@ -24,8 +24,11 @@ build :: proc(v: ^View, style: Style, take_focus := false, zoom_key := "") -> (b
 	sig = ui.signal(b)
 	if sig.pressed || take_focus { ui.set_focus(b.key) }
 	// (a box new in this frame has no layout yet: a size read from it would be none, and a program told a grid of two
-	// columns redraws for it. The grid keeps its size until its box was laid out once)
-	laid := b.key == v.box
+	// columns redraws for it. The grid keeps its size until its box was laid out once. A box with the same key can be new:
+	// a build without the grid (a settings page) freed the old one)
+	fresh := b.key != v.box || (s != nil && b.first_build == s.build_index)
+	laid := !fresh
+	if fresh { v.bar_set = false }
 	v.box, v.rect = b.key, b.rect
 	focused := ui.focus_key() == b.key
 	if focused != v.focused { v.blink_ms = ui.now_ms() }
@@ -130,9 +133,10 @@ scroll_sync :: proc(v: ^View, b: ^ui.Box, laid: bool) {
 	limit := ui.view_limit(b)
 	if limit <= 0 { return }
 	room := f32(bar.total - bar.len)
-	// When a pane is reparented by a split (!laid), its new box starts at view_target.y = 0: never let that zero
-	// overwrite the terminal's current scrollback position (which would jump the pane to the very top).
-	if laid && abs(b.view_target.y - v.bar_at) > 0.5 {
+	// A new box (a pane reparented by a split, or built again after a settings page) starts at view_target.y = 0, and
+	// gets its scroll limit a frame or two later: until scroll_sync put its scroll once, that zero is no bar dragged to
+	// the top, and must not move the scrollback there.
+	if laid && v.bar_set && abs(b.view_target.y - v.bar_at) > 0.5 {
 		want := int(math.round(clamp(b.view_target.y / limit, 0, 1) * room))
 		scroll(v, want - bar.offset)
 		v.fine = 0
@@ -141,7 +145,7 @@ scroll_sync :: proc(v: ^View, b: ^ui.Box, laid: bool) {
 	}
 	y := limit * f32(bar.offset) / room
 	ui.view_jump(b, y)
-	v.bar_at = y
+	v.bar_at, v.bar_set = y, true
 }
 
 // Whether the cursor blinks now: asked for by the program, allowed by the style, with the keyboard.

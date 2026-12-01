@@ -180,3 +180,35 @@ an_echo_records_one_picture :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^t
 	session.frames(s, 2)
 	testing.expect_value(t, g.v.rows_recorded, at_rest + 1)
 }) }
+
+// A build without the grid (a settings page over it) frees its box; the box made again on the return starts at the top
+// of its scroll, and that top must not be read as the scroll bar dragged there.
+@(test)
+a_grid_built_again_keeps_its_scrollback_position :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
+	Grid :: struct { s: Screen, v: View, hidden: bool }
+	g := new(Grid)   // (the session's draws hold its address)
+	defer free(g)
+	testing.expect(t, screen_init(&g.s, 80, 10))
+	defer screen_destroy(&g.s)
+	init(&g.v, screen_source(&g.s), 80, 10)
+	defer destroy(&g.v)
+	for i in 0 ..< 200 { feed(&g.s, fmt.tprintf("line %d\r\n", i)) }
+	s := session.start(t, {size = {800, 300}, user = g, build = proc(s: ^session.Session) {
+		g := (^Grid)(s.user)
+		if g.hidden { return }
+		build(&g.v, {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
+			pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1})
+	}})
+	session.frames(s, 3)
+	scroll(&g.v, -50)
+	session.frames(s, 3)
+	before, _ := scrollbar(&g.v)
+	testing.expect(t, before.offset > 0, "scrolled into the middle of the scrollback")
+	g.hidden = true
+	session.frames(s, 2)
+	g.hidden = false
+	// (the new box gets its scroll limit only on its third frame: the frames after that are the ones that count)
+	session.frames(s, 5)
+	after, _ := scrollbar(&g.v)
+	testing.expect_value(t, after.offset, before.offset)
+}) }

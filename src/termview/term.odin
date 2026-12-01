@@ -227,6 +227,7 @@ View :: struct {
 	style:     Style,
 	focused:   bool,     // its box has the keyboard: a solid cursor
 	bar_at:    f32,      // where scroll_sync put the box's scroll: another place is the scroll bar, moved
+	bar_set:   bool,     // scroll_sync put this box's scroll once: until then, bar_at is an older box's
 	fine:      f32,      // the fine scroll: pixels the rows are moved down, within a row (0 ..< cell_h)
 	// The picture: rebuilt only for rows the source says changed (refresh)
 	picture:   Picture,
