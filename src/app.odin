@@ -144,7 +144,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap})
 	h.state.icon_font = ui.lucide_icons()
 	// (the program's logo, drawn by the toolkit: the About box shows it)
-	ui.set_logo(&h.state, {ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png})
+	ui.set_logo(&h.state, {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png})
 	h.params = app_params
 	h.input = app_input
 	h.close_asked = proc(h: ^host.Host) { (^App)(h.user).quit = true }
