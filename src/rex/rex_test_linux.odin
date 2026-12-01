@@ -10,11 +10,46 @@ import "core:sync"
 import "core:testing"
 import "core:time"
 
-// Live protocol test against the local Rex server (skipped cleanly if no Rex server socket is present, e.g. on CI).
+// A Rex server of the test's own, in a folder of its own, with a plain sh and no file of the person's. ok = false only
+// when rex is not installed (a CI runner); a rex that is there and does not answer fails the test.
+@(private = "file")
+own_server :: proc(t: ^testing.T) -> (sock, dir: string, child: os.Process, ok: bool) {
+	tmp := os.get_env("TMPDIR", context.temp_allocator)
+	dir = fmt.tprintf("%s/ardoise-rex-test-%d", tmp != "" ? tmp : "/tmp", os.get_pid())
+	_ = os.remove_all(dir)
+	if os.make_directory_all(dir) != nil { return }
+	sock = fmt.tprintf("%s/rex.sock", dir)
+	env := make([dynamic]string, context.temp_allocator)
+	all, _ := os.environ(context.temp_allocator)
+	for kv in all {
+		if strings.has_prefix(kv, "HOME=") || strings.has_prefix(kv, "XDG_CONFIG_HOME=") || strings.has_prefix(kv, "SHELL=") || strings.has_prefix(kv, "REX_") { continue }
+		append(&env, kv)
+	}
+	append(&env, fmt.tprintf("HOME=%s", dir), fmt.tprintf("XDG_CONFIG_HOME=%s/config", dir), "SHELL=/bin/sh")
+	p, err := os.process_start({command = {"rex", "server", "run", "--listen", fmt.tprintf("unix://%s", sock), "--state-dir", dir,
+		"--config", fmt.tprintf("%s/init.lua", dir), "--restore=false"}, env = env[:]})
+	if err != nil { return }
+	child = p
+	began := time.tick_now()
+	for time.tick_since(began) < 8 * time.Second {
+		if os.exists(sock) { ok = true; return }
+		time.sleep(15 * time.Millisecond)
+	}
+	_ = os.process_kill(child)
+	_, _ = os.process_wait(child)
+	testing.fail_now(t, "rex is installed but its test server did not start")
+}
+
+// Live protocol test against a Rex server of its own.
 @(test)
 live_rex_session_and_terminal_stream :: proc(t: ^testing.T) {
-	sock, _ := resolve_local_socket("", context.temp_allocator)
-	if !os.exists(sock) { return }
+	sock, dir, child, has := own_server(t)
+	if !has { return }
+	defer {
+		_ = os.process_kill(child)
+		_, _ = os.process_wait(child)
+		_ = os.remove_all(dir)
+	}
 
 	c, why := control_connect(sock, "ardoise-test", "0.2.0", {}, autostart = false)
 	if !testing.expectf(t, why == "", "control_connect failed: %s", why) { return }
