@@ -340,3 +340,28 @@ the_shells_face_keeps_the_grid :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// A tab's right click opens its menu, whose "Close the other tabs" keeps it alone; a middle click closes a tab.
+@(test)
+tabs_have_a_menu_and_close_on_a_middle_click :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "the shell's screen")
+	two :: proc(s: ^session.Session, app: ^App) -> bool { ss_ := shown_session(app); return ss_ != nil && len(ss_.tabs) == 2 }
+	one :: proc(s: ^session.Session, app: ^App) -> bool { ss_ := shown_session(app); return ss_ != nil && len(ss_.tabs) == 1 }
+	first := shown_tab(app).id
+	session.key(s, .T, {.Ctrl, .Shift})
+	session.wait_until_with(s, app, two, "a second tab")
+	session.click(s, fmt.tprintf("tab%d", first), .Right)
+	session.wait_box(s, "mi_3_Close the other tabs")
+	session.click(s, "mi_3_Close the other tabs")
+	session.wait_until_with(s, app, one, "the other tab closed")
+	testing.expect_value(t, shown_session(app).tabs[0].id, first)
+	session.key(s, .T, {.Ctrl, .Shift})
+	session.wait_until_with(s, app, two, "a second tab again")
+	second: u32
+	for tab in shown_session(app).tabs { if tab.id != first { second = tab.id } }
+	session.click(s, fmt.tprintf("tab%d", second), .Middle)
+	session.wait_until_with(s, app, one, "the middle click closed the tab")
+	testing.expect_value(t, shown_session(app).tabs[0].id, first)
+}

@@ -14,20 +14,28 @@ SIDEBAR_EM :: 15
 HOST_MENU  :: "###host_menu"
 
 sidebar_build :: proc(app: ^App, em: f32) {
-	ui.next({width = ui.px(em * SIDEBAR_EM), height = ui.fill(), axis = .Y})
+	// (a margin all around: no row touches the window's edge or the rule)
+	ui.next({width = ui.px(em * SIDEBAR_EM), height = ui.fill(), axis = .X})
 	side := ui.build_box({.Clip}, "###sidebar")
 	if ui.parent(side) {
-		for h in hosts_shown(app.hosts) {
-			host_row(app, h)
-			if h.model == nil { continue }
-			for &s in h.model.sessions { session_row(app, h, &s, em) }
+		ui.space(ui.SPACE_2)
+		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+		if ui.column() {
+			ui.space(ui.SPACE_2)
+			for h in hosts_shown(app.hosts) {
+				host_row(app, h)
+				if h.model == nil { continue }
+				for &s in h.model.sessions { session_row(app, h, &s, em) }
+			}
+			ui.next({width = ui.fill(), height = ui.fill()})
+			ui.build_box({}, "###sidebar_room")
+			c := ACTIONS[.Add_Host]
+			sig := ui.button("###add_host", text = i18n.tr(c.label), icon = c.icon, o = {face = .Ghost, quiet = true, left = true, icon_font = ui.lucide_icons()})
+			ui.act_command(sig.box, c.id)
+			if sig.clicked { action_run(app, .Add_Host) }
+			ui.space(ui.SPACE_2)
 		}
-		ui.next({width = ui.fill(), height = ui.fill()})
-		ui.build_box({}, "###sidebar_room")
-		c := ACTIONS[.Add_Host]
-		sig := ui.button("###add_host", text = i18n.tr(c.label), icon = c.icon, o = {face = .Ghost, left = true, width = ui.fill(), icon_font = ui.lucide_icons()})
-		ui.act_command(sig.box, c.id)
-		if sig.clicked { action_run(app, .Add_Host) }
+		ui.space(ui.SPACE_2)
 	}
 	ui.next({width = ui.px(1), height = ui.fill(), bg = ui.theme_color("border")})
 	ui.build_box({.Draw_Background}, "###sidebar_rule")

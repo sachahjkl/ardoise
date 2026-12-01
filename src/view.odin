@@ -128,6 +128,10 @@ build_title :: proc(app: ^App, em: f32) {
 			res := ui.tabs_ex("###tabs", labels, icons, &selected, {style = .Underline})
 			if res.changed { tab_select(app, s.tabs[selected].id) }
 			if res.closed >= 0 { tab_close_id(app, s.tabs[res.closed].rex_id) }
+			if res.menu >= 0 {
+				app.menu_tab = s.tabs[res.menu].id
+				ui.menu_open(TAB_MENU, res.menu_at, from_keyboard = res.menu_keyboard)
+			}
 			tool(app, .New_Tab, em)
 		}
 		ui.next({width = ui.fill(), height = ui.pct(1)})
@@ -423,9 +427,11 @@ build_status :: proc(app: ^App, em: f32, msg: string) {
 
 MENU_WIDTH_EM :: 15
 SESSION_MENU  :: "###session_menu"
+TAB_MENU      :: "###tab_menu"
 
 menus_build :: proc(app: ^App, em: f32) {
 	host_menu_build(app, em)
+	tab_menu_build(app, em)
 	if ui.menu(SESSION_MENU, em * MENU_WIDTH_EM) {
 		item(app, .Sessions)
 		item(app, .New_Session)
@@ -445,6 +451,25 @@ menus_build :: proc(app: ^App, em: f32) {
 		item(app, .Clear)
 		ui.menu_separator()
 		item(app, .Close_Pane)
+	}
+}
+
+// A tab's menu (a right click on it): it is shown first, so the actions on "the tab" act on it.
+@(private = "file")
+tab_menu_build :: proc(app: ^App, em: f32) {
+	// (the menu's scope is its if's: its items are built inside it)
+	if ui.menu(TAB_MENU, em * MENU_WIDTH_EM) {
+		s := shown_session(app)
+		t := session_tab(s, app.menu_tab)
+		if t == nil { return }
+		if ui.menu_item(i18n.tr("New tab"), ui.command_shortcut(ACTIONS[.New_Tab]), icon = ACTIONS[.New_Tab].icon).clicked { tab_new(app) }
+		if ui.menu_item(i18n.tr("Rename the tab…"), "", icon = lucide.PENCIL).clicked { tab_select(app, t.id); rename_ask(app, .Tab) }
+		ui.menu_separator()
+		if ui.menu_item(i18n.tr("Close the tab"), ui.command_shortcut(ACTIONS[.Close_Tab]), icon = ACTIONS[.Close_Tab].icon).clicked { tab_close_id(app, t.rex_id) }
+		if ui.menu_item(i18n.tr("Close the other tabs"), "", disabled = len(s.tabs) < 2, icon = lucide.X).clicked {
+			for &o in s.tabs { if o.id != t.id { tab_close_id(app, o.rex_id) } }
+			tab_select(app, t.id)
+		}
 	}
 }
 

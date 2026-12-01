@@ -85,6 +85,7 @@ App :: struct {
 	clip_pane:     u32,
 	glyphs_seen:   bool,           // (the start's trace: a frame drew a pane's text)
 	menu_host:     ^Host,          // the host a right click opened the menu of
+	menu_tab:      u32,            // the tab a right click opened the menu of
 	menu_pane:     u32,            // the pane a right click opened the menu of, and where
 	menu_at:       [2]f32,
 	link_asked:    string,         // a link that is not a web page, asked before it opens (owned)

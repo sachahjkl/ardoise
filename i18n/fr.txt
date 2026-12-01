@@ -411,3 +411,6 @@ fr Connexion au serveur des sessions…
 
 en The server does not answer: trying again (the shells go on)
 fr Le serveur ne répond pas : nouvel essai (les shells continuent)
+
+en Close the other tabs
+fr Fermer les autres onglets

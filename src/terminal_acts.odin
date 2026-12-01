@@ -55,6 +55,11 @@ refused_post :: proc(app: ^App, em: string) {
 	}, r)
 }
 
+// The reply of a call the person asked for: a refusal is said.
+refused_reply :: proc(user: rawptr, _res, ec, em: string) {
+	if ec != "" { refused_post((^App)(user), em != "" ? em : ec) }
+}
+
 session_new :: proc(app: ^App, name: string) {
 	lbl := name != "" ? fmt.tprintf(`"label":%s,`, json_quoted(name)) : ""
 	payload := fmt.tprintf(`{{%s"initial_windows":[{{"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}]}}`, lbl)
@@ -91,7 +96,7 @@ session_show :: proc(app: ^App, id: u32) {
 session_kill :: proc(app: ^App) {
 	s := shown_session(app)
 	if s == nil { return }
-	conn_call(app.conn, "session.destroy", fmt.tprintf(`{{"session_id":%s}}`, json_quoted(s.rex_id)))
+	conn_call(app.conn, "session.destroy", fmt.tprintf(`{{"session_id":%s}}`, json_quoted(s.rex_id)), refused_reply, app)
 }
 
 tab_new :: proc(app: ^App) {
@@ -113,13 +118,13 @@ tab_close :: proc(app: ^App) {
 	s := shown_session(app)
 	t := shown_tab(app)
 	if s == nil || t == nil { return }
-	conn_call(app.conn, "session.close_window", fmt.tprintf(`{{"session_id":%s,"window_id":%s}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)))
+	conn_call(app.conn, "session.close_window", fmt.tprintf(`{{"session_id":%s,"window_id":%s}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
 }
 
 tab_close_id :: proc(app: ^App, tab_rex_id: string) {
 	s := shown_session(app)
 	if s == nil || tab_rex_id == "" { return }
-	conn_call(app.conn, "session.close_window", fmt.tprintf(`{{"session_id":%s,"window_id":%s}}`, json_quoted(s.rex_id), json_quoted(tab_rex_id)))
+	conn_call(app.conn, "session.close_window", fmt.tprintf(`{{"session_id":%s,"window_id":%s}}`, json_quoted(s.rex_id), json_quoted(tab_rex_id)), refused_reply, app)
 }
 
 tab_select :: proc(app: ^App, tab: u32) {
@@ -129,7 +134,7 @@ tab_select :: proc(app: ^App, tab: u32) {
 	if t == nil { return }
 	s.active = tab
 	app.focus = t.active
-	conn_call(app.conn, "session.focus_window", fmt.tprintf(`{{"session_id":%s,"window_id":%s}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)))
+	conn_call(app.conn, "session.focus_window", fmt.tprintf(`{{"session_id":%s,"window_id":%s}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
 }
 
 tab_step :: proc(app: ^App, by: int) {
@@ -164,14 +169,14 @@ pane_close :: proc(app: ^App) {
 	s := shown_session(app)
 	pv := focused_pane(app)
 	if s == nil || pv == nil { return }
-	conn_call(app.conn, "block.close", fmt.tprintf(`{{"session_id":%s,"block_id":%s}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)))
+	conn_call(app.conn, "block.close", fmt.tprintf(`{{"session_id":%s,"block_id":%s}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
 }
 
 pane_clear :: proc(app: ^App) {
 	s := shown_session(app)
 	pv := focused_pane(app)
 	if s == nil || pv == nil { return }
-	conn_call(app.conn, "com.superlogical.terminal.clear", fmt.tprintf(`{{"session_id":%s,"block_id":%s}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)))
+	conn_call(app.conn, "com.superlogical.terminal.clear", fmt.tprintf(`{{"session_id":%s,"block_id":%s}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
 }
 
 pane_focus :: proc(app: ^App, id: u32) {
@@ -180,7 +185,7 @@ pane_focus :: proc(app: ^App, id: u32) {
 	s := shown_session(app)
 	pv := pane_view_of(app, id)
 	if s == nil || pv == nil { return }
-	conn_call(app.conn, "session.focus_block", fmt.tprintf(`{{"session_id":%s,"block_id":%s}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)))
+	conn_call(app.conn, "session.focus_block", fmt.tprintf(`{{"session_id":%s,"block_id":%s}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
 }
 
 focus_move :: proc(app: ^App, dir: [2]int) {
@@ -274,12 +279,12 @@ dialogs_follow :: proc(app: ^App) {
 		switch app.rename {
 		case .Session:
 			if s != nil {
-				conn_call(app.conn, "session.set_label", fmt.tprintf(`{{"session_id":%s,"label":%s}}`, json_quoted(s.rex_id), json_quoted(name)))
+				conn_call(app.conn, "session.set_label", fmt.tprintf(`{{"session_id":%s,"label":%s}}`, json_quoted(s.rex_id), json_quoted(name)), refused_reply, app)
 			}
 		case .Tab:
 			if s != nil {
 				if t := shown_tab(app); t != nil {
-					conn_call(app.conn, "session.set_window_label", fmt.tprintf(`{{"session_id":%s,"window_id":%s,"label":%s}}`, json_quoted(s.rex_id), json_quoted(t.rex_id), json_quoted(name)))
+					conn_call(app.conn, "session.set_window_label", fmt.tprintf(`{{"session_id":%s,"window_id":%s,"label":%s}}`, json_quoted(s.rex_id), json_quoted(t.rex_id), json_quoted(name)), refused_reply, app)
 				}
 			}
 		}
