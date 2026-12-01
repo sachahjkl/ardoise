@@ -70,7 +70,7 @@ rex_id_u32 :: proc(s: string) -> u32 {
 }
 
 // Builds a new Model from Rex's session list and per-session raw `session.view` JSON objects.
-model_from_rex :: proc(list: []Rex_Session_Entry, views: map[string]string, host: string) -> ^Model {
+model_from_rex :: proc(list: []Rex_Session_Entry, views: map[string]string, live: map[string]^Pane_Live, host: string) -> ^Model {
 	m := new(Model)
 	if virtual.arena_init_growing(&m.arena) != nil { free(m); return nil }
 	context.allocator = virtual.arena_allocator(&m.arena)
@@ -115,6 +115,7 @@ model_from_rex :: proc(list: []Rex_Session_Entry, views: map[string]string, host
 								progress   = -1,
 								last_exit  = -1,
 							}
+							pane_live_copy(&p, live[bid])
 							append(&panes, p)
 						}
 						t.panes = panes[:]
@@ -194,13 +195,15 @@ node_first_pane :: proc(n: ^Node_M) -> u32 {
 	return node_first_pane(n.b)
 }
 
-// A tab's title: the window label if set, else its active pane's title/label, else "Shell".
+// A tab's title: the window's label if the person set one, else what its active pane says: the title its program set,
+// the program in the foreground, the folder; else "Shell".
 tab_label :: proc(t: ^Tab_M) -> string {
 	if t.title != "" && !strings.has_prefix(t.title, "Window ") { return t.title }
 	p := tab_pane(t, t.active)
 	if p == nil && len(t.panes) > 0 { p = &t.panes[0] }
 	if p != nil {
 		if p.title != "" && p.title != "shell" { return p.title }
+		if p.program != "" { return p.program }
 		dir := p.pwd != "" ? p.pwd : p.dir
 		if dir != "" {
 			base := dir[strings.last_index_any(dir, "/\\") + 1:]

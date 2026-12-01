@@ -37,7 +37,16 @@ test_rex_start :: proc(t: ^testing.T, loc := #caller_location) -> ^Test_Rex {
 	tr.sock = fmt.aprintf("%s/rex.sock", dir)
 	ep := fmt.tprintf("unix://%s", tr.sock)
 	config := fmt.tprintf("%s/init.lua", dir)
-	p, err := process.start({command = {"rex", "server", "run", "--listen", ep, "--state-dir", dir, "--config", config, "--restore=false"}})
+	// (the shells start with the test's own home and a plain sh: nothing of the person's profile, its prompt or its
+	// keyboard protocol changes what a test types and reads)
+	env := make([dynamic]string, context.temp_allocator)
+	all, _ := os.environ(context.temp_allocator)
+	for kv in all {
+		if strings.has_prefix(kv, "HOME=") || strings.has_prefix(kv, "XDG_CONFIG_HOME=") || strings.has_prefix(kv, "SHELL=") || strings.has_prefix(kv, "REX_") { continue }
+		append(&env, kv)
+	}
+	append(&env, fmt.tprintf("HOME=%s", dir), fmt.tprintf("XDG_CONFIG_HOME=%s/config", dir), "SHELL=/bin/sh")
+	p, err := process.start({command = {"rex", "server", "run", "--listen", ep, "--state-dir", dir, "--config", config, "--restore=false"}, env = env[:]})
 	if err != nil { return tr }
 	tr.child = p
 	tr.has = true
@@ -198,6 +207,36 @@ a_split_makes_a_second_pane_that_takes_the_keyboard :: proc(t: ^testing.T) {
 	session.type_text(s, "echo sec''ond")
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "second") }, "the echo in the new pane")
+}
+
+// A program's title (OSC 0) names its tab: Rex sends it as the block's title_changed.
+@(test)
+a_program_title_names_its_tab :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "the shell's screen")
+	session.type_text(s, "printf '\\033]0;ardoise-title\\007'; sleep 20")
+	session.key(s, .Return)
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		t := shown_tab(app)
+		return t != nil && tab_label(t) == "ardoise-title"
+	}, "the title on the tab")
+}
+
+// The program in the foreground is the pane's, and names a tab without a title: Rex sends it as process_changed.
+@(test)
+the_foreground_program_is_the_panes :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "the shell's screen")
+	session.type_text(s, "sleep 20")
+	session.key(s, .Return)
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		t := shown_tab(app)
+		if t == nil { return false }
+		p := tab_pane(t, app.focus)
+		return p != nil && p.program == "sleep"
+	}, "sleep as the pane's program")
 }
 
 @(test)

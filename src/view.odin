@@ -140,10 +140,11 @@ build_title :: proc(app: ^App, em: f32) {
 }
 
 // What a tab's programs say, most urgent first: one waits for an answer (OSC 7501 blocked), failed, works (with a
-// progress, OSC 9;4), has finished, rang its bell; else a shell.
+// progress, OSC 9;4), has finished, rang its bell; else the program its active pane runs; else a shell.
 tab_icon :: proc(t: ^Tab_M) -> string {
 	rank := 0
 	icon := lucide.TERMINAL
+	if p := tab_pane(t, t.active); p != nil { icon = program_icon(p.program) }
 	for &p in t.panes {
 		r, i := 0, ""
 		switch {
@@ -157,6 +158,18 @@ tab_icon :: proc(t: ^Tab_M) -> string {
 		if r > rank { rank, icon = r, i }
 	}
 	return icon
+}
+
+// The icon of a program in the foreground (its name as program_name gives it); a shell at its prompt has none.
+program_icon :: proc(program: string) -> string {
+	switch program {
+	case "":                                                               return lucide.TERMINAL
+	case "claude", "opencode", "codex", "aider", "gemini", "goose", "amp":   return lucide.BOT
+	case "nvim", "vim", "vi", "hx", "helix", "nano", "emacs", "kak", "micro": return lucide.PENCIL
+	case "ssh", "mosh":                                                    return lucide.SERVER
+	case "htop", "btop", "top", "atop":                                     return lucide.ACTIVITY
+	}
+	return lucide.PLAY
 }
 
 ////////////////////////////////

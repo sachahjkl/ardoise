@@ -69,6 +69,8 @@ Conn :: struct {
 	// One write per pane is in flight; what comes meanwhile waits in its lane and goes as one write after the reply.
 	lanes_lock:    sync.Mutex,
 	lanes:         map[string]^Write_Lane, // block_id -> lane (owned)
+
+	live:          map[string]^Pane_Live,  // block_id -> what its program says (pane_live.odin; guarded by lock)
 }
 
 @(private = "file")
@@ -90,6 +92,7 @@ conn_start :: proc(remote: string) -> ^Conn {
 	c.attached_sids = make(map[string]bool)
 	c.tickets = make(map[string]string)
 	c.lanes = make(map[string]^Write_Lane)
+	c.live = make(map[string]^Pane_Live)
 	c.estimate = {cols = 100, rows = 30}
 	c.worker = thread.create_and_start_with_poly_data(c, conn_run)
 	c.sender = thread.create_and_start_with_poly_data(c, conn_send)
@@ -153,6 +156,7 @@ conn_stop :: proc(c: ^Conn) {
 	delete(c.tickets)
 	for _, l in c.lanes { delete(l.session_rex_id); delete(l.block_rex_id); delete(l.pending); free(l) }
 	delete(c.lanes)
+	pane_live_free(c)
 	delete(c.why)
 	delete(c.remote)
 	delete(c.reconnect_tok)
@@ -265,6 +269,7 @@ lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string) {
 	}
 	append(&l.pending, data)
 	send := !l.in_flight
+	defer pane_live_typed(c, block_rex_id)
 	if send { l.in_flight = true }
 	sync.unlock(&c.lanes_lock)
 	if send { lane_send(l) }
@@ -487,6 +492,8 @@ conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 			case "session_label_changed":
 				conn_refresh_sessions(c)
 				if sid != "" { conn_fetch_view(c, sid) }
+			case "block_event":
+				pane_live_event(c, pl)
 			}
 		},
 		lost = proc(user: rawptr) {
@@ -528,9 +535,8 @@ conn_view_set_locked :: proc(c: ^Conn, sid: string, rev: i64, raw_view: string) 
 	}
 }
 
-@(private = "file")
 conn_rebuild_model_locked :: proc(c: ^Conn) {
-	m := model_from_rex(c.sessions[:], c.views, c.remote)
+	m := model_from_rex(c.sessions[:], c.views, c.live, c.remote)
 	if m == nil { return }
 	c.serial += 1
 	m.serial = c.serial
@@ -648,6 +654,10 @@ model_reconcile :: proc(app: ^App) {
 		for id, pv in app.conn.panes { if !live[id] { append(&stale, pv) } }
 		for pv in stale { pane_view_detach(app.conn, pv) }
 		sync.unlock(&app.conn.lock)
+		// (every tab's label and icon says what its panes run: each pane of the session is asked once)
+		if s != nil {
+			for &tab in s.tabs { for &p in tab.panes { pane_live_probe(app.conn, p.session_id, p.rex_id) } }
+		}
 		if !wanted[app.focus] { app.focus = wanted[t.active] ? t.active : (len(ids) > 0 ? ids[0] : 0) }
 	}
 }
