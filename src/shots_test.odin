@@ -22,8 +22,8 @@ save :: proc(s: ^session.Session, name: string) {
 }
 
 // What the shots' shells print: colours, styles, a link, a tree of commits; a build's progress in the other pane.
-DEMO_LEFT :: `printf '\033[1mardoise\033[0m keeps your shells alive.\n\n\033[33m*\033[0m \033[33m4f1c2e9\033[0m \033[1;32m(HEAD -> master)\033[0m Panes resume from their offset\n\033[33m*\033[0m \033[33m9b07d3a\033[0m The smallest client sizes the pane\n\033[33m*\033[0m \033[33m1e5f8c0\033[0m Snapshots over the protocol\n\n\033[4:3;58:2::229:122:106mcurly\033[0m \033[4:2mdouble\033[0m \033[4:4mdotted\033[0m \033[3mitalic\033[0m \033[9mstruck\033[0m \033[7minverse\033[0m\n\033]8;;https://ardoise.froment.software/\033\\https://ardoise.froment.software/\033]8;;\033\\\n\n\033[31mred\033[0m \033[32mgreen\033[0m \033[33myellow\033[0m \033[34mblue\033[0m \033[35mmagenta\033[0m \033[36mcyan\033[0m 日本語 ✓\n'`
-DEMO_RIGHT :: `printf '\033]9;4;1;62\033\\\033]7501;state=working:id=build:app=make\033\\$ make -j16\n  CC   src/pty.o\n  CC   src/vt.o\n  CC   src/termview.o\n  LD   build/ardoise\n\033[1;32mbuild: 62%%\033[0m\n'`
+DEMO_LEFT :: `printf '\033[1mardoise\033[0m keeps your shells alive.\n\n\033[33m*\033[0m \033[33m4f1c2e9\033[0m \033[1;32m(HEAD -> master)\033[0m Panes resume from their offset\n\033[33m*\033[0m \033[33m9b07d3a\033[0m The smallest client sizes the pane\n\033[33m*\033[0m \033[33m1e5f8c0\033[0m Snapshots over the protocol\n\n\033[4:3;58:2::229:122:106mcurly\033[0m \033[4:2mdouble\033[0m \033[4:4mdotted\033[0m \033[3mitalic\033[0m \033[9mstruck\033[0m \033[7minverse\033[0m\n\033]8;;https://ardoise.froment.software/\007https://ardoise.froment.software/\033]8;;\007\n\n\033[31mred\033[0m \033[32mgreen\033[0m \033[33myellow\033[0m \033[34mblue\033[0m \033[35mmagenta\033[0m \033[36mcyan\033[0m 日本語 ✓\n'`
+DEMO_RIGHT :: `printf '\033]9;4;1;62\007\033]7501;state=working:id=build:app=make\007$ make -j16\n  CC   src/pty.o\n  CC   src/vt.o\n  CC   src/termview.o\n  LD   build/ardoise\n\033[1;32mbuild: 62%%\033[0m\n'`
 
 @(test)
 shots :: proc(t: ^testing.T) {
@@ -53,7 +53,7 @@ shots :: proc(t: ^testing.T) {
 		session.frames(s, 4)
 		save(s, light ? "main-light.png" : "main.png")
 		if !light {
-			session.key(s, .K, {.Ctrl})
+			session.key(s, .K, {.Ctrl, .Shift})
 			session.frames(s, 3)
 			save(s, "sessions.png")
 			session.key(s, .Escape)

@@ -33,7 +33,11 @@ Out :: struct {
 }
 
 Conn :: struct {
-	remote:        string,                // Rex server endpoint ("": local default socket)
+	endpoints:     []string,              // where the host's server is, tried in order (owned; {""}: the local default)
+	at:            int,                   // the endpoint that answered last (atomic)
+	label:         string,                // the host's name, shown (owned)
+	local:         bool,                  // this computer's server: started when missing, a first session made when empty
+	hosts:         ^Hosts,                // the local connection reads the host list into it (hosts.odin)
 	state:         Conn_State,            // (atomic)
 	stopping:      bool,                  // (atomic)
 	wake:          proc(user: rawptr),
@@ -82,10 +86,14 @@ Write_Lane :: struct {
 	pending:        [dynamic]u8,
 }
 
-conn_start :: proc(remote: string) -> ^Conn {
+// A connection to a host's server. `endpoints`: where it is, tried in order (nil: the local default server).
+conn_start :: proc(endpoints: []string, label := "", local := true) -> ^Conn {
 	context.allocator = runtime.heap_allocator()
 	c := new(Conn)
-	c.remote = strings.clone(remote)
+	c.endpoints = make([]string, max(len(endpoints), 1))
+	for e, i in endpoints { c.endpoints[i] = strings.clone(e) }
+	c.label = strings.clone(label)
+	c.local = local
 	c.panes = make(map[u32]^Pane_View)
 	c.views = make(map[string]string)
 	c.revisions = make(map[string]i64)
@@ -158,7 +166,9 @@ conn_stop :: proc(c: ^Conn) {
 	delete(c.lanes)
 	pane_live_free(c)
 	delete(c.why)
-	delete(c.remote)
+	for e in c.endpoints { delete(e) }
+	delete(c.endpoints)
+	delete(c.label)
 	delete(c.reconnect_tok)
 	free(c)
 }
@@ -170,6 +180,17 @@ out_free :: proc(o: Out) {
 	delete(o.block_rex_id, heap)
 	delete(o.data, heap)
 }
+
+// Why the connection is not ready ("": `otherwise`), for a tip. Read under its lock.
+conn_why :: proc(c: ^Conn, otherwise: string) -> string {
+	if c == nil { return otherwise }
+	sync.lock(&c.lock)
+	defer sync.unlock(&c.lock)
+	return c.why != "" ? fmt.tprintf("%s: %s", otherwise, c.why) : otherwise
+}
+
+// The endpoint that answered (a stream opens on the same server).
+conn_endpoint :: proc(c: ^Conn) -> string { return c.endpoints[sync.atomic_load(&c.at)] }
 
 conn_wake :: proc(c: ^Conn) {
 	if c.wake == nil || sync.atomic_exchange(&c.wake_owed, true) { return }
@@ -313,7 +334,14 @@ conn_run :: proc(c: ^Conn) {
 	context.allocator = runtime.heap_allocator()
 	tries := 0
 	for !sync.atomic_load(&c.stopping) {
-		ctrl, why := rex.control_connect(c.remote, APP_TITLE, APP_VERSION, conn_hooks(c), c.reconnect_tok)
+		// (each endpoint in turn, from the first: the list's order is the person's preference)
+		ctrl: ^rex.Control
+		why: string
+		for ep, i in c.endpoints {
+			ctrl, why = rex.control_connect(ep, APP_TITLE, APP_VERSION, conn_hooks(c), c.reconnect_tok, autostart = c.local && i == 0)
+			if ctrl != nil { sync.atomic_store(&c.at, i); break }
+			if sync.atomic_load(&c.stopping) { return }
+		}
 		if ctrl == nil {
 			sync.lock(&c.lock)
 			delete(c.why)
@@ -334,6 +362,7 @@ conn_run :: proc(c: ^Conn) {
 		c.ctrl = ctrl
 		sync.atomic_store(&c.state, .Ready)
 		conn_bootstrap(c, ctrl)
+		if c.hosts != nil { hosts_refresh(c) }
 		conn_wake(c)
 		for sync.atomic_load(&c.state) == .Ready && !sync.atomic_load(&c.stopping) { time.sleep(20 * time.Millisecond) }
 		if sync.atomic_load(&c.stopping) { return }
@@ -387,7 +416,7 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 		}
 	}
 	empty := len(c.sessions) == 0
-	ask := empty && !c.asked_session
+	ask := empty && !c.asked_session && c.local
 	if ask { c.asked_session = true }
 	conn_rebuild_model_locked(c)
 	kept := make([dynamic]^Pane_View, 0, len(c.panes), context.temp_allocator)
@@ -494,6 +523,8 @@ conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 				if sid != "" { conn_fetch_view(c, sid) }
 			case "block_event":
 				pane_live_event(c, pl)
+			case "hosts_changed":
+				if c.hosts != nil && hosts_hash_differs(c.hosts, json_text(pl, "hash")) { hosts_refresh(c) }
 			}
 		},
 		lost = proc(user: rawptr) {
@@ -536,7 +567,7 @@ conn_view_set_locked :: proc(c: ^Conn, sid: string, rev: i64, raw_view: string) 
 }
 
 conn_rebuild_model_locked :: proc(c: ^Conn) {
-	m := model_from_rex(c.sessions[:], c.views, c.live, c.remote)
+	m := model_from_rex(c.sessions[:], c.views, c.live, c.label)
 	if m == nil { return }
 	c.serial += 1
 	m.serial = c.serial
@@ -570,20 +601,33 @@ extract_view_json :: proc(raw: string) -> string {
 	return ""
 }
 
-// The interface's side: takes a newer model, attaches the panes of the tab shown, detaches the ones that went, and
-// takes the events.
+// The interface's side: each host's newer model; for the host shown, attaches the panes of the tab shown, detaches
+// the ones that went. Every host's events.
 model_take :: proc(app: ^App) {
-	c := app.conn
+	if app.hosts == nil { return }
+	hosts_follow(app)
+	for h in hosts_shown(app.hosts) { host_take(app, h) }
+}
+
+@(private = "file")
+host_take :: proc(app: ^App, h: ^Host) {
+	c := h.conn
 	if c == nil { return }
 	sync.atomic_store(&c.wake_owed, false)
 	sync.lock(&c.lock)
-	if c.model != nil && c.model.serial != app.model_serial {
-		old := app.model
-		app.model = c.model
+	if c.model != nil && c.model.serial != h.model_serial {
+		old := h.model
+		h.model = c.model
 		c.model = nil
-		app.model_serial = app.model.serial
+		h.model_serial = h.model.serial
 		sync.unlock(&c.lock)
 		model_free(old)
+		sync.lock(&c.lock)
+	}
+	if h == app.host && h.model_serial != app.model_serial {
+		app.model = h.model
+		app.model_serial = h.model_serial
+		sync.unlock(&c.lock)
 		model_reconcile(app)
 		sync.lock(&c.lock)
 	}

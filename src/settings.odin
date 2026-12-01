@@ -22,7 +22,7 @@ COPY_SELECT_PREF   :: "terminal.copy_on_select"
 DIM_PREF           :: "terminal.dim_inactive"
 SHELL_PREF         :: "terminal.shell"
 RESUME_PREF        :: "sessions.resume_programs"
-HOSTS_PREF         :: "sessions.hosts"
+SIDEBAR_PREF       :: "sessions.sidebar"
 CLIPBOARD_PREF     :: "terminal.clipboard_write"
 
 @(private = "file")
@@ -44,7 +44,7 @@ PREF_DEFS := [?]config.Def{
 	{name = CLIPBOARD_PREF, title = i18n.later("Programs may write the clipboard"), description = i18n.later("A program puts text on the clipboard with OSC 52 (over ssh too). Reading the clipboard is never allowed."), kind = .Bool, default = {b = true}, tags = {"osc 52", "clipboard", "copy", "remote"}},
 	{name = SHELL_PREF, title = i18n.later("Shell"), description = i18n.later("The program of a new pane, with its arguments (empty: your account's shell; PowerShell on Windows)."), kind = .String, default = {s = ""}, tags = {"shell", "bash", "zsh", "fish", "powershell", "command"}},
 	{name = RESUME_PREF, title = i18n.later("Programs that come back"), description = i18n.later("The programs that may start again by themselves after the server restarts, one name a line (OSC 7577). None by default."), kind = .String, default = {s = ""}, tags = {"resume", "restore", "osc 7577", "restart", "trust"}},
-	{name = HOSTS_PREF, title = i18n.later("Other computers"), description = i18n.later("The computers whose sessions Ctrl+K lists, one ssh://user@host a line. Each needs ardoise installed and your SSH key."), kind = .String, default = {s = ""}, tags = {"ssh", "remote", "hosts", "servers"}},
+	{name = SIDEBAR_PREF, title = i18n.later("Computers and their sessions"), description = i18n.later("The side panel: this computer and each other one, with its sessions."), kind = .Bool, default = {b = true}, tags = {"sidebar", "hosts", "computers", "remote", "servers", "sessions"}},
 	{name = "window.width", title = i18n.later("Width"), description = i18n.later("The window's width at its first start, in logical pixels."), kind = .Int, default = {i = 1100}, min = 320, max = 6000, bounded = true, value_kind = .Length, unit = .Pixel, tags = {"size", "window"}},
 	{name = "window.height", title = i18n.later("Height"), description = i18n.later("The window's height at its first start, in logical pixels."), kind = .Int, default = {i = 700}, min = 240, max = 6000, bounded = true, value_kind = .Length, unit = .Pixel, tags = {"size", "window"}},
 }
@@ -61,7 +61,7 @@ Settings :: struct {
 	clipboard:    bool,
 	shell:        string,          // owned
 	resume:       [dynamic]string, // owned
-	hosts:        [dynamic]string, // owned
+	sidebar:      bool,
 	look:         prefs_page.Appearance,
 	size:         [2]int,
 	system_title: bool,
@@ -114,7 +114,7 @@ prefs_read :: proc(p: ^config.Prefs, allocator := context.allocator) -> (s: Sett
 	s.clipboard = config.bool_of(p, CLIPBOARD_PREF)
 	s.shell = strings.clone(config.string_of(p, SHELL_PREF), allocator)
 	s.resume = lines_of(config.string_of(p, RESUME_PREF), allocator)
-	s.hosts = lines_of(config.string_of(p, HOSTS_PREF), allocator)
+	s.sidebar = config.bool_of(p, SIDEBAR_PREF)
 	s.look = prefs_page.appearance_read(p, allocator)
 	s.system_title = config.bool_of(p, prefs_page.SYSTEM_TITLE_PREF)
 	s.size = {int(config.int_of(p, "window.width")), int(config.int_of(p, "window.height"))}
@@ -137,7 +137,5 @@ settings_free :: proc(s: ^Settings) {
 	delete(s.shell)
 	for x in s.resume { delete(x) }
 	delete(s.resume)
-	for x in s.hosts { delete(x) }
-	delete(s.hosts)
 	s^ = {}
 }

@@ -13,6 +13,12 @@ fr Nouvelle session
 en Rename the session…
 fr Renommer la session…
 
+en Computers and sessions
+fr Ordinateurs et sessions
+
+en Add a computer…
+fr Ajouter un ordinateur…
+
 en End the session
 fr Terminer la session
 
@@ -166,6 +172,9 @@ fr Quitter (les sessions continuent)
 en The preferences cannot be written
 fr Les préférences ne peuvent pas être écrites
 
+en This computer
+fr Cet ordinateur
+
 en A program copied to the clipboard
 fr Un programme a copié dans le presse-papiers
 
@@ -201,9 +210,6 @@ fr %d onglets · %s
 
 en %d tabs
 fr %d onglets
-
-en Another computer: its sessions in a window of their own
-fr Un autre ordinateur : ses sessions dans une fenêtre à part
 
 en New session “%s”
 fr Nouvelle session « %s »
@@ -289,11 +295,11 @@ fr Programmes qui reviennent
 en The programs that may start again by themselves after the server restarts, one name a line (OSC 7577). None by default.
 fr Les programmes qui peuvent redémarrer d'eux-mêmes après un redémarrage du serveur, un nom par ligne (OSC 7577). Aucun par défaut.
 
-en Other computers
-fr Autres ordinateurs
+en Computers and their sessions
+fr Les ordinateurs et leurs sessions
 
-en The computers whose sessions Ctrl+K lists, one ssh://user@host a line. Each needs ardoise installed and your SSH key.
-fr Les ordinateurs dont Ctrl+K liste les sessions, un ssh://utilisateur@hôte par ligne. Chacun doit avoir ardoise installé et votre clé SSH.
+en The side panel: this computer and each other one, with its sessions.
+fr Le panneau latéral : cet ordinateur et chacun des autres, avec ses sessions.
 
 en Width
 fr Largeur
@@ -331,11 +337,47 @@ fr Mises à jour
 en Rendering
 fr Rendu
 
+en Connected
+fr Connecté
+
+en Connecting…
+fr Connexion…
+
+en Not reachable: trying again
+fr Injoignable : nouvel essai
+
+en Refused
+fr Refusé
+
+en New session here
+fr Nouvelle session ici
+
+en Remove this computer…
+fr Retirer cet ordinateur…
+
 en The server refused: %s
 fr Le serveur a refusé : %s
 
 en Copied
 fr Copié
+
+en Add a computer
+fr Ajouter un ordinateur
+
+en Its name, then where its Rex server is: studio studio.tail1234.ts.net 192.168.1.20:7297
+fr Son nom, puis l'adresse de son serveur Rex : studio studio.tail1234.ts.net 192.168.1.20:7297
+
+en Add
+fr Ajouter
+
+en Remove this computer?
+fr Retirer cet ordinateur ?
+
+en Its sessions go on: only the list forgets it, on every device.
+fr Ses sessions continuent : seule la liste l'oublie, sur chaque appareil.
+
+en Remove
+fr Retirer
 
 en Rename the session
 fr Renommer la session
@@ -348,6 +390,9 @@ fr Vide : le nom de ce qui y tourne.
 
 en Rename
 fr Renommer
+
+en A computer needs a name and at least one address
+fr Un ordinateur a besoin d'un nom et d'au moins une adresse
 
 en Open this link?
 fr Ouvrir ce lien ?

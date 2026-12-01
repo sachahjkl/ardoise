@@ -20,7 +20,6 @@ Launch_Kind :: enum u8 {
 	Folder,       // a folder in the file manager
 	New_Window,   // ardoise again
 	Notify,       // a notification of the desktop (`path`: its title, `id`: its text)
-	Attach,       // a window of its own on another computer's sessions (`path`: this program, `id`: ssh://user@host)
 }
 
 @(private = "file")
@@ -50,7 +49,6 @@ launch_run :: proc(data: rawptr) {
 		case .Folder:     ok = platform.open_path(l.path)
 		case .New_Window: ok = setup.launch(l.path)
 		case .Notify:     _, ok = platform.notify(l.app.main.win, {title = l.path, body = l.id})
-		case .Attach:     ok = setup.launch(l.path, {"attach", l.id})
 		}
 	}
 	if ok || !ui.post(&l.app.main.state, launch_failed, l) { launch_free(l) }
@@ -65,7 +63,6 @@ launch_failed :: proc(data: rawptr, _: u64) {
 	case .Url:        say(app, i18n.tr("Nothing opens %s"), l.path)
 	case .Folder:     say(app, i18n.tr("No file manager opens %s"), l.path)
 	case .New_Window: say(app, i18n.tr("No window could be started"))
-	case .Attach:     say(app, i18n.tr("No window could be started"))
 	case .Notify:
 	}
 	host.host_settle(&app.main)

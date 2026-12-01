@@ -44,7 +44,6 @@ focus_post :: proc(app: ^App, session_rex_id, block_rex_id: string) {
 }
 
 // A call the person asked for that the server refused: its message in the status, on the interface's thread.
-@(private = "file")
 refused_post :: proc(app: ^App, em: string) {
 	Refused :: struct { app: ^App, msg: string }
 	r := new(Refused, runtime.heap_allocator())
@@ -237,6 +236,21 @@ Rename_What :: enum u8 { Session, Tab }
 
 RENAME_PROMPT :: "ardoise_rename"
 LINK_CONFIRM  :: "ardoise_link"
+HOST_PROMPT   :: "ardoise_host_add"
+HOST_REMOVE   :: "ardoise_host_remove"
+
+// "Add a computer": its name, then where its Rex server is, as `rex hosts add` takes them.
+host_add_ask :: proc(app: ^App) {
+	ui.line_edit_set(&app.host_field, "")
+	ui.prompt_open(HOST_PROMPT, &app.host_field, {title = i18n.tr("Add a computer"),
+		note = i18n.tr("Its name, then where its Rex server is: studio studio.tail1234.ts.net 192.168.1.20:7297"), act = i18n.tr("Add")})
+}
+
+host_remove_ask :: proc(app: ^App, h: ^Host) {
+	if h == nil || h.id == "" { return }
+	app.host_asked = h
+	ui.confirm_open(HOST_REMOVE, {title = i18n.tr("Remove this computer?"), note = i18n.tr("Its sessions go on: only the list forgets it, on every device."), lines = {h.label}, act = i18n.tr("Remove"), act_intent = .Danger})
+}
 
 rename_ask :: proc(app: ^App, what: Rename_What) {
 	app.rename = what
@@ -271,6 +285,14 @@ dialogs_follow :: proc(app: ^App) {
 		}
 	}
 	if ui.confirm_answer(LINK_CONFIRM) == .Confirmed && app.link_asked != "" { launch(app, .Url, app.link_asked) }
+	if ui.prompt_answer(HOST_PROMPT) == .Confirmed {
+		if !host_add(app, ui.line_edit_string(&app.host_field)) { say(app, i18n.tr("A computer needs a name and at least one address")) }
+	}
+	if ui.confirm_answer(HOST_REMOVE) == .Confirmed {
+		// (still in the list: a host that went meanwhile is not removed twice)
+		for h in hosts_shown(app.hosts) { if h == app.host_asked { host_remove(app, h) } }
+		app.host_asked = nil
+	}
 }
 
 link_ask :: proc(app: ^App, uri: string) {

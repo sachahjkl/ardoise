@@ -30,7 +30,6 @@ palette_open_on :: proc(app: ^App, prefix: ui.Palette_Prefix) {
 }
 
 NEW_SESSION_ID :: "new:"
-HOST_ID        :: "host:"
 
 @(private = "file")
 sessions_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
@@ -40,7 +39,9 @@ sessions_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pal
 	items := make([dynamic]ui.Palette_Item, al)
 	query := strings.trim_space(q.query)
 	exact := false
-	if m := app.model; m != nil {
+	for h in hosts_shown(app.hosts) {
+		m := h.model
+		if m == nil { continue }
 		for &s in m.sessions {
 			if strings.equal_fold(s.name, query) { exact = true }
 			tabs := len(s.tabs)
@@ -54,13 +55,9 @@ sessions_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pal
 			}
 			// (another program's session, Tower's: its name says whose)
 			if s.group != "" { detail = fmt.tprintf("%s · %s", s.group, detail) }
-			if s.host != "" { detail = fmt.tprintf("%s · %s", s.host, detail) }
+			if h != app.hosts.local { detail = fmt.tprintf("%s · %s", h.label, detail) }
 			append(&items, ui.palette_item_clone({id = fmt.tprintf("%d", s.id), title = s.name, detail = detail, icon = lucide.LAYERS_2, act = fmt.tprintf("session:%d", s.id)}, al))
 		}
-	}
-	// the other computers of the settings: a window of their own on their sessions
-	for h in app.settings.hosts {
-		append(&items, ui.palette_item_clone({id = strings.concatenate({HOST_ID, h}, context.temp_allocator), title = h, detail = i18n.tr("Another computer: its sessions in a window of their own"), icon = lucide.SERVER}, al))
 	}
 	// (a name typed that no session has: its session, made by Enter)
 	if query != "" && !exact {
@@ -80,8 +77,11 @@ sessions_mark :: proc(src: ^ui.Palette_Source, id: string) -> bool {
 sessions_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 	app := (^App)(src.user)
 	ps := &app.palette_state.sources
-	if app.model_serial != ps.sessions_for {
-		ps.sessions_for = app.model_serial
+	// (any host's newer model, or a host that came or went)
+	sum := app.hosts.serial
+	for h in hosts_shown(app.hosts) { sum += h.model_serial }
+	if sum != ps.sessions_for {
+		ps.sessions_for = sum
 		src.version += 1
 	}
 }
@@ -89,15 +89,11 @@ sessions_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 @(private = "file")
 sessions_act :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
 	app := (^App)(src.user)
-	if strings.has_prefix(c.id, HOST_ID) {
-		launch(app, .Attach, app.exe, c.id[len(HOST_ID):])
-		return
-	}
 	if strings.has_prefix(c.id, NEW_SESSION_ID) {
 		session_new(app, c.id[len(NEW_SESSION_ID):])
 		return
 	}
 	n: u32
 	for ch in c.id { n = n * 10 + u32(ch - '0') }
-	session_show(app, n)
+	host_show(app, host_of_session(app, n), n)
 }

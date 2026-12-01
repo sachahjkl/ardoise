@@ -67,7 +67,7 @@ about_modal_build :: proc(app: ^App) {
 	links := [1]ui.About_Link{
 		{label = i18n.tr("Repository"), url = REPOSITORY_URL, icon = lucide.GIT_BRANCH},
 	}
-	endpoint := app.conn != nil && app.conn.remote != "" ? app.conn.remote : "local Rex server"
+	endpoint := app.conn != nil && conn_endpoint(app.conn) != "" ? conn_endpoint(app.conn) : "local Rex server"
 	state := app.conn != nil ? sync.atomic_load(&app.conn.state) : .Lost
 	diag := fmt.tprintf("Renderer: %s\nRex endpoint: %s (%v)\nlibghostty-vt: %s",
 		render.backend_name(), endpoint, state, VT_COMMIT[:8])

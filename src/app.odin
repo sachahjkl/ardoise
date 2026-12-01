@@ -66,8 +66,10 @@ App :: struct {
 	status_until:  f64,
 
 	// the terminal
-	conn:          ^Conn,
-	model:         ^Model,         // the model the frame reads (the connection's, swapped under its lock: model_take)
+	hosts:         ^Hosts,         // every host, this computer first (hosts.odin)
+	host:          ^Host,          // the host whose session is shown
+	conn:          ^Conn,          // its connection
+	model:         ^Model,         // its model, the one the frame reads (model_take)
 	model_serial:  u64,
 	session:       u32,            // the session shown
 	focus:         u32,            // the pane with the keyboard
@@ -82,11 +84,14 @@ App :: struct {
 	clip_id:       u64,            // the clipboard read asked (a paste), and for which pane
 	clip_pane:     u32,
 	glyphs_seen:   bool,           // (the start's trace: a frame drew a pane's text)
+	menu_host:     ^Host,          // the host a right click opened the menu of
 	menu_pane:     u32,            // the pane a right click opened the menu of, and where
 	menu_at:       [2]f32,
 	link_asked:    string,         // a link that is not a web page, asked before it opens (owned)
 	rename:        Rename_What,    // the rename prompt: of the session or of the tab
 	rename_field:  ui.Line_Edit,
+	host_field:    ui.Line_Edit,   // "Add a computer"
+	host_asked:    ^Host,          // the host whose removal is asked
 }
 
 App_Options :: struct {
@@ -101,6 +106,8 @@ app_open :: proc(o: App_Options) -> ^App {
 	context.allocator = runtime.heap_allocator()
 	app := new(App)
 	app.headless = o.headless
+	app.hosts = hosts_make(o.conn)
+	app.host = app.hosts.local
 	app.conn = o.conn
 	app.exe = strings.clone(process.executable_path())
 	crash_bar.init(&app.crash_bar, o.last_crash)
@@ -117,6 +124,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	if !o.headless { platform.set_app_id(APP_NAME) }
 	size := o.size != {} ? o.size : app.settings.size
 	if !host.host_open(&app.main, &app.shared, {title = APP_TITLE, size = size, integrated_title = !o.headless && !app.settings.system_title, headless = o.headless}, view_build, app) {
+		app.hosts.local.conn = nil   // (the caller stops it)
 		app_free(app)
 		return nil
 	}
@@ -160,9 +168,9 @@ app_open :: proc(o: App_Options) -> ^App {
 		c.wake_user = app
 		c.wake = proc(user: rawptr) {
 			app := (^App)(user)
+			// (every host's connection wakes the window this way; model_take answers each)
 			ui.post(&app.main.state, proc(data: rawptr, _: u64) {
 				app := (^App)(data)
-				sync.atomic_store(&app.conn.wake_owed, false)
 				host.host_settle(&app.main)
 			}, app)
 		}
@@ -188,9 +196,9 @@ app_close :: proc(app: ^App) {
 	context.allocator = runtime.heap_allocator()
 	if !app.headless && app.main.win != nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 	ui.post_close(&app.main.state)
-	// (the window closed: its panes are let go; the server keeps them)
-	conn_stop(app.conn)
-	app.conn = nil
+	// (the window closed: its panes are let go; the servers keep them)
+	hosts_free(app.hosts)
+	app.hosts, app.host, app.conn, app.model = nil, nil, nil, nil
 	tasks.stop(&app.pool)
 	prefs_page.updates_stop(&app.updates)
 	devtools.stop(app.devtools)
@@ -218,11 +226,12 @@ app_free :: proc(app: ^App) {
 	delete(app.link_asked)
 	delete(app.title_said)
 	ui.line_edit_destroy(&app.rename_field)
+	ui.line_edit_destroy(&app.host_field)
 	for o in app.opened { delete(o) }
 	delete(app.opened)
 	delete(app.ratios)
 	ui.zoom_memory_destroy(&app.zooms)
-	model_free(app.model)
+	if app.hosts != nil { hosts_free(app.hosts) }
 	ui.palette_destroy(&app.palette)
 	ui.shortcuts_sheet_destroy(&app.sheet)
 	prefs_page.destroy(&app.settings_page)

@@ -1,17 +1,19 @@
 # Ardoise
 
-Terminal client for Rex.
+Every terminal session you have, on this computer and on the others, in one window.
 
-- **Sessions, tabs and panes.** A session holds tabs (Rex windows), each split into panes (Rex terminal blocks). Ctrl+K opens the command palette (commands, sessions, and settings); `@` or clicking the session button switches sessions directly.
-- **Powered by Rex.** Shells run in your Rex server (`/run/user/<uid>/rex/server.sock` or `/run/rex/server.sock`). Close the window and open it again: each pane restores from Rex's Ghostty snapshot stream.
-- **Another computer, over SSH.** `ssh://you@host` lists that computer's sessions beside yours.
+- **Every computer.** The side panel lists this computer and each other one with its sessions; a click opens a
+  session, wherever it runs. "Add a computer" takes its name and its address (a Tailscale name, `host:port`, or a
+  forwarded socket); the list is Rex's own, so `rex -S studio` knows it too.
+- **Sessions, tabs and panes.** A session holds tabs, each split into panes. Ctrl+K opens the command palette;
+  Ctrl+Shift+K switches sessions.
+- **Shells that stay.** Shells run in Rex. Close the window and open it again: each pane comes back with its screen.
 - **What runs is visible.** A tab shows that a build runs (OSC 9;4), that an agent waits for an answer (OSC 7501), that
   a command failed (OSC 133); the taskbar's button shows the progress and asks for your attention.
 - **Today's terminal protocols.** The kitty keyboard and graphics, hyperlinks, the remote clipboard, notifications,
   synchronized output, light and dark reports, styled underlines.
 - **Instant and smooth.** The window shows its prompt before you can look for it, and a flood of output never freezes
   it (src/md/features/budgets.md).
-- **A command line and a JSON API.** `ardoise ls`, `ardoise run --wait`, `ardoise capture`, `ardoise api`.
 
 One file for Windows and Linux, in English and in French. It installs itself and updates itself.
 

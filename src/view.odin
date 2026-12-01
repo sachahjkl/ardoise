@@ -63,7 +63,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 				dialogs_follow(app)
 				ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 				if ui.column() {
-					if app.settings_open { settings_build(app) } else { build_body(app, em) }
+					if app.settings_open { settings_build(app) } else { build_main(app, em) }
 				}
 				menus_build(app, em)
 				about_modal_build(app)
@@ -98,12 +98,15 @@ build_title :: proc(app: ^App, em: f32) {
 		ui.space(ui.SPACE_2)
 		s := shown_session(app)
 		// the session: left click switches sessions, right click renames/creates/ends sessions
-		name := s != nil ? fmt.tprintf("%s ▾", s.name) : APP_TITLE
-		ui.next({width = ui.text_size(), height = ui.px(em * TOOL_EM), radius = em * 0.4})
-		sig_sess := ui.button("###session", text = name, icon = lucide.LAYERS_2, o = {tip = ui.command_tip(ACTIONS[.Sessions]), icon_font = ui.lucide_icons()})
-		if sig_sess.clicked { action_run(app, .Sessions) }
-		if sig_sess.right_clicked { ui.menu_open(SESSION_MENU, ui.mouse_pos()) }
-		ui.space(ui.CONTROL_GAP)
+		// (with the sidebar, the session shown is its selected row: the title bar does not say it again)
+		if !app.settings.sidebar || app.settings_open {
+			name := s != nil ? fmt.tprintf("%s ▾", s.name) : APP_TITLE
+			ui.next({width = ui.text_size(), height = ui.px(em * TOOL_EM), radius = em * 0.4})
+			sig_sess := ui.button("###session", text = name, icon = lucide.LAYERS_2, o = {tip = ui.command_tip(ACTIONS[.Sessions]), icon_font = ui.lucide_icons()})
+			if sig_sess.clicked { action_run(app, .Sessions) }
+			if sig_sess.right_clicked { ui.menu_open(SESSION_MENU, ui.mouse_pos()) }
+			ui.space(ui.CONTROL_GAP)
+		}
 		if s != nil && !app.settings_open {
 			labels := make([]string, len(s.tabs), context.temp_allocator)
 			icons := make([]string, len(s.tabs), context.temp_allocator)
@@ -173,7 +176,18 @@ program_icon :: proc(program: string) -> string {
 }
 
 ////////////////////////////////
-// The body: the tab's panes
+// The body: the sidebar of hosts, then the tab's panes
+
+@(private = "file")
+build_main :: proc(app: ^App, em: f32) {
+	if !app.settings.sidebar { build_body(app, em); return }
+	ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
+	if ui.row() {
+		sidebar_build(app, em)
+		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+		if ui.column() { build_body(app, em) }
+	}
+}
 
 @(private = "file")
 build_body :: proc(app: ^App, em: f32) {
@@ -403,6 +417,7 @@ MENU_WIDTH_EM :: 15
 SESSION_MENU  :: "###session_menu"
 
 menus_build :: proc(app: ^App, em: f32) {
+	host_menu_build(app, em)
 	if ui.menu(SESSION_MENU, em * MENU_WIDTH_EM) {
 		item(app, .Sessions)
 		item(app, .New_Session)

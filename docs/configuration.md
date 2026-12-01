@@ -18,6 +18,6 @@ a neutral light version); `Ardoise` (slate and chalk) and the toolkit's built-in
 | `terminal.clipboard_write` | true | a program may put text on the clipboard (OSC 52); reading it is never allowed |
 | `terminal.shell` | "" | the program of a new pane with its arguments (empty: the account's shell; PowerShell on Windows); the server reads it at its start |
 | `sessions.resume_programs` | "" | the programs that may start again after the server restarts (OSC 7577), one name a line; none by default |
-| `sessions.hosts` | "" | other computers whose sessions Ctrl+K lists, one `ssh://user@host` a line |
+| `sessions.sidebar` | true | the side panel: this computer and each other one (Rex's host list), with its sessions |
 | `window.width` | 1100 | the window's width at its first start |
 | `window.height` | 700 | the window's height at its first start |

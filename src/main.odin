@@ -56,7 +56,7 @@ run :: proc(given: []string) -> cli.Exit {
 		switch {
 		case a == "--trace-start":
 			trace_on = true
-		case (a == "-S" || a == "--server" || a == "attach") && i + 1 < len(args):
+		case (a == "-S" || a == "--server") && i + 1 < len(args):
 			i += 1
 			remote = args[i]
 		case a == "--pref" && i + 1 < len(args):
@@ -72,10 +72,10 @@ run :: proc(given: []string) -> cli.Exit {
 
 	// The server first: its connection (and its start, when none runs) goes on a thread of its own while the window
 	// opens. The window then finds its panes' screens filling (src/md/features/budgets.md, "Start").
-	conn := conn_start(remote)
+	conn := conn_start(remote != "" ? []string{remote} : nil)
 
-	// One window per person: a second start asks the first for a new tab, and ends. A window on another computer is
-	// a process of its own (its own connection, over ssh), beside the first.
+	// One window per person: a second start asks the first for a new tab, and ends. A window on another server (-S) is
+	// a process of its own, beside the first.
 	outcome: instance.Outcome = .First
 	owner: instance.Owner
 	if remote == "" {

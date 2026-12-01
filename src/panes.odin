@@ -210,7 +210,7 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 			pane_unhold(pv)
 		},
 	}
-	st, why := rex.stream_open(c.remote, ticket, hooks)
+	st, why := rex.stream_open(conn_endpoint(c), ticket, hooks)
 	if st == nil {
 		_ = why
 		pane_unhold(pv)   // release the reader hold since stream never started

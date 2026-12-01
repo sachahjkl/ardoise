@@ -29,11 +29,12 @@ Test_Rex :: struct {
 // Starts an isolated `rex server run --listen unix://<tmp>/rex.sock` for one test, with its own state and no
 // configuration file of the person's. Returns has=false only when `rex` is not installed (a CI runner): a `rex` that is
 // there and does not start fails the test, so the live tests never skip in silence.
-test_rex_start :: proc(t: ^testing.T, loc := #caller_location) -> ^Test_Rex {
+// `tcp_port`: it also listens on 127.0.0.1 there, for anyone (a host on the network); `name`: its folder's.
+test_rex_start :: proc(t: ^testing.T, tcp_port := 0, name := "ardoise-rex", loc := #caller_location) -> ^Test_Rex {
 	context.allocator = runtime.heap_allocator()
 	tr := new(Test_Rex)
 	when ODIN_OS != .Linux { return tr }
-	dir := testkit.temp_folder(t, "ardoise-rex")
+	dir := testkit.temp_folder(t, name)
 	tr.sock = fmt.aprintf("%s/rex.sock", dir)
 	ep := fmt.tprintf("unix://%s", tr.sock)
 	config := fmt.tprintf("%s/init.lua", dir)
@@ -46,7 +47,10 @@ test_rex_start :: proc(t: ^testing.T, loc := #caller_location) -> ^Test_Rex {
 		append(&env, kv)
 	}
 	append(&env, fmt.tprintf("HOME=%s", dir), fmt.tprintf("XDG_CONFIG_HOME=%s/config", dir), "SHELL=/bin/sh")
-	p, err := process.start({command = {"rex", "server", "run", "--listen", ep, "--state-dir", dir, "--config", config, "--restore=false"}, env = env[:]})
+	command := make([dynamic]string, context.temp_allocator)
+	append(&command, "rex", "server", "run", "--listen", ep, "--state-dir", dir, "--config", config, "--restore=false")
+	if tcp_port != 0 { append(&command, "--extra-listen", fmt.tprintf("http://127.0.0.1:%d", tcp_port), "--allow-anonymous") }
+	p, err := process.start({command = command[:], env = env[:]})
 	if err != nil { return tr }
 	tr.child = p
 	tr.has = true
@@ -96,7 +100,7 @@ start_live :: proc(t: ^testing.T, size := [2]int{1000, 640}, prefs: []string = n
 		test_rex_stop(tr)
 		return nil, nil, false
 	}
-	conn := conn_start(tr.sock)
+	conn := conn_start({tr.sock})
 	app = app_open({conn = conn, headless = true, size = size, pref_args = test_prefs(prefs)})
 	if !testing.expect(t, app != nil, "ardoise opens", loc = loc) {
 		conn_stop(conn)
@@ -179,6 +183,10 @@ a_window_shows_a_rex_shell_and_its_echo :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	pv := focused_pane(app)
 	testing.expect(t, pv != nil && pv.view.rows_built > 0)
+	// (the sidebar lists this computer's session)
+	local := app.hosts.local
+	testing.expect(t, local.model != nil && len(local.model.sessions) == 1, "this computer's model holds its session")
+	session.wait_text(s, shown_session(app).name)
 }
 
 // The toolkit's debug key reaches the toolkit even while a shell has the keyboard: the pane never sees it.
@@ -268,4 +276,50 @@ the_interface_never_waits :: proc(t: ^testing.T) {
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { t := shown_tab(app); return t != nil && len(t.panes) == 2 }, "two panes")
 	session.frames(s, 5)
 	testing.expect_value(t, base.blocking_count_here() - before, 0)
+}
+
+// A computer of the host list: its connection over TCP, its sessions in the window, a shell of it typed in; removed
+// from the list, it leaves the window.
+@(test)
+a_host_of_the_list_shows_its_sessions :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	port := 20000 + (os.get_pid() + 7) % 20000
+	far := test_rex_start(t, port, "ardoise-rex-far")
+	defer test_rex_stop(far)
+	// (a session on the far server, made there by its own socket)
+	if c, why := rex.control_connect(far.sock, "setup", "0", {}, autostart = false); testing.expect(t, why == "", why) {
+		_, ec, em := rex.control_call_wait(c, "session.create", `{"label":"far-session","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`, allocator = context.temp_allocator)
+		testing.expectf(t, ec == "", "session.create: %s", em)
+		rex.control_destroy(c)
+	}
+	session.wait_until(s, app, shell_ready, "the local shell")
+	testing.expect(t, host_add(app, fmt.tprintf("far 127.0.0.1:%d", port)), "the host is asked")
+	Far :: proc(app: ^App) -> ^Host {
+		for h in hosts_shown(app.hosts) { if h.label == "far" { return h } }
+		return nil
+	}
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		h := Far(app)
+		return h != nil && h.model != nil && len(h.model.sessions) == 1 && h.model.sessions[0].name == "far-session"
+	}, "the far host and its session")
+	h := Far(app)
+	host_show(app, h, h.model.sessions[0].id)
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.host == Far(app) && shell_ready(s, app) }, "the far shell")
+	session.type_text(s, "echo fa''r")
+	session.key(s, .Return)
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "far") }, "the far echo")
+	host_remove(app, h)
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return Far(app) == nil && app.host == app.hosts.local }, "the host gone, this computer shown")
+}
+
+// Ctrl+Shift+K opens the palette on the sessions (`@`).
+@(test)
+ctrl_shift_k_opens_the_sessions :: proc(t: ^testing.T) {
+	s, app := start_ui(t)
+	session.frames(s, 2)
+	session.key(s, .K, {.Ctrl, .Shift})
+	session.frames(s, 2)
+	testing.expect(t, ui.palette_is_open(&app.palette), "Ctrl+Shift+K opens the palette")
+	testing.expect_value(t, ui.line_edit_string(&app.palette.field), "@")
 }

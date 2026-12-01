@@ -15,6 +15,8 @@ import "gt:ui"
 Action :: enum u8 {
 	Sessions,
 	New_Session,
+	Sidebar,
+	Add_Host,
 	New_Tab,
 	Close_Pane,
 	Close_Tab,
@@ -72,6 +74,8 @@ TERMINAL_ACTIONS := [?]Action_Def{
 	{.Sessions,        {id = "sessions", label = i18n.later("Switch session…"), group = i18n.later("Sessions"), keys = {{.K, {.Ctrl, .Shift}}}, icon = lucide.LAYERS_2, tags = {"session", "project", "switch", "go to"}, scope = .Window}},
 	{.New_Session,     {id = "new_session", label = i18n.later("New session"), group = i18n.later("Sessions"), keys = {{.N, {.Ctrl, .Shift}}}, icon = lucide.FOLDER_PLUS, tags = {"session", "project", "workspace"}, scope = .Window}},
 	{.Rename_Session,  {id = "rename_session", label = i18n.later("Rename the session…"), group = i18n.later("Sessions"), icon = lucide.PENCIL, tags = {"name", "title"}, scope = .Window}},
+	{.Sidebar,         {id = "sidebar", label = i18n.later("Computers and sessions"), group = i18n.later("Sessions"), keys = {{.B, {.Ctrl, .Shift}}}, icon = lucide.PANEL_LEFT, tags = {"sidebar", "hosts", "computers", "remote", "servers"}, scope = .Window, toggle = true}},
+	{.Add_Host,        {id = "add_host", label = i18n.later("Add a computer…"), group = i18n.later("Sessions"), icon = lucide.SERVER, tags = {"host", "remote", "server", "rex", "tailscale", "ssh"}, scope = .Window}},
 	{.Kill_Session,    {id = "kill_session", label = i18n.later("End the session"), group = i18n.later("Sessions"), icon = lucide.TRASH_2, tags = {"kill", "close", "stop", "quit"}, scope = .Window}},
 	{.New_Tab,         {id = "new_tab", label = i18n.later("New tab"), group = i18n.later("Tabs"), keys = {{.T, {.Ctrl, .Shift}}}, icon = lucide.PLUS, tags = {"tab", "shell", "open"}, scope = .Window}},
 	{.Close_Pane,      {id = "close_pane", label = i18n.later("Close the pane"), group = i18n.later("Panes"), keys = {{.W, {.Ctrl, .Shift}}}, icon = lucide.X, tags = {"close", "exit", "kill"}, scope = .Window}},
@@ -154,6 +158,7 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 action_on :: proc(app: ^App, a: Action) -> bool {
 	#partial switch a {
 	case .Settings:    return app.settings_open
+	case .Sidebar:     return app.settings.sidebar
 	case .Full_Screen: return platform.is_fullscreen(app.main.win)
 	}
 	return false
@@ -164,6 +169,8 @@ action_run :: proc(app: ^App, a: Action) {
 	switch a {
 	case .Sessions:        palette_open_on(app, .Go_To)
 	case .New_Session:     session_new(app, "")
+	case .Sidebar:         pref_set_string(app, SIDEBAR_PREF, app.settings.sidebar ? "false" : "true")
+	case .Add_Host:        host_add_ask(app)
 	case .Rename_Session:  rename_ask(app, .Session)
 	case .Kill_Session:    session_kill(app)
 	case .New_Tab:         tab_new(app)
@@ -217,7 +224,6 @@ window_keys :: proc(app: ^App) {
 	if ui.key_press(.K, {.Ctrl}) && !ui.palette_is_open(&app.palette) { action_run(app, .Commands); return }
 	if palette_keys(app) { return }
 	for a in Action {
-		if a == .Sessions { continue }
 		if ui.command_pressed(ACTIONS[a], !action_enabled(app, a)) { action_run(app, a); return }
 	}
 }
