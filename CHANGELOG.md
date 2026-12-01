@@ -3,6 +3,16 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-01 10:37
+
+### Added
+- **rex open opens here.** A link that rex open sends from a terminal, on this computer or another one, opens in your browser; it works as $BROWSER for sign-in pages. A link that is not a web page asks first.
+- **A menu on each tab.** A right click on a tab makes a new tab, renames it, closes it or closes the other tabs; a middle click closes it. A refused close or rename says why in the status bar.
+
+### Fixed
+- **A new session, tab or split is never lost.** Asked while a computer is unreachable or while its connection drops, it is made once the computer is back, and only once.
+- **Text stays on its cells.** Letters, underlines, links and the cursor line up again: the default face drew narrow spaces and letters of two widths, so words shrank and fish's suggestions drifted away from what you typed.
+
 ## [0.5.0] - 2026-12-01 09:59
 
 ### Added
@@ -53,6 +63,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.6.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.6.0
 [0.5.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.5.0
 [0.4.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.4.0
 [0.3.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.3.0
