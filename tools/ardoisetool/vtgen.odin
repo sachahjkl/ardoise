@@ -407,7 +407,7 @@ vt_generate :: proc(api: ^Vt_Api, commit: string) -> (text: string, problems: []
 	fmt.sbprintf(&b, "// Made by ardoisetool vt from the headers of libghostty-vt at %s: not to be edited.\n", commit)
 	strings.write_string(&b, "// What it holds: tools/ardoisetool/vtgen.odin. What is written by hand around it: vt.odin.\n")
 	strings.write_string(&b, "package vt\n\n")
-	strings.write_string(&b, "when ODIN_OS == .Windows {\n\tforeign import lib { \"../../build/vt/ghostty-vt-static.lib\", \"system:ntdll.lib\" }\n} else {\n\tforeign import lib \"../../build/vt/libghostty-vt.a\"\n}\n\n")
+	strings.write_string(&b, "when ODIN_OS == .Windows {\n\tforeign import lib { \"../../build/vt/ghostty-vt-static.lib\", \"../../ext/gui_toolkit/build/native/gt_native.lib\", \"system:ntdll.lib\" }\n} else {\n\tforeign import lib \"../../build/vt/libghostty-vt.a\"\n}\n\n")
 
 	// the constants: every enumerator, then every define that is a number or a string
 	for name in api.constants {

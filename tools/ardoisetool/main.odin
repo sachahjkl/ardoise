@@ -31,8 +31,6 @@ project :: proc() -> toolbox.Project {
 		// (only the icons ardoise names are compiled in; the DevTools endpoint in a release too, for the live test;
 		// screen readers on Windows through AccessKit)
 		features = {.Lucide_Subset, .Devtools, .Accessibility},
-		// (Windows: gt_native.lib (Rust compiler_builtins) and ghostty-vt-static.lib (Zig compiler_rt) both define __floatuntidf)
-		link = {force_multiple = true},
 		// (ardoise.com, the console launcher: a window detaches; the server, the CLI and the install's commands wait and
 		// give their output and exit code through)
 		launcher = {default_rule = "detach", others = "install,--install,uninstall,--uninstall,status,--status,version,--version,help,-h,--help"},

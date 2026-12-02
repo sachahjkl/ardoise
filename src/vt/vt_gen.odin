@@ -3,7 +3,7 @@
 package vt
 
 when ODIN_OS == .Windows {
-	foreign import lib { "../../build/vt/ghostty-vt-static.lib", "system:ntdll.lib" }
+	foreign import lib { "../../build/vt/ghostty-vt-static.lib", "../../ext/gui_toolkit/build/native/gt_native.lib", "system:ntdll.lib" }
 } else {
 	foreign import lib "../../build/vt/libghostty-vt.a"
 }

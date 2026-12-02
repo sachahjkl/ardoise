@@ -107,7 +107,32 @@ fetch_zig :: proc() -> (zig: string, ok: bool) {
 }
 
 // The stamp of the library: what it is built from. The flake writes the same one beside the library it built.
-vt_stamp :: proc() -> string { return GHOSTTY_COMMIT + " " + ZIG_VERSION + " " + ZIG_SYSTEM }
+vt_stamp :: proc() -> string {
+	when ODIN_OS == .Windows {
+		return GHOSTTY_COMMIT + " " + ZIG_VERSION + " " + ZIG_SYSTEM + " nocrt"
+	} else {
+		return GHOSTTY_COMMIT + " " + ZIG_VERSION + " " + ZIG_SYSTEM
+	}
+}
+
+// Windows: Zig bundles compiler_rt.obj into ghostty-vt-static.lib, whose COFF weak externals (e.g. __floatuntidf)
+// collide with Rust's compiler_builtins in gt_native.lib under radlink (which ignores /FORCE:MULTIPLE). Removing
+// compiler_rt.obj lets gt_native.lib supply the shared compiler intrinsics with zero duplicate symbols.
+@(private = "file")
+strip_vt_compiler_rt :: proc(lib_path: string) -> bool {
+	when ODIN_OS == .Windows {
+		out, code := toolbox.capture({"lib", "/NOLOGO", "/LIST", lib_path})
+		if code != 0 { fmt.eprintfln("build: lib /LIST %s failed", lib_path); return false }
+		for raw in strings.split_lines(out, context.temp_allocator) {
+			member := strings.trim_space(raw)
+			if !strings.has_suffix(member, "compiler_rt.obj") { continue }
+			if !run("lib", "/NOLOGO", fmt.tprintf("/REMOVE:%s", member), lib_path, fmt.tprintf("/OUT:%s", lib_path)) {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 // libghostty-vt in build/vt, unless its stamp says it is already the one pinned. Zig 0.17.0's build runner crashes at
 // random while it fetches lazy packages during a build on a cold cache: every package is fetched first (--fetch=all),
@@ -136,6 +161,7 @@ build_vt :: proc(force: bool) -> bool {
 	for f in made {
 		if !strings.has_suffix(f, VT_BUILT_SUFFIX) { continue }
 		if os.copy_file(VT_LIB, f) != nil { return false }
+		if !strip_vt_compiler_rt(VT_LIB) { return false }
 		if os.write_entire_file(stamp_file, transmute([]byte)vt_stamp()) != nil { return false }
 		fmt.printfln("built %s", VT_LIB)
 		return true
