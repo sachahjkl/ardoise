@@ -18,6 +18,8 @@ permissions:
   id-token: write
 
 jobs:
+  # Linux: the flake's development shell (nix develop), as on a developer's machine: Odin, Zig, prebuilt gt_native
+  # (GT_NATIVE_PREBUILT from cache.froment.software), Mesa's lavapipe. No Cargo compilation.
   linux:
     name: Linux x64
     runs-on: ubuntu-24.04
@@ -27,24 +29,20 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: DeterminateSystems/nix-installer-action@v16
-      - uses: Mic92/niks3-action@v1
-        with:
-          server-url: https://cache.froment.software
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@v6.2.0
 
-      # (the toolkit's native library: text, WebP: cargo's target directory, keyed by its sources)
-      - uses: actions/cache@v4
+      - name: Restore libghostty-vt cache
+        id: cache-vt
+        uses: actions/cache/restore@v6
         with:
-          path: ext/gui_toolkit/build/native
-          key: native-linux-nix-${{ hashFiles('ext/gui_toolkit/native/**', 'flake.lock') }}
-
-      # (Vulkan's drivers are in /run/opengl-driver on NixOS: here, Mesa's software one from the flake's nixpkgs)
-      - name: lavapipe
-        run: |
-          mesa="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa | head -1)"
-          echo "VK_DRIVER_FILES=$(find "$mesa" -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
+          path: |
+            build/vt/libghostty-vt.a
+            build/vt/STAMP
+          key: vt-linux-v1-${{ hashFiles('tools/ardoisetool/build.odin') }}
 
       - name: ardoisetool check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           nix develop --command sh -c '
             set -e
@@ -52,6 +50,16 @@ jobs:
             odin build tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoisetool -vet
             build/ardoisetool check
           '
+
+      - name: Save libghostty-vt cache
+        if: always() && steps.cache-vt.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/vt/libghostty-vt.a
+            build/vt/STAMP
+          key: vt-linux-v1-${{ hashFiles('tools/ardoisetool/build.odin') }}
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -64,6 +72,7 @@ jobs:
 
   # Windows: odin check -vet, the tests (their frames on WARP, Direct3D's software renderer), a release build of the
   # windows subsystem, its archive.
+  # tk build_native auto-fetches gui_toolkit's verified prebuilt gt-native-windows-x64.zip (no Cargo build).
   windows:
     name: Windows x64
     runs-on: windows-2025
@@ -75,15 +84,29 @@ jobs:
 
       - uses: ./ext/gui_toolkit/.github/actions/setup-odin
 
-      - uses: actions/cache@v4
+      - name: Restore libghostty-vt cache
+        id: cache-vt
+        uses: actions/cache/restore@v6
         with:
           path: |
-            ext/gui_toolkit/build/native
-            build/vt
-          key: win-deps-${{ hashFiles('ext/gui_toolkit/native/**', 'tools/ardoisetool/build.odin') }}
+            build/vt/ghostty-vt-static.lib
+            build/vt/STAMP
+          key: vt-windows-v1-${{ hashFiles('tools/ardoisetool/build.odin') }}
+
+      - name: Restore D3D12 runtime cache
+        id: cache-d3d12
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ext/gui_toolkit/build/D3D12
+            ext/gui_toolkit/build/d3d10warp.dll
+            ext/gui_toolkit/build/LICENSE-WARP.txt
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
 
       - name: ardoisetool check, package
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
           odin build tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoisetool.exe -vet
@@ -92,6 +115,27 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/ardoisetool.exe package
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Save libghostty-vt cache
+        if: always() && steps.cache-vt.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/vt/ghostty-vt-static.lib
+            build/vt/STAMP
+          key: vt-windows-v1-${{ hashFiles('tools/ardoisetool/build.odin') }}
+
+      - name: Save D3D12 runtime cache
+        if: always() && steps.cache-d3d12.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ext/gui_toolkit/build/D3D12
+            ext/gui_toolkit/build/d3d10warp.dll
+            ext/gui_toolkit/build/LICENSE-WARP.txt
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
 
       - uses: actions/upload-artifact@v4
         if: always()

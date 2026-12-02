@@ -1,13 +1,13 @@
 name: Release
 
-# A version tag vX.Y.Z (ardoisetool ship makes it) builds ardoise and publishes it: the Linux archive with its SHA-256,
-# the program alone and its update manifest signed by the secret UPDATE_SIGNING_KEY, on a GitHub release whose notes are
-# the changelog's section of that version. The tag must be APP_VERSION's (ardoisetool package checks). The Linux job
-# makes the release; the Windows job adds its archive.
+# A version tag vX.Y.Z (ardoisetool ship makes it) builds ardoise on Linux and Windows in parallel, then publishes the
+# GitHub release: both archives, each with its SHA-256, the programs alone and their update manifests signed by the
+# secret UPDATE_SIGNING_KEY, with notes from the changelog's section of that version. The tag must be APP_VERSION's
+# (ardoisetool package checks).
 on:
   push:
     tags: ['v*']
-  # (by hand: the archive built and kept as an artifact, nothing published, to try the workflow on a branch)
+  # (by hand: the archives built and kept as artifacts, nothing published, to try the workflow on a branch)
   workflow_dispatch:
 
 permissions:
@@ -15,18 +15,18 @@ permissions:
 
 jobs:
   # Built in Debian 12 (glibc 2.36): the archive starts on Debian 12, Ubuntu 22.04 and later.
+  # tk build_native auto-fetches gui_toolkit's prebuilt glibc 2.36 gt-native-linux-x64.tar.gz (no Rust/Cargo install).
   release:
+    name: Linux x64
     runs-on: ubuntu-24.04
     container: debian:bookworm
     timeout-minutes: 40
     steps:
-      - name: git, curl, the GitHub CLI, Rust
+      - name: git, curl, the GitHub CLI
         run: |
           apt-get update -qq
           apt-get install -y -qq git ca-certificates curl jq gh binutils xz-utils >/dev/null
           git config --global --add safe.directory '*'
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable >/dev/null
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - uses: actions/checkout@v4
         with:
@@ -34,43 +34,61 @@ jobs:
 
       - uses: ./.github/actions/setup-odin-linux
 
+      - name: Restore libghostty-vt cache
+        id: cache-vt
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/vt/libghostty-vt.a
+            build/vt/STAMP
+          key: vt-linux-release-v1-${{ hashFiles('tools/ardoisetool/build.odin') }}
+
       - name: Build and test
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          mkdir -p build
           odin build tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoisetool -vet
-          build/ardoisetool check
+          build/ardoisetool test
+          build/ardoisetool build release
+
+      - name: Save libghostty-vt cache
+        if: always() && steps.cache-vt.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/vt/libghostty-vt.a
+            build/vt/STAMP
+          key: vt-linux-release-v1-${{ hashFiles('tools/ardoisetool/build.odin') }}
 
       - name: Package
         if: startsWith(github.ref, 'refs/tags/')
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: build/ardoisetool package ${{ github.ref_name }}
+        run: |
+          build/ardoisetool package ${{ github.ref_name }}
+          build/ardoisetool notes ${{ github.ref_name }} > build/notes.md
 
       - name: Package (a try, unsigned)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         run: build/ardoisetool package
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:
-          name: ardoise-linux-x64-try
+          name: ardoise-linux-x64
           path: build/dist/*
 
-      - name: Publish
+      - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          build/ardoisetool notes ${{ github.ref_name }} > build/notes.md
-          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
-            gh release upload "${{ github.ref_name }}" build/dist/* --clobber
-          else
-            gh release create "${{ github.ref_name }}" build/dist/* --title "ardoise ${GITHUB_REF_NAME#v}" --notes-file build/notes.md
-          fi
+        with:
+          name: release-notes
+          path: build/notes.md
 
-  # Windows: the archive and its signed update, added to the release the Linux job made.
+  # Windows: the archive and its signed update, built in parallel with Linux.
+  # tk build_native auto-fetches gui_toolkit's prebuilt gt-native-windows-x64.zip (no Cargo build).
   windows:
-    needs: release
-    if: startsWith(github.ref, 'refs/tags/')
+    name: Windows x64
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -80,9 +98,29 @@ jobs:
 
       - uses: ./ext/gui_toolkit/.github/actions/setup-odin
 
+      - name: Restore libghostty-vt cache
+        id: cache-vt
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/vt/ghostty-vt-static.lib
+            build/vt/STAMP
+          key: vt-windows-v1-${{ hashFiles('tools/ardoisetool/build.odin') }}
+
+      - name: Restore D3D12 runtime cache
+        id: cache-d3d12
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ext/gui_toolkit/build/D3D12
+            ext/gui_toolkit/build/d3d10warp.dll
+            ext/gui_toolkit/build/LICENSE-WARP.txt
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+
       - name: Build, test, package
         shell: pwsh
         env:
+          GH_TOKEN: ${{ github.token }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
@@ -90,11 +128,68 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/ardoisetool.exe check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          build/ardoisetool.exe package ${{ github.ref_name }}
+          if ("${{ github.ref }}".StartsWith("refs/tags/")) {
+            build/ardoisetool.exe package ${{ github.ref_name }}
+          } else {
+            build/ardoisetool.exe package
+          }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      - name: Save libghostty-vt cache
+        if: always() && steps.cache-vt.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/vt/ghostty-vt-static.lib
+            build/vt/STAMP
+          key: vt-windows-v1-${{ hashFiles('tools/ardoisetool/build.odin') }}
+
+      - name: Save D3D12 runtime cache
+        if: always() && steps.cache-d3d12.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ext/gui_toolkit/build/D3D12
+            ext/gui_toolkit/build/d3d10warp.dll
+            ext/gui_toolkit/build/LICENSE-WARP.txt
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ardoise-windows-x64
+          path: build/dist/*
+
+  publish:
+    name: Publish
+    needs: [release, windows]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ardoise-linux-x64
+          path: dist/linux
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ardoise-windows-x64
+          path: dist/windows
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: dist/notes
+
       - name: Publish
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.ref_name }}" (Get-ChildItem build/dist/*).FullName --clobber
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            gh release upload "${{ github.ref_name }}" dist/linux/* dist/windows/* --clobber
+          else
+            gh release create "${{ github.ref_name }}" dist/linux/* dist/windows/* --title "ardoise ${GITHUB_REF_NAME#v}" --notes-file dist/notes/notes.md
+          fi

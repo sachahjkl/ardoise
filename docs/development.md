@@ -5,11 +5,12 @@
 ```sh
 git clone --recurse-submodules https://github.com/sachahjkl/ardoise
 cd ardoise
-nix develop        # the pinned Odin with wgpu-native, Zig 0.17.0, Rust (the toolkit's native library: text), the git hooks
+nix develop        # the pinned Odin, prebuilt gt_native, Zig 0.17.0, the git hooks
 ```
 
-Without Nix: Odin `dev-2026-11a` (`odin.version`), clang and lld, cargo, wgpu-native's static library in Odin's
-`vendor/wgpu/lib` (`odin run ext/gui_toolkit/tools/tk -- fetch_wgpu`), fontconfig. Zig is fetched by the build, pinned.
+Without Nix: Odin `dev-2026-11a` (`odin.version`), clang and lld, fontconfig (`tk build_native` fetches the toolkit's
+prebuilt native library; cargo is needed only for `notices` metadata or local native rebuilds with `GT_NATIVE_BUILD_LOCAL=1`).
+Zig is fetched by the build, pinned.
 
 ## ardoisetool
 

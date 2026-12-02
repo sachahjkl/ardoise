@@ -21,7 +21,7 @@ Every step is a command of `tools/ardoisetool` (`help` lists them):
   `odin check -vet` for this system, Windows and macOS, the tests, a release build.
 - `vt`: `src/vt/vt_gen.odin` from libghostty-vt's headers. `bench`: the budgets, measured (opt-in, an optimised build).
 - `changelog new|check|preview`, `logo`, `shots`.
-- Linux: `nix develop` first (`flake.nix`: the pinned Odin and Zig, libghostty-vt, Rust, the hooks).
+- Linux: `nix develop` first (`flake.nix`: the pinned Odin and Zig, prebuilt `gt_native`, `libghostty-vt`, the hooks).
 
 ## Rules
 

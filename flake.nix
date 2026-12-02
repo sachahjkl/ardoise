@@ -9,10 +9,13 @@
 
   inputs = {
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
-    # (gui_toolkit docs/toolbox.md, "The flake's toolkit"; ardoisetool check holds the two equal).
+    # (gui_toolkit docs/toolbox.md, "The flake's toolkit"; ardoisetool check holds the two equal). Keeping it as a
+    # flake lets us reuse its prebuilt `odin` and `native` (libgt_native.a) derivations directly from
+    # https://cache.froment.software.
     gui_toolkit = {
-      url = "github:sachahjkl/gui_toolkit/acd458a615b2c585435281a755cfda3b1ad334e1";
-      flake = false;
+      url = "github:sachahjkl/gui_toolkit/a35b7fe0a0df9eba2489127500ade45b36335122";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.git-hooks.follows = "git-hooks";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
     git-hooks = {
@@ -31,31 +34,8 @@
     pkgs = nixpkgs.legacyPackages.${system};
     inherit (pkgs) lib;
 
-    wgpu = pkgs.fetchurl {
-      url = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip";
-      sha256 = "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a";
-    };
-
-    odin = pkgs.stdenv.mkDerivation {
-      pname = "odin";
-      version = "dev-2026-11a";
-      src = pkgs.fetchurl {
-        url = "https://github.com/odin-lang/Odin/releases/download/dev-2026-11a/odin-linux-amd64-dev-2026-11a.tar.gz";
-        sha256 = "65c9f6e97d6f8a30930e151f270ce5aeaa98fe8b2ba49fe067394e2af04f7618";
-      };
-      nativeBuildInputs = [pkgs.makeWrapper pkgs.unzip];
-      dontBuild = true;
-      dontPatchELF = true;
-      installPhase = ''
-        mkdir -p $out/lib/odin $out/bin
-        cp -r . $out/lib/odin
-        dest=$out/lib/odin/vendor/wgpu/lib/wgpu-linux-x86_64-release
-        mkdir -p $dest
-        unzip -qo ${wgpu} -d $dest
-        echo 29.0.1.1 > $dest/VERSION
-        makeWrapper $out/lib/odin/odin $out/bin/odin --set-default ODIN_ROOT $out/lib/odin/ --prefix PATH : ${lib.makeBinPath [pkgs.clang pkgs.lld]}
-      '';
-    };
+    inherit (gui_toolkit.packages.${system}) odin;
+    gtNative = gui_toolkit.packages.${system}.native;
 
     # Zig 0.17.0, the release the emulation's build asks for, pinned by SHA-256 as tools/ardoisetool/build.odin pins it
     # (nixpkgs 26.05 has no zig_0_17). Its archive is a static program: it runs as it is.
@@ -153,37 +133,34 @@
       inherit version;
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.difference ./. (lib.fileset.unions [(lib.fileset.maybeMissing ./build) (lib.fileset.maybeMissing ./ext/gui_toolkit)]);
+        fileset = lib.fileset.difference (lib.fileset.unions [
+          ./src
+          ./tools
+          ./assets
+          ./i18n
+          ./docs/configuration.md
+          ./LICENSE
+          ./README.md
+          ./CHANGELOG.md
+          ./THIRD-PARTY-NOTICES
+          ./odin.version
+        ]) (lib.fileset.maybeMissing ./src/md);
       };
-      # (the toolkit from its input, where the submodule goes; writable: its build writes the native library there)
+      # (the toolkit from its input, where the submodule goes; tk build_native reuses GT_NATIVE_PREBUILT directly)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
         cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
         chmod -R u+w $sourceRoot/ext/gui_toolkit
       '';
-      # the crates of the toolkit's native library (text), vendored: cargo makes no request
-      cargoDeps = pkgs.rustPlatform.importCargoLock {lockFile = "${gui_toolkit}/native/gt/Cargo.lock";};
 
-      nativeBuildInputs = [odin pkgs.cargo pkgs.rustc pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems];
+      GT_NATIVE_PREBUILT = gtNative;
+
+      nativeBuildInputs = [odin pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems];
       buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
       # what it opens with dlopen goes in its RUNPATH; the Vulkan driver is the system's
       runtimeDependencies = runtime;
       # Odin links a foreign library as -l:<absolute path> with -L/, which the purity check of the linker wrapper drops
       NIX_ENFORCE_PURITY = 0;
-
-      configurePhase = ''
-        runHook preConfigure
-        export HOME="$TMPDIR"
-        mkdir -p "$HOME/.cargo"
-        cat > "$HOME/.cargo/config.toml" <<EOF
-        [source.crates-io]
-        replace-with = "vendored-sources"
-        [source.vendored-sources]
-        directory = "$cargoDeps"
-        EOF
-        export CARGO_NET_OFFLINE=true
-        runHook postConfigure
-      '';
 
       buildPhase = ''
         runHook preBuild
@@ -240,6 +217,7 @@
   in {
     packages.${system} = {
       inherit ardoise odin zig libghosttyVt;
+      gt-native = gtNative;
       default = ardoise;
     };
     apps.${system}.default = {
@@ -253,13 +231,16 @@
     formatter.${system} = pkgs.alejandra;
 
     devShells.${system}.default = pkgs.mkShell {
-      # (cargo and rustc: the toolkit's native library; zig: the emulation's build, the same as ardoisetool fetches)
-      packages = [odin zig] ++ (with pkgs; [cargo curl rustc]) ++ preCommitCheck.enabledPackages;
+      # (zig: the emulation's build, the same as ardoisetool fetches; cargo: metadata only for ardoisetool notices --check;
+      # gt_native comes prebuilt from gui_toolkit)
+      packages = [odin zig pkgs.cargo pkgs.curl] ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       shellHook =
         preCommitCheck.shellHook
         + ''
+          export GT_NATIVE_PREBUILT=${gtNative}
           export LD_LIBRARY_PATH=${lib.makeLibraryPath runtime}
+          export XDG_DATA_DIRS="${pkgs.mesa}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
         '';
     };
   };

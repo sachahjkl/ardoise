@@ -3,8 +3,9 @@
 //   odin run tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoisetool -- <command>
 //   (build.sh and build.bat are its shortcuts for `build`)
 //
-// What it needs is on the path: git, odin, cargo (the toolkit's native library: text), tar; Zig is fetched pinned into
-// build/vt (libghostty-vt); gh for what is published; cwebp for the site. GT=<folder>: another checkout of gui_toolkit.
+// What it needs is on the path: git, odin, tar; tk build_native fetches the toolkit's prebuilt native library (cargo is
+// only needed for `notices` metadata or local native rebuilds); Zig is fetched pinned into build/vt (libghostty-vt);
+// gh for what is published; cwebp for the site. GT=<folder>: another checkout of gui_toolkit.
 package ardoisetool
 
 import changelog "gt:changelog"
@@ -55,12 +56,23 @@ LICENCE_TOOL :: toolbox.Licence_Tool{
 	paddle   = {name = "Ardoise User License", description = "A personal, perpetual licence of Ardoise, the terminal.", amounts = "supporter=1500", currency = "EUR"},
 }
 
-// What goes beside the program in a release's archive: the file, and its name there.
-@(rodata)
-RELEASE_FILES := [?][2]string{
-	{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
-	{"THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"},
-	{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+// What goes beside the program in a release's archive: the file, and its name there (on Windows, the Agility SDK
+// licence accompanies the embedded Direct3D 12 runtime).
+when ODIN_OS == .Windows {
+	@(rodata)
+	RELEASE_FILES := [?][2]string{
+		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{"THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"},
+		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+		{"ext/gui_toolkit/build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
+	}
+} else {
+	@(rodata)
+	RELEASE_FILES := [?][2]string{
+		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{"THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"},
+		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+	}
 }
 
 // ardoise's texts, from its code, into i18n/<language>.txt (the program embeds them).

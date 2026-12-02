@@ -1,16 +1,16 @@
 name: Odin on Linux
-description: Odin dev-2026-11a (pinned by SHA-256) on the PATH with wgpu-native's static library in its vendor folder, clang, the libraries the program links (fontconfig), and Mesa's software Vulkan for the tests' frames
+description: Odin dev-2026-11a (pinned by SHA-256) on the PATH, clang, lld, fontconfig, and Mesa's software Vulkan for the tests' frames
 
 runs:
   using: composite
   steps:
-    - name: clang, fontconfig, unzip
+    - name: clang, fontconfig, Mesa Vulkan
       shell: bash
       run: |
         # (a runner has sudo; a container runs as root without it)
         SUDO="$(command -v sudo || true)"
         $SUDO apt-get update -qq
-        $SUDO apt-get install -y -qq clang lld libfontconfig-dev unzip mesa-vulkan-drivers libvulkan1
+        $SUDO apt-get install -y -qq clang lld libfontconfig-dev mesa-vulkan-drivers libvulkan1
 
     # (the archive kept between runs, keyed by this file, which names the version: GitHub's release downloads may not answer for
     # an hour, a 504 at each try. Its SHA-256 is checked below, whether it came from the cache or the download)
@@ -41,10 +41,3 @@ runs:
         dir="$(dirname "$(find "$RUNNER_TEMP/odin" -maxdepth 3 -name odin -type f | head -1)")"
         echo "$dir" >> "$GITHUB_PATH"
         "$dir/odin" version
-
-    # (Odin's Linux archive has no wgpu-native: the toolkit's tools/tk fetches it, pinned by SHA-256)
-    - name: wgpu-native
-      shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}   # (tk fetches it through GitHub's API when the release download fails: more requests with it)
-      run: mkdir -p build && odin run ext/gui_toolkit/tools/tk -out:build/tk -- fetch_wgpu
