@@ -3,6 +3,11 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-03 06:36
+
+### Changed
+- **Native Vulkan and Direct3D 12, hover tooltips in settings, and smaller Linux binaries (`gui_toolkit` v0.375.0).** Rendering now uses native Vulkan on Linux and Direct3D 12 (with Vulkan fallback) on Windows instead of `wgpu-native`. Settings show each option's description in a 500 ms delayed hover tooltip on its name instead of an inline paragraph. Linux binaries are smaller via `-Wl,--gc-sections`, and builds reuse the toolkit's prebuilt `gt_native` archive.
+
 ## [0.7.0] - 2026-12-01 12:54
 
 ### Changed
@@ -68,6 +73,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.8.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.8.0
 [0.7.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.7.0
 [0.6.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.6.0
 [0.5.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.5.0
