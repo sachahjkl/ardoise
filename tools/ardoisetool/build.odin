@@ -59,7 +59,19 @@ build_options :: proc() -> toolbox.Build_Options {
 check_vt_binding :: proc(p: toolbox.Project) -> bool { return !os.exists(VT_HEADERS) || vt_gen_run(VT_HEADERS, true) }
 
 @(private = "file")
-prepare_vt :: proc(p: toolbox.Project) -> bool { return build_vt(false) }
+prepare_vt :: proc(p: toolbox.Project) -> bool {
+	if !build_vt(false) { return false }
+	// Windows: test executables live in build/ and need WARP 1.0.22 (Shader Model 6.9) beside them;
+	// tk fetch_d3d12 fetches it into <gt>/build/d3d10warp.dll (never shipped by package).
+	when ODIN_OS == .Windows {
+		src := fmt.tprintf("%s/build/d3d10warp.dll", toolbox.toolkit_dir(p))
+		dst := "build/d3d10warp.dll"
+		if os.exists(src) && !os.exists(dst) {
+			if os.copy_file(dst, src) != nil { fmt.eprintfln("prepare: cannot copy %s to %s", src, dst); return false }
+		}
+	}
+	return true
+}
 
 read_text :: proc(path: string) -> string {
 	data, err := os.read_entire_file(path, context.temp_allocator)
