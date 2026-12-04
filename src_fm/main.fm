@@ -1,0 +1,177 @@
+module ardoise
+
+// Pure-Formula Ardoise entrypoint supporting:
+//   - `--frames=N`: strictly headless 1280x720 render loop (zero OS windows)
+//   - `--seed=N`:   feeds N colored ANSI lines into the terminal and reports VT MB/s
+//   - `--bench`:    10,000-line ANSI VT throughput + 100 headless 1280x720 frames
+//   - default:      native X11/Win32 interactive multiplexer with live Linux PTYs
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:prefs_page"
+import "gt:render"
+import "gt:tasks"
+import "gt:ui"
+
+main :: proc() -> int {
+	arg_buf: [8192]u8
+	arg_arena := memory.arena_make(arg_buf[:])
+	args, _ := os.command_line_arguments(&arg_arena)
+
+	headless_frames := 0
+	seed_lines := 0
+	bench_mode := false
+	cfg_path := ""
+
+	if len(args) > 1 {
+		for a in args[1:] {
+			if a == "--bench" {
+				bench_mode = true
+			} else if strings.has_prefix(a, "--frames=") {
+				if v, ok := strings.parse_int(a[len("--frames="):]); ok && v > 0 {
+					headless_frames = int(v)
+				}
+			} else if strings.has_prefix(a, "--seed=") {
+				if v, ok := strings.parse_int(a[len("--seed="):]); ok && v > 0 {
+					seed_lines = int(v)
+				}
+			} else if strings.has_prefix(a, "--config=") {
+				cfg_path = a[len("--config="):]
+			}
+		}
+	}
+
+	if bench_mode {
+		if headless_frames <= 0 do headless_frames = 100
+		if seed_lines <= 0 do seed_lines = 10000
+	}
+	is_headless := headless_frames > 0
+
+	app_bytes, alloc_ok := os.memory_allocate(size_of(Ardoise_App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+
+	app := (^Ardoise_App)(raw_data(app_bytes))
+	ardoise_init(app, is_headless, cfg_path)
+	defer ardoise_destroy(app)
+
+	opts := host.Window_Options{
+		title    = "Ardoise",
+		size     = base.vec2(1280.0, 720.0),
+		headless = is_headless,
+		preset   = ui.Theme_Preset(app.prefs.preset_idx),
+	}
+	if !host.host_open(&app.main, &app.shared, opts, ardoise_build, rawptr(app)) do return 1
+
+	prefs_page.apply_to_ui(&app.prefs, app.main.state)
+	app.main.background = app.main.state.theme.background
+
+	// Seed colored ANSI output when requested via `--seed=N` or `--bench`.
+	vt_bytes := u64(0)
+	vt_ns := i64(0)
+	if seed_lines > 0 {
+		// Add a representative remote host and session so sidebar & tabs are rich.
+		if hidx, ok_h := sessions_add_host(&app.mgr, "studio", "studio.ts.net:2222", .Online); ok_h {
+			if s2, ok_s := sessions_create(&app.mgr, app.mgr.hosts[hidx].id, "build@studio", 120, 34, app.main.state.theme.dark); ok_s {
+				_, _ = sessions_seed_ansi(&app.mgr.sessions[s2], 64)
+			}
+		}
+		if active := sessions_active(&app.mgr); active != nil {
+			vt_bytes, vt_ns = sessions_seed_ansi(active, seed_lines)
+		}
+		ardoise_sync_tabs(app)
+		app.tree_dirty = true
+	}
+
+	if is_headless {
+		vp := base.rect(0.0, 0.0, 1280.0, 720.0)
+		// Warmup 2 frames to populate the font glyph atlas.
+		for _ in 0 ..< 2 {
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return 1
+		}
+
+		total_layout_ns := i64(0)
+		total_raster_ns := i64(0)
+		for _ in 0 ..< headless_frames {
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+
+			t0 := os.monotonic_nanoseconds()
+			render.draw_list_clear(&app.main.draw_list)
+			ui.begin_frame(app.main.state, vp, &app.main.win.events, 1.0 / 60.0, app.shared.font_sys, &app.main.draw_list)
+			ardoise_build(&app.main, base.vec2(1280.0, 720.0))
+			ui.end_frame(app.main.state)
+			t1 := os.monotonic_nanoseconds()
+
+			render.framebuffer_clear(&app.main.fb, app.main.background)
+			render.rasterize(&app.main.fb, &app.main.draw_list, app.shared.font_sys)
+			t2 := os.monotonic_nanoseconds()
+
+			l_ns := t1 - t0
+			r_ns := t2 - t1
+			total_layout_ns += l_ns
+			total_raster_ns += r_ns
+			prefs_page.frame_ring_push(&app.prefs.diagnostics, f32(l_ns) / 1000.0, f32(r_ns) / 1000.0)
+		}
+
+		checksum := render.framebuffer_checksum(&app.main.fb)
+		layout_us := f64(total_layout_ns) / (f64(headless_frames) * 1000.0)
+		raster_us := f64(total_raster_ns) / (f64(headless_frames) * 1000.0)
+		total_us := layout_us + raster_us
+		vt_mb_s := f64(0.0)
+		if vt_ns > 0 {
+			vt_mb_s = (f64(vt_bytes) / (1024.0 * 1024.0)) / (f64(vt_ns) / 1_000_000_000.0)
+		}
+
+		out_buf: [768]u8
+		out_arena := memory.arena_make(out_buf[:])
+		fmt_args := [9]format.Value{
+			format.value(headless_frames),
+			format.value(seed_lines),
+			format.value(vt_bytes),
+			format.value(vt_mb_s),
+			format.value(app.main.draw_list.count),
+			format.value(layout_us),
+			format.value(raster_us),
+			format.value(total_us),
+			format.value(checksum),
+		}
+		if line, ok := format.format_arena(
+			&out_arena,
+			"ardoise_fm: {0} headless frames (1280x720, seed={1} lines, {2} bytes, vt={3:.1f} MB/s)\n  draw_cmds={4}, layout+draw={5:.1f} us/frame, raster={6:.1f} us/frame, total={7:.1f} us/frame\n  checksum=0x{8:016x}\n",
+			fmt_args[:],
+		); ok {
+			_ = os.write_standard_output(line)
+		}
+		return 0
+	}
+
+	// Interactive mode: start worker pool and attach a live shell PTY to the initial session.
+	if tasks.pool_start(app.shared.pool, 4) {
+		app.shared.pool_started = true
+		shell_buf: [256]u8
+		shell_arena := memory.arena_make(shell_buf[:])
+		shell_prog := "/bin/sh"
+		if env_sh, ok_sh := os.environment_get(&shell_arena, "SHELL"); ok_sh && len(env_sh) > 0 {
+			shell_prog = env_sh
+		}
+		if app.mgr.session_count > 0 {
+			_ = sessions_spawn_pty(&app.mgr, 0, app.shared.pool, shell_prog, nil)
+		}
+	}
+
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		t0 := os.monotonic_nanoseconds()
+		if !host.host_frame(&app.main) do break
+		t1 := os.monotonic_nanoseconds()
+		prefs_page.frame_ring_push(&app.prefs.diagnostics, 0.0, f32(t1 - t0) / 1000.0)
+		host.hosts_wait(hosts[:], 16)
+	}
+	return 0
+}

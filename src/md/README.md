@@ -60,3 +60,5 @@ code has its shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's 
 - [infrastructure/pty.md](infrastructure/pty.md): the pseudo-terminal, Linux without a fork, Windows' ConPTY, the raw drain
 - [infrastructure/toolkit-pieces.md](infrastructure/toolkit-pieces.md): the packages built here for the toolkit, their APIs,
   what moves, what Tower changes
+- [infrastructure/formula-port.md](infrastructure/formula-port.md): the standalone pure-Formula Ardoise implementation,
+  VT100/ANSI emulator, non-blocking Linux PTY, and headless benchmarks

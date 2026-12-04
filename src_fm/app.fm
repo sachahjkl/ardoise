@@ -1,0 +1,1094 @@
+module ardoise
+
+// Pure-Formula Ardoise desktop UI built over `gt:ui`, `gt:render`, `gt:host`,
+// `gt:prefs_page`, `gt:config`, `gt:shortcuts`, and `gt:tasks`. Zero globals:
+// every state lives inside `Ardoise_App` (heap-allocated by the caller).
+
+import "formula:format"
+import "formula:memory"
+import "formula:strings"
+import "gt:base"
+import "gt:config"
+import "gt:font"
+import "gt:host"
+import "gt:prefs_page"
+import "gt:render"
+import "gt:shortcuts"
+import "gt:tasks"
+import "gt:ui"
+
+MAX_TREE_ROWS    :: MAX_HOSTS + MAX_SESSIONS
+MAX_FIND_MATCHES :: 256
+MAX_PALETTE_CMDS :: 10
+
+Cursor_Style :: enum u8 {
+	Block = 0,
+	Beam  = 1,
+}
+
+Tree_Row_Kind :: enum u8 {
+	Host    = 0,
+	Session = 1,
+}
+
+Ardoise_App :: struct {
+	shared:             host.Shared,
+	main:               host.Host,
+	mgr:                Session_Manager,
+	headless:           bool,
+
+	// Layout splits.
+	sidebar_split:      ui.Dock_Split,
+	pane_split:         ui.Dock_Split,
+
+	// Sidebar tree view (rebuilt only when `tree_dirty` is true).
+	tree_rows:          [MAX_TREE_ROWS]ui.Tree_Row,
+	tree_parents:       [MAX_TREE_ROWS]int,
+	tree_ends:          [MAX_TREE_ROWS]int,
+	tree_idx:           ui.Tree_Index,
+	tree_count:         int,
+	tree_row_kind:      [MAX_TREE_ROWS]Tree_Row_Kind,
+	tree_row_target:    [MAX_TREE_ROWS]int, // host_idx or session_idx
+	tree_label_storage: [MAX_TREE_ROWS * 96]u8,
+	tree_selected:      int,
+	tree_dirty:         bool,
+
+	// Center workspace tabs (mapped to session indices).
+	tabs:               [MAX_SESSIONS]ui.Pane_Tab,
+	tab_sessions:       [MAX_SESSIONS]u32, // session IDs in tab order
+	tab_count:          int,
+	tabs_state:         ui.Pane_Tabs_State,
+	active_tab:         int,
+
+	// Find-in-scrollback bar (Ctrl+F).
+	find_open:          bool,
+	find_edit:          ui.Line_Edit,
+	find_matches:       [MAX_FIND_MATCHES]Vt_Search_Match,
+	find_count:         int,
+	find_current:       int,
+	find_last_serial:   u64,
+	find_dirty:         bool,
+
+	// Modals & overlays.
+	add_host_open:      bool,
+	add_host_name:      ui.Line_Edit,
+	add_host_addr:      ui.Line_Edit,
+	settings_open:      bool,
+	prefs:              prefs_page.State,
+	cfg:                config.Store,
+	reg:                shortcuts.Registry,
+	cfg_path_buf:       [512]u8,
+	cfg_path_len:       int,
+	save_job:           config.Async_Save_Job,
+
+	palette:            ui.Command_Palette,
+	palette_items:      [MAX_PALETTE_CMDS]ui.Command_Item,
+	toasts:             ui.Toast_Host,
+
+	// Terminal view preferences & cached rects for interaction/testing.
+	cursor_style:       Cursor_Style,
+	term_rect:          base.Rect,
+	btn_new_sess_rect:  base.Rect,
+	btn_add_host_rect:  base.Rect,
+	btn_settings_rect:         base.Rect,
+	btn_split_rect:            base.Rect,
+	btn_find_rect:             base.Rect,
+	btn_add_host_confirm_rect: base.Rect,
+	draw_runs_emitted:         int,
+}
+
+ardoise_init :: proc(app: ^Ardoise_App, headless: bool = false, cfg_path: string = "") {
+	if app == nil do return
+	app^ = Ardoise_App{
+		headless      = headless,
+		sidebar_split = ui.dock_split_make(true, 0.21, 0.14, 0.38),
+		pane_split    = ui.dock_split_make(true, 0.50, 0.20, 0.80),
+		tree_selected = 1,
+		tree_dirty    = true,
+		cursor_style  = .Block,
+	}
+	if len(cfg_path) > 0 {
+		app.cfg_path_len = copy_fixed(app.cfg_path_buf[:], cfg_path)
+	}
+
+	sessions_init(&app.mgr)
+	ui.pane_tabs_state_init(&app.tabs_state)
+
+	// Preferences + persistent config store.
+	prefs_page.state_init(&app.prefs, .Dark)
+	config.store_init(&app.cfg)
+	prefs_page.register_config_defaults(&app.cfg)
+	_ = config.define_int(&app.cfg, "hosts.remote_count", 0)
+	_ = config.define_int(&app.cfg, "terminal.cursor_style", 0)
+
+	// Load persisted config if provided (done once at startup before event loop).
+	if app.cfg_path_len > 0 {
+		load_buf: [65536]u8
+		la := memory.arena_make(load_buf[:])
+		cpath := transmute(string)(app.cfg_path_buf[:app.cfg_path_len])
+		if config.load_file(&app.cfg, &la, cpath) {
+			prefs_page.load_from_config(&app.prefs, &app.cfg)
+			cs := config.get_int(&app.cfg, "terminal.cursor_style", 0)
+			app.cursor_style = .Beam if cs == 1 else .Block
+			sessions_load_hosts_from_config(&app.mgr, &app.cfg)
+		}
+	}
+
+	// Register conflict-free keyboard shortcuts.
+	shortcuts.registry_init(&app.reg)
+	_ = shortcuts.registry_register(&app.reg, "pal.open", "Open Command Palette", "Ctrl+K", .Global, "Navigation")
+	_ = shortcuts.registry_register(&app.reg, "term.find", "Find in Scrollback", "Ctrl+F", .Window, "Terminal")
+	_ = shortcuts.registry_register(&app.reg, "sess.new", "New Local Session", "Ctrl+T", .Global, "Sessions")
+	_ = shortcuts.registry_register(&app.reg, "sess.close", "Close Active Session", "Ctrl+W", .Window, "Sessions")
+	_ = shortcuts.registry_register(&app.reg, "host.add", "Add Remote Computer", "Ctrl+Shift+A", .Global, "Hosts")
+	_ = shortcuts.registry_register(&app.reg, "pane.split", "Toggle Split Pane", "Ctrl+\\", .Window, "Layout")
+	_ = shortcuts.registry_register(&app.reg, "prefs.open", "Open Settings", "Ctrl+,", .Global, "Preferences")
+	_ = shortcuts.registry_register(&app.reg, "sess.prev", "Previous Session", "Alt+Left", .Window, "Navigation")
+	_ = shortcuts.registry_register(&app.reg, "sess.next", "Next Session", "Alt+Right", .Window, "Navigation")
+
+	app.palette_items = [MAX_PALETTE_CMDS]ui.Command_Item{
+		{id = "sess.new", label = "New Session on This Computer", shortcut = "Ctrl+T"},
+		{id = "host.add", label = "Add Remote Computer...", shortcut = "Ctrl+Shift+A"},
+		{id = "pane.split", label = "Toggle Split Terminal Pane", shortcut = "Ctrl+\\"},
+		{id = "term.find", label = "Find in Scrollback", shortcut = "Ctrl+F"},
+		{id = "term.clear", label = "Clear Scrollback Buffer", shortcut = ""},
+		{id = "term.cursor", label = "Toggle Block / Beam Cursor", shortcut = ""},
+		{id = "sess.next", label = "Next Terminal Session", shortcut = "Alt+Right"},
+		{id = "sess.prev", label = "Previous Terminal Session", shortcut = "Alt+Left"},
+		{id = "prefs.open", label = "Open Preferences & Keybindings", shortcut = "Ctrl+,"},
+		{id = "theme.cycle", label = "Cycle Theme Preset", shortcut = ""},
+	}
+
+	// Ensure a default local session exists immediately.
+	dark := app.prefs.preset_idx == 0 || app.prefs.preset_idx == 2
+	idx, ok := sessions_create(&app.mgr, app.mgr.hosts[0].id, "local-1", 110, 32, dark)
+	if ok {
+		vt_feed_string(&app.mgr.sessions[idx].vt, "\x1b[1;36mArdoise\x1b[0m \x1b[38;5;244m— pure-Formula terminal multiplexer\x1b[0m\r\n")
+		vt_feed_string(&app.mgr.sessions[idx].vt, "\x1b[32mready\x1b[0m \x1b[2m(Ctrl+K palette · Ctrl+F find · Ctrl+T new session · Ctrl+\\ split)\x1b[0m\r\n")
+		ardoise_sync_tabs(app)
+	}
+	app.tree_dirty = true
+	ui.toast_push(&app.toasts, "Ardoise ready (pure Formula)", .Success, 3.0)
+}
+
+ardoise_destroy :: proc(app: ^Ardoise_App) {
+	if app == nil do return
+	if app.shared.pool != nil {
+		_ = tasks.pool_cancel_and_wait(app.shared.pool, 1)
+	}
+	sessions_destroy(&app.mgr, app.shared.pool)
+	host.host_close(&app.main)
+	host.shared_destroy(&app.shared)
+}
+
+@(private)
+ardoise_trigger_async_save :: proc(app: ^Ardoise_App) {
+	if app == nil || app.cfg_path_len <= 0 do return
+	sessions_save_hosts_to_config(&app.mgr, &app.cfg)
+	prefs_page.sync_to_config(&app.prefs, &app.cfg)
+	_ = config.set_int(&app.cfg, "terminal.cursor_style", i64(app.cursor_style))
+	cpath := transmute(string)(app.cfg_path_buf[:app.cfg_path_len])
+	if app.shared.pool != nil && app.shared.pool_started {
+		_ = config.save_async(app.shared.pool, 1, &app.cfg, cpath, &app.save_job)
+	} else if app.shared.pool != nil {
+		_ = config.save_async(app.shared.pool, 1, &app.cfg, cpath, &app.save_job)
+		_ = tasks.pool_step_inline(app.shared.pool)
+	}
+}
+
+@(private)
+ardoise_find_session_by_id :: proc "contextless" (mgr: ^Session_Manager, sid: u32) -> int {
+	for i in 0 ..< mgr.session_count {
+		if mgr.sessions[i].id == sid do return i
+	}
+	return -1
+}
+
+// Reconciles the tab bar list with `app.mgr.sessions` while preserving user tab order.
+ardoise_sync_tabs :: proc "contextless" (app: ^Ardoise_App) {
+	if app == nil do return
+	// Keep existing tab IDs that still exist in Session_Manager.
+	kept := 0
+	for i in 0 ..< app.tab_count {
+		sid := app.tab_sessions[i]
+		if ardoise_find_session_by_id(&app.mgr, sid) >= 0 {
+			app.tab_sessions[kept] = sid
+			kept += 1
+		}
+	}
+	// Append any newly created sessions.
+	for i in 0 ..< app.mgr.session_count {
+		sid := app.mgr.sessions[i].id
+		found := false
+		for k in 0 ..< kept {
+			if app.tab_sessions[k] == sid {
+				found = true
+				break
+			}
+		}
+		if !found && kept < MAX_SESSIONS {
+			app.tab_sessions[kept] = sid
+			kept += 1
+		}
+	}
+	app.tab_count = kept
+
+	// Populate ui.Pane_Tab descriptors and sync active_tab.
+	active_sid := u32(0)
+	if active_s := sessions_active(&app.mgr); active_s != nil {
+		active_sid = active_s.id
+	}
+	for i in 0 ..< app.tab_count {
+		sidx := ardoise_find_session_by_id(&app.mgr, app.tab_sessions[i])
+		if sidx < 0 do continue
+		sess := &app.mgr.sessions[sidx]
+		app.tabs[i] = ui.Pane_Tab{
+			id       = u64(sess.id),
+			title    = session_title(sess),
+			closable = app.tab_count > 1,
+			dirty    = sess.dirty,
+		}
+		if sess.id == active_sid {
+			app.active_tab = i
+		}
+	}
+}
+
+// Rebuilds the sidebar `gt:ui.tree_view` flat row list and O(depth) index.
+// Runs ONLY when hosts or sessions change (never per frame).
+ardoise_rebuild_tree :: proc "contextless" (app: ^Ardoise_App) {
+	if app == nil do return
+	row_n := 0
+
+	for hi in 0 ..< app.mgr.host_count {
+		if row_n >= MAX_TREE_ROWS do break
+		h := &app.mgr.hosts[hi]
+
+		// Count sessions under this host.
+		child_n := 0
+		for si in 0 ..< app.mgr.session_count {
+			if app.mgr.sessions[si].host_id == h.id do child_n += 1
+		}
+
+		// Format host label with concise status tag.
+		slot := app.tree_label_storage[row_n * 96 : (row_n + 1) * 96]
+		ha := memory.arena_make(slot)
+		tag := "[ok]" if h.status == .Online else ("[..]" if h.status == .Connecting else "[off]")
+		hargs := [2]format.Value{format.value(host_name(h)), format.value(tag)}
+		lbl, ok_l := format.format_arena(&ha, "{0} {1}", hargs[:])
+		if !ok_l do lbl = host_name(h)
+
+		app.tree_rows[row_n] = ui.Tree_Row{
+			id           = u64(h.id) | (u64(1) << 32),
+			label        = lbl,
+			depth        = 0,
+			has_children = child_n > 0,
+			expanded     = h.expanded,
+		}
+		app.tree_row_kind[row_n] = .Host
+		app.tree_row_target[row_n] = hi
+		row_n += 1
+
+		if !h.expanded do continue
+
+		for si in 0 ..< app.mgr.session_count {
+			if row_n >= MAX_TREE_ROWS do break
+			sess := &app.mgr.sessions[si]
+			if sess.host_id != h.id do continue
+
+			sslot := app.tree_label_storage[row_n * 96 : (row_n + 1) * 96]
+			sa := memory.arena_make(sslot)
+			stag := "" if sess.status == .Running else (" [exit]" if sess.status == .Exited else " [off]")
+			sargs := [2]format.Value{format.value(session_title(sess)), format.value(stag)}
+			slbl, ok_sl := format.format_arena(&sa, "{0}{1}", sargs[:])
+			if !ok_sl do slbl = session_title(sess)
+
+			app.tree_rows[row_n] = ui.Tree_Row{
+				id           = u64(sess.id),
+				label        = slbl,
+				depth        = 1,
+				has_children = false,
+				expanded     = false,
+			}
+			app.tree_row_kind[row_n] = .Session
+			app.tree_row_target[row_n] = si
+			if si == app.mgr.active_session_idx {
+				app.tree_selected = row_n
+			}
+			row_n += 1
+		}
+	}
+
+	app.tree_count = row_n
+	app.tree_idx = ui.tree_index_build(app.tree_rows[:row_n], app.tree_parents[:row_n], app.tree_ends[:row_n])
+	app.tree_dirty = false
+}
+
+@(private)
+ardoise_update_find :: proc "contextless" (app: ^Ardoise_App, sess: ^Term_Session) {
+	if app == nil || sess == nil {
+		if app != nil do app.find_count = 0
+		return
+	}
+	if !app.find_dirty && app.find_last_serial == sess.vt.dirty_serial do return
+	q := ui.line_edit_string(&app.find_edit)
+	app.find_count = vt_search(&sess.vt, q, app.find_matches[:])
+	if app.find_count > MAX_FIND_MATCHES do app.find_count = MAX_FIND_MATCHES
+	if app.find_current >= app.find_count do app.find_current = 0
+	if app.find_current < 0 do app.find_current = 0
+	app.find_last_serial = sess.vt.dirty_serial
+	app.find_dirty = false
+}
+
+@(private)
+ardoise_scroll_to_match :: proc "contextless" (sess: ^Term_Session, m: Vt_Search_Match) {
+	if sess == nil do return
+	total := vt_total_lines(&sess.vt)
+	if total <= sess.vt.rows {
+		sess.scroll_offset = 0
+		return
+	}
+	// Put matched line near the upper third of the visible terminal viewport.
+	desired_top := m.line_index - (sess.vt.rows / 3)
+	max_top := total - sess.vt.rows
+	if desired_top < 0 do desired_top = 0
+	if desired_top > max_top do desired_top = max_top
+	sess.scroll_offset = max_top - desired_top
+}
+
+@(private)
+ardoise_new_local_session :: proc(app: ^Ardoise_App) {
+	if app == nil do return
+	dark := app.main.state == nil || app.main.state.theme.dark
+	idx, ok := sessions_create(&app.mgr, app.mgr.hosts[0].id, "", 110, 32, dark)
+	if !ok {
+		ui.toast_push(&app.toasts, "Maximum session limit reached", .Warn, 2.5)
+		return
+	}
+	sessions_select(&app.mgr, idx)
+	if !app.headless && app.shared.pool != nil && app.shared.pool_started {
+		_ = sessions_spawn_pty(&app.mgr, idx, app.shared.pool, "/bin/sh", nil)
+	} else {
+		vt_feed_string(&app.mgr.sessions[idx].vt, "\x1b[32m$\x1b[0m session ready\r\n")
+	}
+	ardoise_sync_tabs(app)
+	app.tree_dirty = true
+	ui.toast_push(&app.toasts, "Opened new local session", .Info, 2.0)
+}
+
+@(private)
+ardoise_toggle_split :: proc(app: ^Ardoise_App) {
+	if app == nil do return
+	if app.mgr.split_enabled {
+		app.mgr.split_enabled = false
+		ui.toast_push(&app.toasts, "Single pane mode", .Info, 1.8)
+		return
+	}
+	if app.mgr.session_count < 2 {
+		ardoise_new_local_session(app)
+	}
+	if app.mgr.session_count >= 2 {
+		other := (app.mgr.active_session_idx + 1) % app.mgr.session_count
+		app.mgr.split_session_idx = other
+		app.mgr.split_enabled = true
+		ui.toast_push(&app.toasts, "Split pane enabled", .Info, 1.8)
+	}
+}
+
+@(private)
+ardoise_execute_command :: proc(app: ^Ardoise_App, cmd_id: string) {
+	if app == nil do return
+	if cmd_id == "pal.open" {
+		app.add_host_open = false
+		app.settings_open = false
+		app.palette.open = !app.palette.open
+		if app.palette.open {
+			ui.line_edit_clear(&app.palette.query)
+			app.palette.selected = 0
+		}
+	} else if cmd_id == "sess.new" {
+		ardoise_new_local_session(app)
+	} else if cmd_id == "sess.close" {
+		if app.mgr.session_count > 1 && app.mgr.active_session_idx >= 0 {
+			_ = sessions_close(&app.mgr, app.mgr.active_session_idx, app.shared.pool)
+			ardoise_sync_tabs(app)
+			app.tree_dirty = true
+			ui.toast_push(&app.toasts, "Closed session", .Info, 2.0)
+		}
+	} else if cmd_id == "host.add" {
+		app.palette.open = false
+		app.settings_open = false
+		app.add_host_open = true
+		ui.line_edit_clear(&app.add_host_name)
+		ui.line_edit_clear(&app.add_host_addr)
+	} else if cmd_id == "pane.split" {
+		ardoise_toggle_split(app)
+	} else if cmd_id == "term.find" {
+		app.find_open = !app.find_open
+		app.find_dirty = true
+	} else if cmd_id == "term.clear" {
+		if sess := sessions_active(&app.mgr); sess != nil {
+			vt_clear_scrollback(&sess.vt)
+			sess.scroll_offset = 0
+			app.find_dirty = true
+			ui.toast_push(&app.toasts, "Cleared scrollback", .Info, 1.8)
+		}
+	} else if cmd_id == "term.cursor" {
+		app.cursor_style = .Beam if app.cursor_style == .Block else .Block
+		ardoise_trigger_async_save(app)
+		ui.toast_push(&app.toasts, "Switched cursor style", .Info, 1.8)
+	} else if cmd_id == "prefs.open" {
+		app.palette.open = false
+		app.add_host_open = false
+		app.settings_open = !app.settings_open
+	} else if cmd_id == "sess.next" {
+		if app.mgr.session_count > 1 {
+			next_i := (app.mgr.active_session_idx + 1) % app.mgr.session_count
+			sessions_select(&app.mgr, next_i)
+			ardoise_sync_tabs(app)
+			app.tree_dirty = true
+		}
+	} else if cmd_id == "sess.prev" {
+		if app.mgr.session_count > 1 {
+			prev_i := (app.mgr.active_session_idx - 1 + app.mgr.session_count) % app.mgr.session_count
+			sessions_select(&app.mgr, prev_i)
+			ardoise_sync_tabs(app)
+			app.tree_dirty = true
+		}
+	} else if cmd_id == "theme.cycle" {
+		app.prefs.preset_idx = (app.prefs.preset_idx + 1) % 4
+		if app.main.state != nil {
+			prefs_page.apply_to_ui(&app.prefs, app.main.state)
+			app.main.background = app.main.state.theme.background
+			sessions_apply_theme(&app.mgr, app.main.state.theme.dark)
+		}
+		ardoise_trigger_async_save(app)
+		ui.toast_push(&app.toasts, "Switched theme preset", .Info, 2.0)
+	}
+}
+
+// Encodes terminal key events to VT byte sequences and sends them to the active
+// PTY (or local VT grid in headless/disconnected mode).
+@(private)
+ardoise_forward_terminal_keys :: proc(app: ^Ardoise_App, s: ^ui.State) {
+	if app == nil || s == nil do return
+	if app.palette.open || app.add_host_open || app.settings_open || app.find_open do return
+	sess := sessions_active(&app.mgr)
+	if sess == nil do return
+
+	for i in 0 ..< s.key_count {
+		ev := s.key_events[i]
+		// Skip keys already matched as global/window shortcuts.
+		if ev.kind == .Key_Down {
+			_, _, matched := shortcuts.registry_match_event(&app.reg, ev, .Window)
+			if matched do continue
+		}
+
+		out_buf: [16]u8
+		out_len := 0
+
+		if ev.kind == .Text_Input && ev.codepoint >= 32 {
+			enc, w := strings.utf8_encode(ev.codepoint)
+			if w > 0 {
+				for k in 0 ..< w do out_buf[k] = enc[k]
+				out_len = w
+			}
+		} else if ev.kind == .Key_Down {
+			if ev.modifiers.ctrl && ev.key == .C {
+				out_buf[0] = 0x03
+				out_len = 1
+			} else if ev.modifiers.ctrl && ev.key == .D {
+				out_buf[0] = 0x04
+				out_len = 1
+			} else {
+				switch ev.key {
+				case .Enter:     out_buf[0] = '\r'; out_len = 1
+				case .Backspace: out_buf[0] = 0x7F; out_len = 1
+				case .Tab:       out_buf[0] = '\t'; out_len = 1
+				case .Escape:    out_buf[0] = 0x1B; out_len = 1
+				case .Up:        out_buf[0] = 0x1B; out_buf[1] = '['; out_buf[2] = 'A'; out_len = 3
+				case .Down:      out_buf[0] = 0x1B; out_buf[1] = '['; out_buf[2] = 'B'; out_len = 3
+				case .Right:     out_buf[0] = 0x1B; out_buf[1] = '['; out_buf[2] = 'C'; out_len = 3
+				case .Left:      out_buf[0] = 0x1B; out_buf[1] = '['; out_buf[2] = 'D'; out_len = 3
+				case .Home:      out_buf[0] = 0x1B; out_buf[1] = '['; out_buf[2] = 'H'; out_len = 3
+				case .End:       out_buf[0] = 0x1B; out_buf[1] = '['; out_buf[2] = 'F'; out_len = 3
+				case .Page_Up:
+					sess.scroll_offset += sess.vt.rows / 2
+					if sess.scroll_offset > sess.vt.sb_count do sess.scroll_offset = sess.vt.sb_count
+				case .Page_Down:
+					sess.scroll_offset -= sess.vt.rows / 2
+					if sess.scroll_offset < 0 do sess.scroll_offset = 0
+				case:
+				}
+			}
+		}
+
+		if out_len > 0 {
+			sess.scroll_offset = 0
+			if sess.pty != nil && sess.pty.active {
+				_ = pty_write(sess.pty, out_buf[:out_len])
+			} else {
+				// Synthetic echo when no live PTY is attached (e.g. headless mode).
+				if out_buf[0] == '\r' {
+					vt_feed_string(&sess.vt, "\r\n")
+				} else {
+					vt_feed(&sess.vt, out_buf[:out_len])
+				}
+			}
+		}
+	}
+}
+
+@(private)
+color_equal :: proc "contextless" (a: base.Color, b: base.Color) -> bool {
+	return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a
+}
+
+// Fast coalesced cell-grid terminal renderer directly via `gt:render`.
+// Coalesces consecutive cells with matching background into single `Fill_Rect`
+// spans and consecutive glyphs with matching foreground into single `Text_Run`
+// spans to minimize draw calls and rasterization time at 1280x720.
+@(private)
+render_terminal_pane :: proc(
+	app:         ^Ardoise_App,
+	s:           ^ui.State,
+	sess:        ^Term_Session,
+	pane_rect:   base.Rect,
+	is_focused:  bool,
+) {
+	if app == nil || s == nil || s.draw_list == nil || sess == nil do return
+	if base.rect_is_empty(pane_rect) do return
+
+	term_bg := base.color_hex_rgb(0x0C0C0C) if s.theme.dark else base.color_hex_rgb(0xF8F8F8)
+	term_fg := base.color_hex_rgb(0xDCDCDC) if s.theme.dark else base.color_hex_rgb(0x1A1A1A)
+	cursor_col := base.color_hex_rgb(0xD8D8D8) if s.theme.dark else base.color_hex_rgb(0x242424)
+	match_bg := base.color_hex_rgb(0x5C4814) if s.theme.dark else base.color_hex_rgb(0xFDE68A)
+	match_cur_bg := base.color_hex_rgb(0xC98A1A) if s.theme.dark else base.color_hex_rgb(0xF59E0B)
+
+	// Single pane ground + focus border.
+	render.draw_fill_rect(s.draw_list, pane_rect, term_bg)
+	border_c := s.theme.accent if is_focused else s.theme.border
+	render.draw_border_rect(s.draw_list, pane_rect, 2.0, 1.0, border_c)
+
+	pad := f32(6.0)
+	sb_w := f32(8.0)
+	inner := base.Rect{
+		x      = pane_rect.x + pad,
+		y      = pane_rect.y + pad,
+		width  = pane_rect.width - pad * 2.0 - sb_w,
+		height = pane_rect.height - pad * 2.0,
+	}
+	if base.rect_is_empty(inner) do return
+
+	term_fs := ui.font_size(s)
+	cell_w, _ := font.font_measure_text(s.font_sys, "M", term_fs)
+	if cell_w < 6.0 do cell_w = 6.0
+	cell_h := font.font_line_height(s.font_sys, term_fs)
+	if cell_h < 10.0 do cell_h = 10.0
+
+	fit_cols := int(inner.width / cell_w)
+	fit_rows := int(inner.height / cell_h)
+	if fit_cols < 20 do fit_cols = 20
+	if fit_cols > VT_MAX_COLS do fit_cols = VT_MAX_COLS
+	if fit_rows < 4 do fit_rows = 4
+	if fit_rows > VT_MAX_ROWS do fit_rows = VT_MAX_ROWS
+
+	if fit_cols != sess.vt.cols || fit_rows != sess.vt.rows {
+		vt_resize(&sess.vt, fit_cols, fit_rows)
+		if sess.pty != nil && sess.pty.active {
+			pty_resize(sess.pty, fit_cols, fit_rows)
+		}
+	}
+
+	// Mouse wheel scrolls through the 4,096-line scrollback ring.
+	if base.rect_contains(pane_rect, s.mouse_pos) && s.wheel_delta.y != 0.0 && !sess.vt.in_alt_screen {
+		sess.scroll_offset += int(s.wheel_delta.y * 3.0)
+		s.want_redraw = true
+	}
+	max_scroll := 0 if sess.vt.in_alt_screen else sess.vt.sb_count
+	if sess.scroll_offset < 0 do sess.scroll_offset = 0
+	if sess.scroll_offset > max_scroll do sess.scroll_offset = max_scroll
+
+	total_lines := vt_total_lines(&sess.vt)
+	top_line := total_lines - sess.vt.rows - sess.scroll_offset
+	if top_line < 0 do top_line = 0
+
+	render.draw_clip_push(s.draw_list, inner)
+
+	run_buf: [VT_MAX_COLS * 4]u8
+	vis_rows := sess.vt.rows
+	if top_line + vis_rows > total_lines do vis_rows = total_lines - top_line
+
+	for r in 0 ..< vis_rows {
+		line_idx := top_line + r
+		cells := vt_line_cells(&sess.vt, line_idx)
+		if len(cells) == 0 do continue
+		ry := inner.y + f32(r) * cell_h
+		cols_n := len(cells)
+
+		// Pass 1: Coalesced background runs (only for non-default backgrounds).
+		c := 0
+		for c < cols_n {
+			_, bg, is_def := vt_resolve_cell_colors(cells[c], term_fg, term_bg)
+			if is_def {
+				c += 1
+				continue
+			}
+			start_c := c
+			c += 1
+			for c < cols_n {
+				_, bg2, is_def2 := vt_resolve_cell_colors(cells[c], term_fg, term_bg)
+				if is_def2 || !color_equal(bg2, bg) do break
+				c += 1
+			}
+			bg_rect := base.Rect{
+				x      = inner.x + f32(start_c) * cell_w,
+				y      = ry,
+				width  = f32(c - start_c) * cell_w,
+				height = cell_h,
+			}
+			render.draw_fill_rect(s.draw_list, bg_rect, bg)
+			app.draw_runs_emitted += 1
+		}
+
+		// Highlight find-in-scrollback matches on this logical line.
+		if app.find_open && app.find_count > 0 && is_focused {
+			for mi in 0 ..< app.find_count {
+				m := app.find_matches[mi]
+				if m.line_index != line_idx do continue
+				hl := match_cur_bg if mi == app.find_current else match_bg
+				mr := base.Rect{
+					x      = inner.x + f32(m.col) * cell_w,
+					y      = ry,
+					width  = f32(m.length) * cell_w,
+					height = cell_h,
+				}
+				render.draw_fill_rect(s.draw_list, mr, hl)
+			}
+		}
+
+		// Pass 2: Coalesced foreground text runs + underline/strike decorations.
+		// Trim trailing blanks first so sparse lines exit early.
+		last_vis := cols_n - 1
+		for last_vis >= 0 {
+			cp := cells[last_vis].codepoint
+			if cp != 0 && cp != ' ' do break
+			last_vis -= 1
+		}
+		if last_vis < 0 do continue
+
+		c = 0
+		for c <= last_vis {
+			cp0 := cells[c].codepoint
+			if cp0 == 0 || cp0 == ' ' {
+				c += 1
+				continue
+			}
+			fg0, _, _ := vt_resolve_cell_colors(cells[c], term_fg, term_bg)
+			ul0 := (cells[c].attrs & VT_ATTR_UNDERLINE) != 0
+			st0 := (cells[c].attrs & VT_ATTR_STRIKE) != 0
+			start_c := c
+			out_pos := 0
+
+			for c <= last_vis {
+				cell := cells[c]
+				cp := cell.codepoint
+				if cp == 0 do cp = ' '
+				// Allow interior single spaces inside a run to keep draw commands minimal.
+				if cp == ' ' {
+					if c + 1 <= last_vis && cells[c + 1].codepoint != 0 && cells[c + 1].codepoint != ' ' {
+						fg_next, _, _ := vt_resolve_cell_colors(cells[c + 1], term_fg, term_bg)
+						if color_equal(fg_next, fg0) && ((cells[c + 1].attrs & VT_ATTR_UNDERLINE) != 0) == ul0 {
+							if out_pos < len(run_buf) {
+								run_buf[out_pos] = ' '
+								out_pos += 1
+								c += 1
+								continue
+							}
+						}
+					}
+					break
+				}
+				fg_c, _, _ := vt_resolve_cell_colors(cell, term_fg, term_bg)
+				if !color_equal(fg_c, fg0) || ((cell.attrs & VT_ATTR_UNDERLINE) != 0) != ul0 || ((cell.attrs & VT_ATTR_STRIKE) != 0) != st0 {
+					break
+				}
+				if cp < 0x80 {
+					if out_pos >= len(run_buf) do break
+					run_buf[out_pos] = u8(cp)
+					out_pos += 1
+				} else {
+					enc, w := strings.utf8_encode(cp)
+					if out_pos + w > len(run_buf) do break
+					for k in 0 ..< w do run_buf[out_pos + k] = enc[k]
+					out_pos += w
+				}
+				c += 1
+			}
+
+			if out_pos > 0 {
+				rx := inner.x + f32(start_c) * cell_w
+				render.draw_text(s.draw_list, rx, ry, transmute(string)(run_buf[:out_pos]), term_fs, fg0)
+				app.draw_runs_emitted += 1
+				span_w := f32(c - start_c) * cell_w
+				if ul0 {
+					render.draw_fill_rect(s.draw_list, base.Rect{x = rx, y = ry + cell_h - 1.5, width = span_w, height = 1.0}, fg0)
+				}
+				if st0 {
+					render.draw_fill_rect(s.draw_list, base.Rect{x = rx, y = ry + cell_h * 0.5, width = span_w, height = 1.0}, fg0)
+				}
+			}
+		}
+	}
+
+	// Cursor rendering when viewing the live bottom screen.
+	if sess.scroll_offset == 0 && sess.vt.cursor_visible && sess.vt.cursor_row < vis_rows && sess.vt.cursor_col < sess.vt.cols {
+		cx := inner.x + f32(sess.vt.cursor_col) * cell_w
+		cy := inner.y + f32(sess.vt.cursor_row) * cell_h
+		if app.cursor_style == .Block {
+			cur_r := base.Rect{x = cx, y = cy, width = cell_w, height = cell_h}
+			if is_focused {
+				render.draw_fill_rect(s.draw_list, cur_r, cursor_col)
+			} else {
+				render.draw_border_rect(s.draw_list, cur_r, 0.0, 1.0, cursor_col)
+			}
+		} else {
+			render.draw_fill_rect(s.draw_list, base.Rect{x = cx, y = cy, width = 2.0, height = cell_h}, cursor_col)
+		}
+	}
+
+	render.draw_clip_pop(s.draw_list)
+
+	// Scrollback scrollbar thumb on the right margin.
+	if max_scroll > 0 && inner.height > 20.0 {
+		track_x := pane_rect.x + pane_rect.width - sb_w + 1.0
+		track_y := pane_rect.y + 4.0
+		track_h := pane_rect.height - 8.0
+		thumb_h := track_h * (f32(sess.vt.rows) / f32(total_lines))
+		if thumb_h < 22.0 do thumb_h = 22.0
+		if thumb_h > track_h do thumb_h = track_h
+		frac := f32(max_scroll - sess.scroll_offset) / f32(max_scroll)
+		thumb_y := track_y + (track_h - thumb_h) * frac
+		render.draw_rounded_rect(s.draw_list, base.Rect{x = track_x, y = thumb_y, width = 5.0, height = thumb_h}, 2.5, s.theme.border)
+	}
+}
+
+// Main immediate-mode frame builder invoked by `gt:host`.
+ardoise_build :: proc(h: ^host.Host, size: host.Vec2) {
+	app := (^Ardoise_App)(h.user)
+	s := h.state
+	if app == nil || s == nil do return
+
+	app.draw_runs_emitted = 0
+
+	// 1. Non-blocking poll of background PTY rings and async config saves.
+	if sessions_poll_pty(&app.mgr) {
+		ardoise_sync_tabs(app)
+		app.tree_dirty = true
+		app.find_dirty = true
+		s.want_redraw = true
+	}
+	if app.shared.pool != nil {
+		for {
+			_, has := tasks.pool_poll(app.shared.pool)
+			if !has do break
+		}
+	}
+
+	// 2. Dispatch keyboard shortcuts via `gt:shortcuts`.
+	for i in 0 ..< s.key_count {
+		ev := s.key_events[i]
+		if ev.kind != .Key_Down do continue
+		_, cmd_id, matched := shortcuts.registry_match_event(&app.reg, ev, .Window)
+		if matched {
+			ardoise_execute_command(app, cmd_id)
+		}
+	}
+
+	// 3. Forward non-shortcut terminal keystrokes to the active session.
+	ardoise_forward_terminal_keys(app, s)
+
+	if app.tree_dirty {
+		ardoise_rebuild_tree(app)
+	}
+	ardoise_sync_tabs(app)
+
+	footer_h := f32(26.0)
+	body_h := size.y - footer_h
+	if body_h < 120.0 do body_h = 120.0
+
+	// 4. Main two-column split: left computer/session sidebar + center terminal workspace.
+	if ui.dock_split_begin(s, "ardoise_sidebar", &app.sidebar_split, body_h) {
+		// ---- Left Sidebar ----
+		_ = ui.label(s, "Computers & Sessions")
+
+		tree_h := body_h - 148.0
+		if tree_h < 80.0 do tree_h = 80.0
+		if app.tree_count > 0 {
+			tres := ui.tree_view(s, "hosts_tree", app.tree_rows[:app.tree_count], app.tree_idx, &app.tree_selected, 24.0, tree_h)
+			if tres.clicked_row >= 0 && tres.clicked_row < app.tree_count {
+				rk := app.tree_row_kind[tres.clicked_row]
+				tgt := app.tree_row_target[tres.clicked_row]
+				if rk == .Host && tgt >= 0 && tgt < app.mgr.host_count {
+					app.mgr.hosts[tgt].expanded = !app.mgr.hosts[tgt].expanded
+					app.tree_dirty = true
+				} else if rk == .Session && tgt >= 0 && tgt < app.mgr.session_count {
+					sessions_select(&app.mgr, tgt)
+					ardoise_sync_tabs(app)
+					app.find_dirty = true
+					app.tree_dirty = true
+				}
+			}
+		}
+
+		ui.next(s, ui.Layout_Hint{width = ui.fill()})
+		new_btn := ui.button(s, "new_sess", "+ New Session", .Primary)
+		app.btn_new_sess_rect = new_btn.rect
+		if new_btn.clicked {
+			ardoise_new_local_session(app)
+		}
+
+		ui.next(s, ui.Layout_Hint{width = ui.fill()})
+		add_btn := ui.button(s, "add_host", "+ Add Computer", .Secondary)
+		app.btn_add_host_rect = add_btn.rect
+		if add_btn.clicked {
+			ardoise_execute_command(app, "host.add")
+		}
+
+		ui.next(s, ui.Layout_Hint{width = ui.fill()})
+		set_btn := ui.button(s, "open_settings", "Settings", .Ghost)
+		app.btn_settings_rect = set_btn.rect
+		if set_btn.clicked {
+			ardoise_execute_command(app, "prefs.open")
+		}
+
+		// ---- Center Workspace ----
+		ui.dock_split_second(s)
+
+		// Top workspace bar: closable/reorderable session tabs + action buttons.
+		if app.tab_count > 0 {
+			tab_res := ui.pane_tabs(s, "session_tabs", app.tabs[:app.tab_count], &app.active_tab, &app.tabs_state)
+			if tab_res.reordered && tab_res.moved_from >= 0 && tab_res.moved_to >= 0 {
+				moved_id := app.tab_sessions[tab_res.moved_from]
+				if tab_res.moved_from < tab_res.moved_to {
+					for k := tab_res.moved_from; k < tab_res.moved_to; k += 1 {
+						app.tab_sessions[k] = app.tab_sessions[k + 1]
+					}
+				} else {
+					for k := tab_res.moved_from; k > tab_res.moved_to; k -= 1 {
+						app.tab_sessions[k] = app.tab_sessions[k - 1]
+					}
+				}
+				app.tab_sessions[tab_res.moved_to] = moved_id
+			}
+			if tab_res.active_changed && app.active_tab >= 0 && app.active_tab < app.tab_count {
+				sidx := ardoise_find_session_by_id(&app.mgr, app.tab_sessions[app.active_tab])
+				if sidx >= 0 {
+					sessions_select(&app.mgr, sidx)
+					app.find_dirty = true
+					app.tree_dirty = true
+				}
+			}
+			if tab_res.closed_index >= 0 && tab_res.closed_index < app.tab_count && app.tab_count > 1 {
+				sidx := ardoise_find_session_by_id(&app.mgr, app.tab_sessions[tab_res.closed_index])
+				if sidx >= 0 {
+					_ = sessions_close(&app.mgr, sidx, app.shared.pool)
+					ardoise_sync_tabs(app)
+					app.tree_dirty = true
+				}
+			}
+		}
+
+		// Quick toolbar row (Split / Find / Palette).
+		if ui.row_begin(s, 6.0) {
+			spl_lbl := "Unsplit" if app.mgr.split_enabled else "Split"
+			spl_btn := ui.button(s, "btn_split", spl_lbl, .Secondary)
+			app.btn_split_rect = spl_btn.rect
+			if spl_btn.clicked do ardoise_execute_command(app, "pane.split")
+
+			fnd_btn := ui.button(s, "btn_find", "Find", .Secondary)
+			app.btn_find_rect = fnd_btn.rect
+			if fnd_btn.clicked do ardoise_execute_command(app, "term.find")
+
+			if ui.button(s, "btn_pal", "Commands (Ctrl+K)", .Ghost).clicked {
+				ardoise_execute_command(app, "pal.open")
+			}
+			ui.row_end(s)
+		}
+
+		// Optional Find-in-Scrollback bar.
+		active_sess := sessions_active(&app.mgr)
+		find_bar_h := f32(0.0)
+		if app.find_open {
+			find_bar_h = 36.0
+			if ui.row_begin(s, 6.0) {
+				fres := ui.line_edit(s, "find_query", &app.find_edit, "Search scrollback...")
+				if fres.changed {
+					app.find_dirty = true
+				}
+				ardoise_update_find(app, active_sess)
+				if fres.submitted && app.find_count > 0 {
+					app.find_current = (app.find_current + 1) % app.find_count
+					ardoise_scroll_to_match(active_sess, app.find_matches[app.find_current])
+				}
+
+				mbuf: [48]u8
+				ma := memory.arena_make(mbuf[:])
+				if app.find_count > 0 {
+					margs := [2]format.Value{format.value(app.find_current + 1), format.value(app.find_count)}
+					if mtxt, ok := format.format_arena(&ma, "{0}/{1}", margs[:]); ok {
+						_ = ui.label(s, mtxt, true)
+					}
+				} else {
+					_ = ui.label(s, "0/0", true)
+				}
+
+				if ui.button(s, "find_prev", "Prev", .Secondary).clicked && app.find_count > 0 {
+					app.find_current = (app.find_current - 1 + app.find_count) % app.find_count
+					ardoise_scroll_to_match(active_sess, app.find_matches[app.find_current])
+				}
+				if ui.button(s, "find_next", "Next", .Secondary).clicked && app.find_count > 0 {
+					app.find_current = (app.find_current + 1) % app.find_count
+					ardoise_scroll_to_match(active_sess, app.find_matches[app.find_current])
+				}
+				if ui.button(s, "find_close", "Close", .Ghost).clicked {
+					app.find_open = false
+				}
+				ui.row_end(s)
+			}
+		}
+
+		// Terminal canvas area (single pane or split pane).
+		term_h := body_h - 86.0 - find_bar_h
+		if term_h < 80.0 do term_h = 80.0
+		if app.mgr.split_enabled && app.mgr.split_session_idx >= 0 && app.mgr.split_session_idx < app.mgr.session_count {
+			if ui.dock_split_begin(s, "term_split", &app.pane_split, term_h) {
+				c1 := s.containers[s.container_len - 1]
+				r1 := ui.layout_alloc(s, c1.content_rect.width, c1.content_rect.height)
+				app.term_rect = r1
+				render_terminal_pane(app, s, active_sess, r1, true)
+
+				ui.dock_split_second(s)
+				c2 := s.containers[s.container_len - 1]
+				r2 := ui.layout_alloc(s, c2.content_rect.width, c2.content_rect.height)
+				render_terminal_pane(app, s, &app.mgr.sessions[app.mgr.split_session_idx], r2, false)
+				ui.dock_split_end(s)
+			}
+		} else {
+			cur_c := s.containers[s.container_len - 1]
+			tr := ui.layout_alloc(s, cur_c.content_rect.width, term_h)
+			app.term_rect = tr
+			render_terminal_pane(app, s, active_sess, tr, true)
+		}
+
+		ui.dock_split_end(s)
+	}
+
+	// 5. Status footer strip.
+	footer_r := base.Rect{x = 0.0, y = body_h, width = size.x, height = footer_h}
+	if s.draw_list != nil {
+		render.draw_fill_rect(s.draw_list, footer_r, s.theme.well)
+		render.draw_fill_rect(s.draw_list, base.Rect{x = 0.0, y = body_h, width = size.x, height = 1.0}, s.theme.border)
+		if sess := sessions_active(&app.mgr); sess != nil {
+			hidx := sessions_find_host_by_id(&app.mgr, sess.host_id)
+			hname := host_name(&app.mgr.hosts[hidx]) if hidx >= 0 else "Local"
+			st_txt := "Running" if sess.status == .Running else ("Exited" if sess.status == .Exited else "Disconnected")
+			sbuf: [256]u8
+			sa := memory.arena_make(sbuf[:])
+			fargs := [6]format.Value{
+				format.value(hname),
+				format.value(st_txt),
+				format.value(sess.vt.cols),
+				format.value(sess.vt.rows),
+				format.value(sess.vt.sb_count),
+				format.value(sess.scroll_offset),
+			}
+			if line, ok := format.format_arena(&sa, "{0} · {1} · {2}x{3} · scrollback {4}/4096 (offset -{5})", fargs[:]); ok {
+				fs := ui.font_size(s)
+				lh := font.font_line_height(s.font_sys, fs)
+				render.draw_text(s.draw_list, 10.0, body_h + (footer_h - lh) * 0.5, line, fs, s.theme.text_weak)
+			}
+		}
+	}
+
+	// 6. Add Remote Computer modal.
+	if ui.modal_begin(s, "add_host_modal", "Add Remote Computer", &app.add_host_open, 440.0, 230.0) {
+		_ = ui.label(s, "Computer name:", true)
+		ui.next(s, ui.Layout_Hint{width = ui.fill()})
+		_ = ui.line_edit(s, "host_name_ed", &app.add_host_name, "e.g. studio")
+
+		_ = ui.label(s, "Address (Tailscale name, host:port, or socket):", true)
+		ui.next(s, ui.Layout_Hint{width = ui.fill()})
+		addr_res := ui.line_edit(s, "host_addr_ed", &app.add_host_addr, "e.g. studio.ts.net:2222")
+
+		submit_add := addr_res.submitted
+		if ui.row_begin(s, 8.0) {
+			confirm_btn := ui.button(s, "confirm_add_host", "Add Computer", .Primary)
+			app.btn_add_host_confirm_rect = confirm_btn.rect
+			if confirm_btn.clicked {
+				submit_add = true
+			}
+			if ui.button(s, "cancel_add_host", "Cancel", .Secondary).clicked {
+				app.add_host_open = false
+			}
+			ui.row_end(s)
+		}
+
+		if submit_add {
+			name := strings.trim_space(ui.line_edit_string(&app.add_host_name))
+			addr := strings.trim_space(ui.line_edit_string(&app.add_host_addr))
+			if len(name) > 0 {
+				hidx, ok := sessions_add_host(&app.mgr, name, addr, .Online)
+				if ok {
+					sidx, s_ok := sessions_create(&app.mgr, app.mgr.hosts[hidx].id, name, 110, 32, s.theme.dark)
+					if s_ok {
+						vt_feed_string(&app.mgr.sessions[sidx].vt, "\x1b[36mConnected to ")
+						vt_feed_string(&app.mgr.sessions[sidx].vt, name)
+						if len(addr) > 0 {
+							vt_feed_string(&app.mgr.sessions[sidx].vt, " (")
+							vt_feed_string(&app.mgr.sessions[sidx].vt, addr)
+							vt_feed_string(&app.mgr.sessions[sidx].vt, ")")
+						}
+						vt_feed_string(&app.mgr.sessions[sidx].vt, "\x1b[0m\r\n")
+						sessions_select(&app.mgr, sidx)
+					}
+					ardoise_sync_tabs(app)
+					ardoise_trigger_async_save(app)
+					app.tree_dirty = true
+					app.add_host_open = false
+					ui.toast_push(&app.toasts, "Added remote computer", .Success, 2.5)
+				} else {
+					ui.toast_push(&app.toasts, "Computer name already exists", .Warn, 2.5)
+				}
+			}
+		}
+		ui.modal_end(s)
+	}
+
+	// 7. Preferences & Keybindings modal (`gt:prefs_page` + `gt:config` + `gt:shortcuts`).
+	if ui.modal_begin(s, "settings_modal", "Preferences", &app.settings_open, 620.0, 400.0) {
+		pres := prefs_page.draw(s, "ardoise_prefs", &app.prefs, &app.reg)
+		if pres.theme_changed {
+			h.background = s.theme.background
+			sessions_apply_theme(&app.mgr, s.theme.dark)
+		}
+		if pres.changed {
+			ardoise_trigger_async_save(app)
+		}
+		if ui.row_begin(s, 8.0) {
+			if ui.button(s, "close_settings", "Done", .Primary).clicked {
+				app.settings_open = false
+			}
+			ui.row_end(s)
+		}
+		ui.modal_end(s)
+	}
+
+	// 8. Command Palette (Ctrl+K).
+	if chosen, ok := ui.command_palette(s, "ardoise_palette", &app.palette, app.palette_items[:]); ok {
+		ardoise_execute_command(app, app.palette_items[chosen].id)
+	}
+
+	// 9. Auto-expiring Toasts.
+	_ = ui.toast_host_draw(s, &app.toasts)
+}
