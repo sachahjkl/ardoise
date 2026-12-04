@@ -16,6 +16,7 @@ import "gt:render"
 import "gt:shortcuts"
 import "gt:tasks"
 import "gt:ui"
+import "gt:vt"
 
 MAX_TREE_ROWS    :: MAX_HOSTS + MAX_SESSIONS
 MAX_FIND_MATCHES :: 256
@@ -63,7 +64,7 @@ Ardoise_App :: struct {
 	// Find-in-scrollback bar (Ctrl+F).
 	find_open:          bool,
 	find_edit:          ui.Line_Edit,
-	find_matches:       [MAX_FIND_MATCHES]Vt_Search_Match,
+	find_matches:       [MAX_FIND_MATCHES]vt.Search_Match,
 	find_count:         int,
 	find_current:       int,
 	find_last_serial:   u64,
@@ -163,8 +164,8 @@ ardoise_init :: proc(app: ^Ardoise_App, headless: bool = false, cfg_path: string
 	dark := app.prefs.preset_idx == 0 || app.prefs.preset_idx == 2
 	idx, ok := sessions_create(&app.mgr, app.mgr.hosts[0].id, "local-1", 110, 32, dark)
 	if ok {
-		vt_feed_string(&app.mgr.sessions[idx].vt, "\x1b[1;36mArdoise\x1b[0m \x1b[38;5;244m— pure-Formula terminal multiplexer\x1b[0m\r\n")
-		vt_feed_string(&app.mgr.sessions[idx].vt, "\x1b[32mready\x1b[0m \x1b[2m(Ctrl+K palette · Ctrl+F find · Ctrl+T new session · Ctrl+\\ split)\x1b[0m\r\n")
+		vt.feed_string(&app.mgr.sessions[idx].vt, "\x1b[1;36mArdoise\x1b[0m \x1b[38;5;244m— pure-Formula terminal multiplexer\x1b[0m\r\n")
+		vt.feed_string(&app.mgr.sessions[idx].vt, "\x1b[32mready\x1b[0m \x1b[2m(Ctrl+K palette · Ctrl+F find · Ctrl+T new session · Ctrl+\\ split)\x1b[0m\r\n")
 		ardoise_sync_tabs(app)
 	}
 	app.tree_dirty = true
@@ -332,7 +333,7 @@ ardoise_update_find :: proc "contextless" (app: ^Ardoise_App, sess: ^Term_Sessio
 	}
 	if !app.find_dirty && app.find_last_serial == sess.vt.dirty_serial do return
 	q := ui.line_edit_string(&app.find_edit)
-	app.find_count = vt_search(&sess.vt, q, app.find_matches[:])
+	app.find_count = vt.search(&sess.vt, q, app.find_matches[:])
 	if app.find_count > MAX_FIND_MATCHES do app.find_count = MAX_FIND_MATCHES
 	if app.find_current >= app.find_count do app.find_current = 0
 	if app.find_current < 0 do app.find_current = 0
@@ -341,9 +342,9 @@ ardoise_update_find :: proc "contextless" (app: ^Ardoise_App, sess: ^Term_Sessio
 }
 
 @(private)
-ardoise_scroll_to_match :: proc "contextless" (sess: ^Term_Session, m: Vt_Search_Match) {
+ardoise_scroll_to_match :: proc "contextless" (sess: ^Term_Session, m: vt.Search_Match) {
 	if sess == nil do return
-	total := vt_total_lines(&sess.vt)
+	total := vt.total_lines(&sess.vt)
 	if total <= sess.vt.rows {
 		sess.scroll_offset = 0
 		return
@@ -369,7 +370,7 @@ ardoise_new_local_session :: proc(app: ^Ardoise_App) {
 	if !app.headless && app.shared.pool != nil && app.shared.pool_started {
 		_ = sessions_spawn_pty(&app.mgr, idx, app.shared.pool, "/bin/sh", nil)
 	} else {
-		vt_feed_string(&app.mgr.sessions[idx].vt, "\x1b[32m$\x1b[0m session ready\r\n")
+		vt.feed_string(&app.mgr.sessions[idx].vt, "\x1b[32m$\x1b[0m session ready\r\n")
 	}
 	ardoise_sync_tabs(app)
 	app.tree_dirty = true
@@ -428,7 +429,7 @@ ardoise_execute_command :: proc(app: ^Ardoise_App, cmd_id: string) {
 		app.find_dirty = true
 	} else if cmd_id == "term.clear" {
 		if sess := sessions_active(&app.mgr); sess != nil {
-			vt_clear_scrollback(&sess.vt)
+			vt.clear_scrollback(&sess.vt)
 			sess.scroll_offset = 0
 			app.find_dirty = true
 			ui.toast_push(&app.toasts, "Cleared scrollback", .Info, 1.8)
@@ -530,9 +531,9 @@ ardoise_forward_terminal_keys :: proc(app: ^Ardoise_App, s: ^ui.State) {
 			} else {
 				// Synthetic echo when no live PTY is attached (e.g. headless mode).
 				if out_buf[0] == '\r' {
-					vt_feed_string(&sess.vt, "\r\n")
+					vt.feed_string(&sess.vt, "\r\n")
 				} else {
-					vt_feed(&sess.vt, out_buf[:out_len])
+					vt.feed(&sess.vt, out_buf[:out_len])
 				}
 			}
 		}
@@ -589,12 +590,12 @@ render_terminal_pane :: proc(
 	fit_cols := int(inner.width / cell_w)
 	fit_rows := int(inner.height / cell_h)
 	if fit_cols < 20 do fit_cols = 20
-	if fit_cols > VT_MAX_COLS do fit_cols = VT_MAX_COLS
+	if fit_cols > vt.MAX_COLS do fit_cols = vt.MAX_COLS
 	if fit_rows < 4 do fit_rows = 4
-	if fit_rows > VT_MAX_ROWS do fit_rows = VT_MAX_ROWS
+	if fit_rows > vt.MAX_ROWS do fit_rows = vt.MAX_ROWS
 
 	if fit_cols != sess.vt.cols || fit_rows != sess.vt.rows {
-		vt_resize(&sess.vt, fit_cols, fit_rows)
+		vt.resize(&sess.vt, fit_cols, fit_rows)
 		if sess.pty != nil && sess.pty.active {
 			pty_resize(sess.pty, fit_cols, fit_rows)
 		}
@@ -609,19 +610,19 @@ render_terminal_pane :: proc(
 	if sess.scroll_offset < 0 do sess.scroll_offset = 0
 	if sess.scroll_offset > max_scroll do sess.scroll_offset = max_scroll
 
-	total_lines := vt_total_lines(&sess.vt)
+	total_lines := vt.total_lines(&sess.vt)
 	top_line := total_lines - sess.vt.rows - sess.scroll_offset
 	if top_line < 0 do top_line = 0
 
 	render.draw_clip_push(s.draw_list, inner)
 
-	run_buf: [VT_MAX_COLS * 4]u8
+	run_buf: [vt.MAX_COLS * 4]u8
 	vis_rows := sess.vt.rows
 	if top_line + vis_rows > total_lines do vis_rows = total_lines - top_line
 
 	for r in 0 ..< vis_rows {
 		line_idx := top_line + r
-		cells := vt_line_cells(&sess.vt, line_idx)
+		cells := vt.line_cells(&sess.vt, line_idx)
 		if len(cells) == 0 do continue
 		ry := inner.y + f32(r) * cell_h
 		cols_n := len(cells)
@@ -629,7 +630,7 @@ render_terminal_pane :: proc(
 		// Pass 1: Coalesced background runs (only for non-default backgrounds).
 		c := 0
 		for c < cols_n {
-			_, bg, is_def := vt_resolve_cell_colors(cells[c], term_fg, term_bg)
+			_, bg, is_def := vt.resolve_cell_colors(cells[c], term_fg, term_bg)
 			if is_def {
 				c += 1
 				continue
@@ -637,7 +638,7 @@ render_terminal_pane :: proc(
 			start_c := c
 			c += 1
 			for c < cols_n {
-				_, bg2, is_def2 := vt_resolve_cell_colors(cells[c], term_fg, term_bg)
+				_, bg2, is_def2 := vt.resolve_cell_colors(cells[c], term_fg, term_bg)
 				if is_def2 || !color_equal(bg2, bg) do break
 				c += 1
 			}
@@ -684,9 +685,9 @@ render_terminal_pane :: proc(
 				c += 1
 				continue
 			}
-			fg0, _, _ := vt_resolve_cell_colors(cells[c], term_fg, term_bg)
-			ul0 := (cells[c].attrs & VT_ATTR_UNDERLINE) != 0
-			st0 := (cells[c].attrs & VT_ATTR_STRIKE) != 0
+			fg0, _, _ := vt.resolve_cell_colors(cells[c], term_fg, term_bg)
+			ul0 := (cells[c].attrs & vt.ATTR_UNDERLINE) != 0
+			st0 := (cells[c].attrs & vt.ATTR_STRIKE) != 0
 			start_c := c
 			out_pos := 0
 
@@ -697,8 +698,8 @@ render_terminal_pane :: proc(
 				// Allow interior single spaces inside a run to keep draw commands minimal.
 				if cp == ' ' {
 					if c + 1 <= last_vis && cells[c + 1].codepoint != 0 && cells[c + 1].codepoint != ' ' {
-						fg_next, _, _ := vt_resolve_cell_colors(cells[c + 1], term_fg, term_bg)
-						if color_equal(fg_next, fg0) && ((cells[c + 1].attrs & VT_ATTR_UNDERLINE) != 0) == ul0 {
+						fg_next, _, _ := vt.resolve_cell_colors(cells[c + 1], term_fg, term_bg)
+						if color_equal(fg_next, fg0) && ((cells[c + 1].attrs & vt.ATTR_UNDERLINE) != 0) == ul0 {
 							if out_pos < len(run_buf) {
 								run_buf[out_pos] = ' '
 								out_pos += 1
@@ -709,8 +710,8 @@ render_terminal_pane :: proc(
 					}
 					break
 				}
-				fg_c, _, _ := vt_resolve_cell_colors(cell, term_fg, term_bg)
-				if !color_equal(fg_c, fg0) || ((cell.attrs & VT_ATTR_UNDERLINE) != 0) != ul0 || ((cell.attrs & VT_ATTR_STRIKE) != 0) != st0 {
+				fg_c, _, _ := vt.resolve_cell_colors(cell, term_fg, term_bg)
+				if !color_equal(fg_c, fg0) || ((cell.attrs & vt.ATTR_UNDERLINE) != 0) != ul0 || ((cell.attrs & vt.ATTR_STRIKE) != 0) != st0 {
 					break
 				}
 				if cp < 0x80 {
@@ -1042,14 +1043,14 @@ ardoise_build :: proc(h: ^host.Host, size: host.Vec2) {
 				if ok {
 					sidx, s_ok := sessions_create(&app.mgr, app.mgr.hosts[hidx].id, name, 110, 32, s.theme.dark)
 					if s_ok {
-						vt_feed_string(&app.mgr.sessions[sidx].vt, "\x1b[36mConnected to ")
-						vt_feed_string(&app.mgr.sessions[sidx].vt, name)
+						vt.feed_string(&app.mgr.sessions[sidx].vt, "\x1b[36mConnected to ")
+						vt.feed_string(&app.mgr.sessions[sidx].vt, name)
 						if len(addr) > 0 {
-							vt_feed_string(&app.mgr.sessions[sidx].vt, " (")
-							vt_feed_string(&app.mgr.sessions[sidx].vt, addr)
-							vt_feed_string(&app.mgr.sessions[sidx].vt, ")")
+							vt.feed_string(&app.mgr.sessions[sidx].vt, " (")
+							vt.feed_string(&app.mgr.sessions[sidx].vt, addr)
+							vt.feed_string(&app.mgr.sessions[sidx].vt, ")")
 						}
-						vt_feed_string(&app.mgr.sessions[sidx].vt, "\x1b[0m\r\n")
+						vt.feed_string(&app.mgr.sessions[sidx].vt, "\x1b[0m\r\n")
 						sessions_select(&app.mgr, sidx)
 					}
 					ardoise_sync_tabs(app)

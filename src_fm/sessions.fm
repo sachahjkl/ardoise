@@ -3,7 +3,7 @@ module ardoise
 // Multi-host and multi-session registry for Ardoise:
 // - Host_Machine: Local ("This Computer") plus user-added remote machines
 //   persisted via `gt:config`.
-// - Term_Session: owns a pure-Formula `Vt_Grid`, scrollback offset, status
+// - Term_Session: owns a pure-Formula `gt:vt` grid, scrollback offset, status
 //   (Running / Exited / Disconnected), and an optional non-blocking Linux PTY
 //   reader running on `gt:tasks` (cleaned up via `pool_cancel_and_wait`).
 
@@ -12,6 +12,7 @@ import "formula:memory"
 import "formula:os"
 import "gt:config"
 import "gt:tasks"
+import "gt:vt"
 
 MAX_HOSTS          :: 16
 MAX_SESSIONS       :: 16
@@ -49,7 +50,7 @@ Term_Session :: struct {
 	title_buf:         [SESSION_TITLE_CAP]u8,
 	title_len:         int,
 	status:            Session_Status,
-	vt:                Vt_Grid,
+	vt:                vt.Grid,
 	pty:               ^Pty_Session,
 	scroll_offset:     int, // 0 = live bottom; >0 = lines scrolled up into scrollback
 	last_title_serial: u64,
@@ -172,7 +173,7 @@ sessions_remove_host :: proc(mgr: ^Session_Manager, host_idx: int, pool: ^tasks.
 	return true
 }
 
-// Creates a new terminal session attached to `host_id` with an initialized `Vt_Grid`.
+// Creates a new terminal session attached to `host_id` with an initialized `vt.Grid`.
 sessions_create :: proc(
 	mgr:     ^Session_Manager,
 	host_id: u32,
@@ -193,7 +194,7 @@ sessions_create :: proc(
 		status  = .Disconnected if mgr.hosts[hidx].status == .Offline else .Running,
 		active  = true,
 	}
-	if !vt_init(&sess.vt, cols, rows, VT_SCROLLBACK_LINES, dark) {
+	if !vt.init(&sess.vt, cols, rows, vt.SCROLLBACK_LINES, dark) {
 		sess^ = Term_Session{}
 		return -1, false
 	}
@@ -247,7 +248,7 @@ sessions_close :: proc(mgr: ^Session_Manager, sess_idx: int, pool: ^tasks.Task_P
 		pty_close(sess.pty, pool)
 		sess.pty = nil
 	}
-	vt_destroy(&sess.vt)
+	vt.destroy(&sess.vt)
 
 	for k := sess_idx; k + 1 < mgr.session_count; k += 1 {
 		mgr.sessions[k] = mgr.sessions[k + 1]
@@ -274,7 +275,7 @@ sessions_close :: proc(mgr: ^Session_Manager, sess_idx: int, pool: ^tasks.Task_P
 }
 
 // Non-blocking UI-thread drain: pops bytes from every live PTY ring into its
-// Vt_Grid (zero syscalls on the UI thread!). Returns true if any cell changed.
+// vt.Grid (zero syscalls on the UI thread!). Returns true if any cell changed.
 sessions_poll_pty :: proc "contextless" (mgr: ^Session_Manager) -> bool {
 	if mgr == nil do return false
 	any_update := false
@@ -289,7 +290,7 @@ sessions_poll_pty :: proc "contextless" (mgr: ^Session_Manager) -> bool {
 		for drained < 65536 {
 			n := pty_ring_pop(&sess.pty.ring, buf[:])
 			if n <= 0 do break
-			vt_feed(&sess.vt, buf[:n])
+			vt.feed(&sess.vt, buf[:n])
 			drained += n
 			any_update = true
 		}
@@ -297,7 +298,7 @@ sessions_poll_pty :: proc "contextless" (mgr: ^Session_Manager) -> bool {
 		if drained > 0 {
 			if sess.vt.title_serial != sess.last_title_serial {
 				sess.last_title_serial = sess.vt.title_serial
-				t := vt_title(&sess.vt)
+				t := vt.title(&sess.vt)
 				if len(t) > 0 do session_set_title(sess, t)
 			}
 			if i != mgr.active_session_idx {
@@ -330,7 +331,7 @@ sessions_select :: proc "contextless" (mgr: ^Session_Manager, idx: int) {
 sessions_apply_theme :: proc "contextless" (mgr: ^Session_Manager, dark: bool) {
 	if mgr == nil do return
 	for i in 0 ..< mgr.session_count {
-		vt_init_palette(&mgr.sessions[i].vt.palette, dark)
+		vt.init_palette(&mgr.sessions[i].vt.palette, dark)
 	}
 }
 
@@ -408,17 +409,17 @@ sessions_seed_ansi :: proc(sess: ^Term_Session, line_count: int) -> (bytes_fed: 
 	}
 
 	t0 := os.monotonic_nanoseconds()
-	vt_feed_string(&sess.vt, "\x1b]0;ardoise: build@studio\x07")
+	vt.feed_string(&sess.vt, "\x1b]0;ardoise: build@studio\x07")
 	total := u64(len("\x1b]0;ardoise: build@studio\x07"))
 	for i in 0 ..< line_count {
 		line := templates[i & 7]
-		vt_feed(&sess.vt, transmute([]u8)line)
+		vt.feed(&sess.vt, transmute([]u8)line)
 		total += u64(len(line))
 	}
 	t1 := os.monotonic_nanoseconds()
 	if sess.vt.title_serial != sess.last_title_serial {
 		sess.last_title_serial = sess.vt.title_serial
-		t := vt_title(&sess.vt)
+		t := vt.title(&sess.vt)
 		if len(t) > 0 do session_set_title(sess, t)
 	}
 	return total, t1 - t0

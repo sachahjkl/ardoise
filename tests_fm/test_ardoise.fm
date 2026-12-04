@@ -15,85 +15,86 @@ import "gt:render"
 import "gt:shortcuts"
 import "gt:tasks"
 import "gt:ui"
+import "gt:vt"
 import ardoise "../src_fm"
 
 // run: test_vt_csi_sgr_alt_osc() == 1
 test_vt_csi_sgr_alt_osc :: proc() -> int {
-	vt: ardoise.Vt_Grid
-	if !ardoise.vt_init(&vt, 40, 10, 128, true) do return 10
-	defer ardoise.vt_destroy(&vt)
+	g: vt.Grid
+	if !vt.init(&g, 40, 10, 128, true) do return 10
+	defer vt.destroy(&g)
 
 	// 1. Printable ASCII, UTF-8, and 16/256/24-bit SGR attributes.
-	ardoise.vt_feed_string(&vt, "\x1b[1;4;31mRED\x1b[0m \x1b[38;5;196;48;5;236mX\x1b[0m \x1b[38;2;12;34;56;48;2;200;150;100mT\x1b[0m \x1b[7mINV\x1b[0m \xe2\x86\x92")
+	vt.feed_string(&g, "\x1b[1;4;31mRED\x1b[0m \x1b[38;5;196;48;5;236mX\x1b[0m \x1b[38;2;12;34;56;48;2;200;150;100mT\x1b[0m \x1b[7mINV\x1b[0m \xe2\x86\x92")
 	row_buf: [128]u8
-	if ardoise.vt_screen_row_text(&vt, 0, row_buf[:]) != "RED X T INV \xe2\x86\x92" do return 11
+	if vt.screen_row_text(&g, 0, row_buf[:]) != "RED X T INV \xe2\x86\x92" do return 11
 
-	c_red := ardoise.vt_cell(&vt, 0, 0)
+	c_red := vt.cell(&g, 0, 0)
 	if c_red.codepoint != 'R' do return 12
-	if c_red.fg_rgb != vt.palette[1] do return 13
-	if (c_red.attrs & (ardoise.VT_ATTR_BOLD | ardoise.VT_ATTR_UNDERLINE)) != (ardoise.VT_ATTR_BOLD | ardoise.VT_ATTR_UNDERLINE) do return 14
+	if c_red.fg_rgb != g.palette[1] do return 13
+	if (c_red.attrs & (vt.ATTR_BOLD | vt.ATTR_UNDERLINE)) != (vt.ATTR_BOLD | vt.ATTR_UNDERLINE) do return 14
 
-	c_256 := ardoise.vt_cell(&vt, 0, 4)
-	if c_256.codepoint != 'X' || c_256.fg_rgb != vt.palette[196] || c_256.bg_rgb != vt.palette[236] do return 15
+	c_256 := vt.cell(&g, 0, 4)
+	if c_256.codepoint != 'X' || c_256.fg_rgb != g.palette[196] || c_256.bg_rgb != g.palette[236] do return 15
 
-	c_rgb := ardoise.vt_cell(&vt, 0, 6)
+	c_rgb := vt.cell(&g, 0, 6)
 	if c_rgb.codepoint != 'T' || c_rgb.fg_rgb != 0x0C2238 || c_rgb.bg_rgb != 0xC89664 do return 16
 
-	c_inv := ardoise.vt_cell(&vt, 0, 8)
-	if (c_inv.attrs & ardoise.VT_ATTR_INVERSE) == 0 do return 17
+	c_inv := vt.cell(&g, 0, 8)
+	if (c_inv.attrs & vt.ATTR_INVERSE) == 0 do return 17
 	def_fg := base.color_hex_rgb(0xDCDCDC)
 	def_bg := base.color_hex_rgb(0x0C0C0C)
-	rfg, rbg, bg_def := ardoise.vt_resolve_cell_colors(c_inv, def_fg, def_bg)
+	rfg, rbg, bg_def := vt.resolve_cell_colors(c_inv, def_fg, def_bg)
 	if bg_def || rfg != def_bg || rbg != def_fg do return 18
 
-	c_arrow := ardoise.vt_cell(&vt, 0, 12)
+	c_arrow := vt.cell(&g, 0, 12)
 	if c_arrow.codepoint != 0x2192 do return 19
 
 	// 2. Cursor movement (CUP, CUU, CUD, CUF, CUB) & Erase (EL, ED).
-	ardoise.vt_feed_string(&vt, "\x1b[2J\x1b[3;5HABCDE\x1b[2DXY")
-	if ardoise.vt_screen_row_text(&vt, 2, row_buf[:]) != "    ABCXY" do return 20
-	ardoise.vt_feed_string(&vt, "\x1b[3;7H\x1b[0K") // EL 0 from col 6 -> keeps "    AB"
-	if ardoise.vt_screen_row_text(&vt, 2, row_buf[:]) != "    AB" do return 21
-	ardoise.vt_feed_string(&vt, "\x1b[1A\x1b[2C+") // row 1, col 8
-	if ardoise.vt_cell(&vt, 1, 8).codepoint != '+' do return 22
+	vt.feed_string(&g, "\x1b[2J\x1b[3;5HABCDE\x1b[2DXY")
+	if vt.screen_row_text(&g, 2, row_buf[:]) != "    ABCXY" do return 20
+	vt.feed_string(&g, "\x1b[3;7H\x1b[0K") // EL 0 from col 6 -> keeps "    AB"
+	if vt.screen_row_text(&g, 2, row_buf[:]) != "    AB" do return 21
+	vt.feed_string(&g, "\x1b[1A\x1b[2C+") // row 1, col 8
+	if vt.cell(&g, 1, 8).codepoint != '+' do return 22
 
 	// 3. Scroll regions (DECSTBM: rows 2..4 in 1-based -> rows 1..3 in 0-based).
-	ardoise.vt_feed_string(&vt, "\x1b[2J\x1b[1;1HTOP\r\nR1\r\nR2\r\nR3\r\nBOT")
-	ardoise.vt_feed_string(&vt, "\x1b[2;4r\x1b[4;1H\nR4")
-	if ardoise.vt_screen_row_text(&vt, 0, row_buf[:]) != "TOP" do return 23
-	if ardoise.vt_screen_row_text(&vt, 1, row_buf[:]) != "R2" do return 24
-	if ardoise.vt_screen_row_text(&vt, 2, row_buf[:]) != "R3" do return 25
-	if ardoise.vt_screen_row_text(&vt, 3, row_buf[:]) != "R4" do return 26
-	if ardoise.vt_screen_row_text(&vt, 4, row_buf[:]) != "BOT" do return 27
-	ardoise.vt_feed_string(&vt, "\x1b[r") // reset scroll margins
+	vt.feed_string(&g, "\x1b[2J\x1b[1;1HTOP\r\nR1\r\nR2\r\nR3\r\nBOT")
+	vt.feed_string(&g, "\x1b[2;4r\x1b[4;1H\nR4")
+	if vt.screen_row_text(&g, 0, row_buf[:]) != "TOP" do return 23
+	if vt.screen_row_text(&g, 1, row_buf[:]) != "R2" do return 24
+	if vt.screen_row_text(&g, 2, row_buf[:]) != "R3" do return 25
+	if vt.screen_row_text(&g, 3, row_buf[:]) != "R4" do return 26
+	if vt.screen_row_text(&g, 4, row_buf[:]) != "BOT" do return 27
+	vt.feed_string(&g, "\x1b[r") // reset scroll margins
 
 	// 4. Alternate screen buffer (?1049h / ?1049l) preserves primary screen & cursor.
-	ardoise.vt_feed_string(&vt, "\x1b[2J\x1b[2;4HPRIMARY")
-	sb_before := vt.sb_count
-	ardoise.vt_feed_string(&vt, "\x1b[?1049hALT_CONTENT\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\nSCROLL_ALT")
-	if !vt.in_alt_screen do return 28
-	if vt.sb_count != sb_before do return 29 // alt screen must not push into scrollback
-	if ardoise.vt_screen_row_text(&vt, 9, row_buf[:]) != "SCROLL_ALT" do return 30
+	vt.feed_string(&g, "\x1b[2J\x1b[2;4HPRIMARY")
+	sb_before := g.sb_count
+	vt.feed_string(&g, "\x1b[?1049hALT_CONTENT\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\nSCROLL_ALT")
+	if !g.in_alt_screen do return 28
+	if g.sb_count != sb_before do return 29 // alt screen must not push into scrollback
+	if vt.screen_row_text(&g, 9, row_buf[:]) != "SCROLL_ALT" do return 30
 
-	ardoise.vt_feed_string(&vt, "\x1b[?1049l")
-	if vt.in_alt_screen do return 31
-	if ardoise.vt_screen_row_text(&vt, 1, row_buf[:]) != "   PRIMARY" do return 32
-	if vt.cursor_row != 1 || vt.cursor_col != 10 do return 33
+	vt.feed_string(&g, "\x1b[?1049l")
+	if g.in_alt_screen do return 31
+	if vt.screen_row_text(&g, 1, row_buf[:]) != "   PRIMARY" do return 32
+	if g.cursor_row != 1 || g.cursor_col != 10 do return 33
 
 	// 5. OSC 0 (BEL) and OSC 2 (ST = ESC \) window titles.
-	ardoise.vt_feed_string(&vt, "\x1b]0;build@studio\x07")
-	if ardoise.vt_title(&vt) != "build@studio" || vt.title_serial != 1 do return 34
-	ardoise.vt_feed_string(&vt, "\x1b]2;ardoise-title-st\x1b\\")
-	if ardoise.vt_title(&vt) != "ardoise-title-st" || vt.title_serial != 2 do return 35
+	vt.feed_string(&g, "\x1b]0;build@studio\x07")
+	if vt.title(&g) != "build@studio" || g.title_serial != 1 do return 34
+	vt.feed_string(&g, "\x1b]2;ardoise-title-st\x1b\\")
+	if vt.title(&g) != "ardoise-title-st" || g.title_serial != 2 do return 35
 
 	return 1
 }
 
 // run: test_vt_scrollback_ring_wrap_and_search() == 1
 test_vt_scrollback_ring_wrap_and_search :: proc() -> int {
-	vt: ardoise.Vt_Grid
-	if !ardoise.vt_init(&vt, 80, 24, ardoise.VT_SCROLLBACK_LINES, true) do return 10
-	defer ardoise.vt_destroy(&vt)
+	g: vt.Grid
+	if !vt.init(&g, 80, 24, vt.SCROLLBACK_LINES, true) do return 10
+	defer vt.destroy(&g)
 
 	// Feed 5,000 lines (> 4,096 scrollback capacity) so the circular ring wraps.
 	lbuf: [64]u8
@@ -101,16 +102,16 @@ test_vt_scrollback_ring_wrap_and_search :: proc() -> int {
 		la := memory.arena_make(lbuf[:])
 		args := [1]format.Value{format.value(i)}
 		if line, ok := format.format_arena(&la, "entry-{0:04d} payload marker\r\n", args[:]); ok {
-			ardoise.vt_feed_string(&vt, line)
+			vt.feed_string(&g, line)
 		}
 	}
 
-	if vt.sb_count != ardoise.VT_SCROLLBACK_LINES do return 11
-	if vt.sb_total_pushed <= u64(ardoise.VT_SCROLLBACK_LINES) do return 12
-	if ardoise.vt_total_lines(&vt) != ardoise.VT_SCROLLBACK_LINES + 24 do return 13
+	if g.sb_count != vt.SCROLLBACK_LINES do return 11
+	if g.sb_total_pushed <= u64(vt.SCROLLBACK_LINES) do return 12
+	if vt.total_lines(&g) != vt.SCROLLBACK_LINES + 24 do return 13
 
 	// Verify exact oldest retained line after ring wrap and latest live line.
-	expected_oldest := int(vt.sb_total_pushed) - ardoise.VT_SCROLLBACK_LINES
+	expected_oldest := int(g.sb_total_pushed) - vt.SCROLLBACK_LINES
 	exp_buf: [64]u8
 	ea := memory.arena_make(exp_buf[:])
 	eargs := [1]format.Value{format.value(expected_oldest)}
@@ -118,25 +119,25 @@ test_vt_scrollback_ring_wrap_and_search :: proc() -> int {
 	if !ok_e do return 14
 
 	got_buf: [128]u8
-	if ardoise.vt_logical_line_text(&vt, 0, got_buf[:]) != expected_str do return 15
+	if vt.logical_line_text(&g, 0, got_buf[:]) != expected_str do return 15
 	// Row 22 holds entry-4999 (trailing \r\n leaves cursor on blank row 23).
-	if ardoise.vt_screen_row_text(&vt, 22, got_buf[:]) != "entry-4999 payload marker" do return 16
+	if vt.screen_row_text(&g, 22, got_buf[:]) != "entry-4999 payload marker" do return 16
 
 	// Case-insensitive search across both wrapped scrollback and live screen.
-	matches: [16]ardoise.Vt_Search_Match
-	n_old := ardoise.vt_search(&vt, "ENTRY-2500", matches[:])
+	matches: [16]vt.Search_Match
+	n_old := vt.search(&g, "ENTRY-2500", matches[:])
 	if n_old != 1 || matches[0].col != 0 || matches[0].length != 10 do return 17
-	if ardoise.vt_logical_line_text(&vt, matches[0].line_index, got_buf[:]) != "entry-2500 payload marker" do return 18
+	if vt.logical_line_text(&g, matches[0].line_index, got_buf[:]) != "entry-2500 payload marker" do return 18
 
-	n_live := ardoise.vt_search(&vt, "entry-4999", matches[:])
-	if n_live != 1 || matches[0].line_index != ardoise.VT_SCROLLBACK_LINES + 22 do return 19
+	n_live := vt.search(&g, "entry-4999", matches[:])
+	if n_live != 1 || matches[0].line_index != vt.SCROLLBACK_LINES + 22 do return 19
 
 	// Evicted early line (entry-0005) must no longer exist in the 4,096-line ring.
-	if ardoise.vt_search(&vt, "entry-0005", matches[:]) != 0 do return 20
+	if vt.search(&g, "entry-0005", matches[:]) != 0 do return 20
 
 	// CSI 3 J clears scrollback + screen cleanly.
-	ardoise.vt_feed_string(&vt, "\x1b[3J")
-	if vt.sb_count != 0 do return 21
+	vt.feed_string(&g, "\x1b[3J")
+	if g.sb_count != 0 do return 21
 
 	return 1
 }
@@ -180,8 +181,8 @@ test_linux_pty_nonblocking_echo :: proc() -> int {
 		}
 		if !done do return 14
 
-		if ardoise.vt_screen_row_text(&mgr.sessions[sidx].vt, 0, row_buf[:]) != "hello" do return 15
-		c0 := ardoise.vt_cell(&mgr.sessions[sidx].vt, 0, 0)
+		if vt.screen_row_text(&mgr.sessions[sidx].vt, 0, row_buf[:]) != "hello" do return 15
+		c0 := vt.cell(&mgr.sessions[sidx].vt, 0, 0)
 		if c0.codepoint != 'h' || c0.fg_rgb != mgr.sessions[sidx].vt.palette[2] do return 16
 		if mgr.sessions[sidx].exit_code != 0 do return 17
 
@@ -193,10 +194,10 @@ test_linux_pty_nonblocking_echo :: proc() -> int {
 
 		_ = ardoise.pty_write(mgr.sessions[s2].pty, transmute([]u8)string("ardoise_ok\n"))
 		found_echo := false
-		matches: [4]ardoise.Vt_Search_Match
+		matches: [4]vt.Search_Match
 		for _ in 0 ..< 2000 {
 			_ = ardoise.sessions_poll_pty(&mgr)
-			if ardoise.vt_search(&mgr.sessions[s2].vt, "GOT:ardoise_ok", matches[:]) > 0 && mgr.sessions[s2].status == .Exited {
+			if vt.search(&mgr.sessions[s2].vt, "GOT:ardoise_ok", matches[:]) > 0 && mgr.sessions[s2].status == .Exited {
 				found_echo = true
 				break
 			}
@@ -398,7 +399,7 @@ test_bench_10k_ansi_and_headless_frames :: proc() -> int {
 	// 10,000-line colored ANSI feed throughput check.
 	bytes_fed, elapsed_ns := ardoise.sessions_seed_ansi(&app.mgr.sessions[0], 10000)
 	if bytes_fed < 1_000_000 || elapsed_ns <= 0 do return 12
-	if app.mgr.sessions[0].vt.sb_count != ardoise.VT_SCROLLBACK_LINES do return 13
+	if app.mgr.sessions[0].vt.sb_count != vt.SCROLLBACK_LINES do return 13
 
 	// 20 headless 1280x720 frames with seeded colored terminal output.
 	for _ in 0 ..< 20 {
