@@ -1,0 +1,28 @@
+module build
+
+// Builds the pure-Formula `ardoisetool_fm` project tool into the output folder (`--out build`):
+// emits a static Linux x86-64 ELF64 binary (`ardoisetool_fm`) by default, or a native
+// Windows x86-64 PE32+ executable (`ardoisetool_fm.exe`) when `--define TARGET_OS=Windows`.
+
+import "base:compiler"
+import "base:target"
+import "formula:elf"
+import "formula:pe"
+import "formula:windows"
+
+#run build()
+
+build :: proc() {
+	w := compiler.workspace_create()
+	assert(compiler.workspace_compile(w, "main.fm"))
+	when target.OS == .Windows {
+		kernel32_names := windows.KERNEL32_PROCEDURES
+		imports := [1]pe.Import_Library{{
+			library_name = "kernel32.dll",
+			procedures   = kernel32_names[:],
+		}}
+		assert(pe.write_windows(w, "main", pe.SUBSYSTEM_WINDOWS_CUI, imports[:], nil, "ardoisetool_fm.exe"))
+	} else {
+		assert(elf.write(w, "main", "ardoisetool_fm"))
+	}
+}

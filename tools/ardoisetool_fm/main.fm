@@ -1,0 +1,128 @@
+module ardoisetool_fm
+
+// Pure-Formula project automation tool for Ardoise: checks, builds, tests,
+// static site generation, changelog management, packaging, and releases
+// with zero Odin.
+
+import "base:target"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "gt:site"
+import "gt:toolbox"
+
+REPOSITORY   :: "https://github.com/sachahjkl/ardoise"
+SITE_URL     :: "https://ardoise.froment.software/"
+DESCRIPTION  :: "Terminal"
+VERSION_MARK :: "{{version}}"
+
+GHOSTTY_COMMIT :: "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec"
+GHOSTTY_REMOTE :: "https://github.com/ghostty-org/ghostty.git"
+ZIG_VERSION    :: "0.17.0"
+
+LICENCE_DEV_SEED   :: "YXJkb2lzZS1kZXYtbGljZW5jZS10ZXN0LXNlZWQtMSE"
+LICENCE_HINT       :: "Open this file with Ardoise (Settings > General > Licence, Choose a file), or paste the key there."
+PADDLE_NAME        :: "Ardoise User License"
+PADDLE_DESCRIPTION :: "A personal, perpetual licence of Ardoise, the terminal."
+PADDLE_AMOUNTS     :: "supporter=1500"
+PADDLE_CURRENCY    :: "EUR"
+
+when target.OS == .Windows {
+	PROGRAM :: "build/ardoise_fm.exe"
+} else {
+	PROGRAM :: "build/ardoise_fm"
+}
+
+@(private)
+ardoise_site_meta :: proc(arena: ^memory.Arena, root: string) -> site.Meta {
+	m := site.meta_default(
+		name       = "Ardoise",
+		url        = SITE_URL,
+		repository = REPOSITORY,
+		tagline    = DESCRIPTION,
+		theme      = "#1f292f",
+		accent     = "#e3b77a",
+	)
+	m.changes, _ = path.join(arena, root, "CHANGELOG.md")
+	m.logo_file, _ = path.join(arena, root, "site/img/logo.png")
+	ld, _ := memory.arena_allocate_slice(arena, site.LD_Field, 3)
+	ld[0] = site.LD_Field{key = "applicationCategory", value = "DeveloperApplication"}
+	ld[1] = site.LD_Field{key = "operatingSystem", value = "Windows, Linux"}
+	ld[2] = site.LD_Field{key = "license", value = "https://opensource.org/license/mit"}
+	m.ld_fields = ld
+	return m
+}
+
+@(private)
+ardoise_downloads :: proc(arena: ^memory.Arena) -> []site.Download {
+	dl, _ := memory.arena_allocate_slice(arena, site.Download, 2)
+	dl[0] = site.Download{
+		os     = "windows",
+		label  = "Windows",
+		href   = "https://github.com/sachahjkl/ardoise/releases/download/v{{version}}/ardoise-{{version}}-windows-x64.zip",
+		detail = "v{{version}} · Windows 10 / 11 · x64 · .zip",
+	}
+	dl[1] = site.Download{
+		os     = "linux",
+		label  = "Linux",
+		href   = "https://github.com/sachahjkl/ardoise/releases/download/v{{version}}/ardoise-{{version}}-linux-x64.tar.gz",
+		detail = "v{{version}} · x64 · .tar.gz",
+	}
+	return dl
+}
+
+@(private)
+ardoise_project :: proc(arena: ^memory.Arena, root: string) -> toolbox.Project {
+	return toolbox.Project{
+		name         = "ardoise",
+		title        = "Ardoise",
+		description  = DESCRIPTION,
+		publisher    = "Froment Software",
+		repository   = REPOSITORY,
+		root         = root,
+		changelog    = "CHANGELOG.md",
+		version_file = "src/main.odin",
+		version_line = "APP_VERSION :: ",
+		program      = PROGRAM,
+		build_file   = "build.fm",
+		tests_dir    = "tests_fm",
+		site_dir     = "site",
+		site_meta    = ardoise_site_meta(arena, root),
+		downloads    = ardoise_downloads(arena),
+		version_mark = VERSION_MARK,
+		dist_dir     = "build/dist",
+	}
+}
+
+@(private)
+resolve_root :: proc(arena: ^memory.Arena) -> string {
+	cwd, ok := os.current_working_directory(arena)
+	if !ok do return "."
+	if root, found := toolbox.project_root(arena, cwd, "CHANGELOG.md"); found {
+		return root
+	}
+	return "."
+}
+
+main :: proc() -> int {
+	slab, alloc_ok := os.memory_allocate(128 * 1024 * 1024)
+	if !alloc_ok {
+		toolbox.write_stderr("ardoisetool_fm: cannot allocate working arena\n")
+		return 1
+	}
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	raw_args, args_ok := os.command_line_arguments(&arena)
+	if !args_ok || len(raw_args) < 1 {
+		toolbox.write_stderr("ardoisetool_fm: cannot read command line arguments\n")
+		return 2
+	}
+	joined := toolbox.args_joined(&arena, raw_args[1:])
+	root := resolve_root(&arena)
+	proj := ardoise_project(&arena, root)
+
+	commands := toolbox.standard_app_commands(&proj)
+	exit_code := toolbox.dispatch(&arena, "ardoisetool_fm", commands[:], joined)
+	return int(exit_code)
+}
