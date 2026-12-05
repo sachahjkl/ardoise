@@ -1,0 +1,113 @@
+#+build linux
+#module rex
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/linux"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+thread :: #import "std:threads"
+process :: #import "trame:process"
+
+@(private = "file")
+Fd_Transport :: struct {
+	using tr: Transport,
+	fd:       posix.FD,
+	closed:   bool,
+}
+
+@(private = "file")
+fd_transport :: proc(fd: posix.FD) -> ^Transport {
+	t := memory.allocator_new(os.heap_allocator(), Fd_Transport)
+	t.fd = fd
+	t.read = proc(tr: ^Transport, buf: []u8) -> (int, bool) {
+		f := (^Fd_Transport)(tr)
+		for !sync.atomic_load(&f.closed) {
+			n := posix.read(f.fd, raw_data(buf), uint(len(buf)))
+			if n > 0 { return int(n), true }
+			if n == 0 { return 0, false }
+			if posix.errno() == .EINTR { continue }
+			return 0, false
+		}
+		return 0, false
+	}
+	t.write = proc(tr: ^Transport, data: []u8) -> bool {
+		f := (^Fd_Transport)(tr)
+		rest := data
+		for len(rest) > 0 {
+			if sync.atomic_load(&f.closed) { return false }
+			n := posix.write(f.fd, raw_data(rest), uint(len(rest)))
+			if n > 0 { rest = rest[n:]; continue }
+			if n < 0 && posix.errno() == .EINTR { continue }
+			return false
+		}
+		return true
+	}
+	t.close = proc(tr: ^Transport) {
+		f := (^Fd_Transport)(tr)
+		if sync.atomic_exchange(&f.closed, true) { return }
+		_ = linux.socket_shutdown(i32(f.fd), linux.SHUT_RDWR)
+	}
+	t.free = proc(tr: ^Transport) {
+		f := (^Fd_Transport)(tr)
+		_ = posix.close(f.fd)
+		memory.allocator_free_ptr(os.heap_allocator(), f)
+	}
+	return t
+}
+
+// Connects a stream Unix domain socket at `path`.
+@(private)
+dial_unix :: proc(path: string) -> (^Transport, bool) {
+	if path == "" || len(path) >= 107 { return nil, false }
+	fd, err := linux.socket(.UNIX, .STREAM, {.CLOEXEC}, {})
+	if err != .NONE { return nil, false }
+	addr: linux.Sock_Addr_Un
+	addr.sun_family = .UNIX
+	copy(addr.sun_path[:], transmute([]u8)path)
+	if linux.connect(fd, &addr) != .NONE {
+		_ = posix.close(posix.FD(fd))
+		return nil, false
+	}
+	return fd_transport(posix.FD(fd)), true
+}
+
+// Resolves the local Rex server Unix socket path: explicit endpoint / $REX_SERVER, else personal
+// $XDG_RUNTIME_DIR/rex/server.sock, else shared /run/rex/server.sock.
+resolve_local_socket :: proc(explicit: string = "", allocator: Allocator = context.temp_allocator) -> (path: string, personal: bool) {
+	raw := explicit != "" ? explicit : os.get_env(context.temp_allocator, "REX_SERVER")
+	if raw != "" {
+		p := strings.trim_prefix(raw, "unix://")
+		return strings.clone_or_empty(allocator, p), false
+	}
+	rt := os.get_env(context.temp_allocator, "XDG_RUNTIME_DIR")
+	if rt == "" { rt = fmt.printf_alloc(context.temp_allocator, "/run/user/%d", fmt.value(int(linux.getuid()))) }
+	pers, _ := strings.concatenate(context.temp_allocator, []string{rt, "/rex/server.sock"})
+	if os.path_exists(pers) { return strings.clone_or_empty(allocator, pers), true }
+	if os.path_exists("/run/rex/server.sock") { return strings.clone_or_empty(allocator, "/run/rex/server.sock"), false }
+	return strings.clone_or_empty(allocator, pers), true
+}
+
+// Opens a transport to the local Rex server (auto-starting `rex server start` if needed when autostart is true).
+dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Transport, why: string) {
+	path, personal := resolve_local_socket(endpoint, context.temp_allocator)
+	if t, ok := dial_unix(path); ok { return t, "" }
+	if !autostart || !personal {
+		return nil, fmt.printf_alloc(context.temp_allocator, "cannot reach Rex server at %s", fmt.value(path))
+	}
+	// Start the personal Rex server in the background and poll briefly for its socket.
+	p, err := process.start({command = {"rex", "server", "start"}})
+	if err != .None {
+		return nil, "rex is not installed or could not start (install rex and run 'rex server start')"
+	}
+	_ = thread.create_and_start_with_poly_data(p, proc(p: os.Process) { _, _ = os.process_wait(p) }, context, self_cleanup = true)
+	began := os.tick_now()
+	for os.tick_since(began) < 5 * time.Second {
+		if t, ok := dial_unix(path); ok { return t, "" }
+		thread.sleep_milliseconds(15)
+	}
+	return nil, fmt.printf_alloc(context.temp_allocator, "Rex server did not answer at %s", fmt.value(path))
+}

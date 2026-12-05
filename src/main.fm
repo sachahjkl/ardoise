@@ -1,0 +1,118 @@
+// ardoise: a terminal that keeps your shells alive. src/md/README.md says how it is built.
+#module ardoise
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+cli :: #import "trame:cli"
+host :: #import "trame:host"
+instance :: #import "trame:instance"
+#import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
+process :: #import "trame:process"
+setup :: #import "trame:setup"
+
+APP_VERSION :: "0.8.0"
+APP_NAME    :: "ardoise"
+APP_TITLE   :: "Ardoise"
+APP_FOLDER  :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
+// libghostty-vt's commit, the one Trame's flake pins: a server of another one sends VT text, not snapshots
+VT_COMMIT   :: "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec"
+
+main :: proc() {
+	trace_mark(.Process)
+	cli.exit(run(os.args[1:]))
+}
+
+USAGE :: `ardoise: a native terminal client for Rex
+
+  ardoise                       open a window on your Rex sessions (or a new tab in the running window)
+  ardoise -S <endpoint>         connect to a specific Rex server socket or endpoint
+  ardoise --setup | --install | --uninstall | --status   the install
+  ardoise version
+  --pref name=value             a preference for this run only
+  --trace-start                 the start's steps and their times, on the standard error
+`
+
+run :: proc(given: []string) -> cli.Exit {
+	cmd, given_args := setup.command_of(given)
+	args := collections.array_alloc_slice(&given_args)
+	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
+	setup_asked := cmd == .Setup
+	if len(args) > 0 {
+		switch args[0] {
+		case "version", "--version":
+			line := fmt.printf_alloc(context.temp_allocator, "%s %s\n", fmt.value(APP_NAME), fmt.value(APP_VERSION))
+			_ = os.write_standard_output(line)
+			return .Done
+		case "help", "-h", "--help":
+			_ = os.write_standard_output(USAGE)
+			return .Done
+		}
+	}
+	remote := ""
+	prefs := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for i := 0; i < len(args); i += 1 {
+		a := args[i]
+		switch {
+		case a == "--trace-start":
+			trace_on = true
+		case (a == "-S" || a == "--server") && i + 1 < len(args):
+			i += 1
+			remote = args[i]
+		case a == "--pref" && i + 1 < len(args):
+			i += 1
+			collections.array_alloc_append(&prefs, "--pref")
+			collections.array_alloc_append(&prefs, args[i])
+		case strings.has_prefix(a, "--pref="):
+			collections.array_alloc_append(&prefs, a)
+		case:
+			_ = os.write_standard_error(USAGE)
+			return .Usage
+		}
+	}
+
+	// The server first: its connection (and its start, when none runs) goes on a thread of its own while the window
+	// opens. The window then finds its panes' screens filling (src/md/features/budgets.md, "Start").
+	conn := conn_start(remote != "" ? []string{remote} : nil)
+
+	// One window per person: a second start asks the first for a new tab, and ends. A window on another server (-S) is
+	// a process of its own, beside the first.
+	outcome: instance.Outcome = .First
+	owner: instance.Owner
+	if remote == "" {
+		message := app_message_make(platform.activation_token_from_env(context.temp_allocator), remote, setup_asked)
+		outcome, owner = instance.acquire({name = app_instance_name()}, transmute([]u8)message)
+		if outcome == .Forwarded { conn_stop(conn); return .Done }
+	} else {
+		outcome = .Other_Instance
+	}
+
+	p := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
+	ctx := context
+	ctx.logger = p.logger
+	context = ctx
+	defer host.program_end(&p)
+
+	app := app_open({conn = conn, pref_args = collections.array_alloc_slice(&prefs), last_crash = p.last_crash})
+	if app == nil {
+		if outcome == .First { instance.owner_stop(&owner) }
+		conn_stop(conn)
+		_ = os.write_standard_error("ardoise: no window could be opened\n")
+		return .Failed
+	}
+	trace_mark(.Window)
+	server: ^instance.Server
+	if outcome == .First { server = instance.serve_start(owner, app_message, app) }
+	platform.show_window(app.main.win)
+	prefs_page.install_offer(&app.install, &app.main.state, offer = SETUP_AT_START && !setup_asked)
+	if setup_asked { prefs_page.install_open(&app.install) }
+	for !app.quit && !platform.is_closed(app.main.win) {
+		host.hosts_wait([]^host.Host{&app.main})
+		app_step(app)
+	}
+	instance.serve_stop(server)
+	app_close(app)
+	return .Done
+}

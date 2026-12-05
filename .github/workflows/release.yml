@@ -15,7 +15,8 @@ permissions:
 
 jobs:
   # Built in Debian 12 (glibc 2.36): the archive starts on Debian 12, Ubuntu 22.04 and later.
-  # tk build_native auto-fetches gui_toolkit's prebuilt glibc 2.36 gt-native-linux-x64.tar.gz (no Rust/Cargo install).
+  # trame build_native auto-fetches gui_toolkit's prebuilt glibc 2.36 trame-native-linux-x64.tar.gz and
+  # trame-vt-linux-x64.tar.gz (no Rust/Cargo or Zig install).
   release:
     name: Linux x64
     runs-on: ubuntu-24.04
@@ -32,47 +33,29 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/setup-odin-linux
-
-      - name: Restore libghostty-vt cache
-        id: cache-vt
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            build/vt/libghostty-vt.a
-            build/vt/STAMP
-          key: vt-linux-release-v1-${{ hashFiles('tools/ardoisetool/build.odin') }}
+      - uses: ./.github/actions/setup-formula-linux
 
       - name: Build and test
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p build
-          odin build tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoisetool -vet
-          build/ardoisetool test
-          build/ardoisetool build release
-
-      - name: Save libghostty-vt cache
-        if: always() && steps.cache-vt.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            build/vt/libghostty-vt.a
-            build/vt/STAMP
-          key: vt-linux-release-v1-${{ hashFiles('tools/ardoisetool/build.odin') }}
+          formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/ardoisetool -o build/ardoisetool.o
+          cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool
+          rm -f build/ardoisetool.o
+          ./build/ardoisetool check
 
       - name: Package
         if: startsWith(github.ref, 'refs/tags/')
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          build/ardoisetool package ${{ github.ref_name }}
-          build/ardoisetool notes ${{ github.ref_name }} > build/notes.md
+          ./build/ardoisetool package ${{ github.ref_name }}
+          ./build/ardoisetool notes ${{ github.ref_name }} > build/notes.md
 
       - name: Package (a try, unsigned)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        run: build/ardoisetool package
+        run: ./build/ardoisetool package
 
       - uses: actions/upload-artifact@v4
         with:
@@ -86,7 +69,7 @@ jobs:
           path: build/notes.md
 
   # Windows: the archive and its signed update, built in parallel with Linux.
-  # tk build_native auto-fetches gui_toolkit's prebuilt gt-native-windows-x64.zip (no Cargo build).
+  # trame build_native auto-fetches gui_toolkit's prebuilt trame-native-windows-x64.zip and trame-vt-windows-x64.zip.
   windows:
     name: Windows x64
     runs-on: windows-2025
@@ -96,16 +79,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./ext/gui_toolkit/.github/actions/setup-odin
-
-      - name: Restore libghostty-vt cache
-        id: cache-vt
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            build/vt/ghostty-vt-static.lib
-            build/vt/STAMP
-          key: vt-windows-v1-${{ hashFiles('tools/ardoisetool/build.odin') }}
+      - uses: ./ext/gui_toolkit/.github/actions/setup-formula
 
       - name: Restore D3D12 runtime cache
         id: cache-d3d12
@@ -115,7 +89,7 @@ jobs:
             ext/gui_toolkit/build/D3D12
             ext/gui_toolkit/build/d3d10warp.dll
             ext/gui_toolkit/build/LICENSE-WARP.txt
-          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
 
       - name: Build, test, package
         shell: pwsh
@@ -124,26 +98,19 @@ jobs:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          odin build tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoisetool.exe -vet
+          formula build --emit-obj --target windows --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/ardoisetool -o build/ardoisetool.obj
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          build/ardoisetool.exe check
+          lld-link build/ardoisetool.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/ardoisetool.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item -Force -ErrorAction SilentlyContinue build/ardoisetool.obj
+          ./build/ardoisetool.exe check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ("${{ github.ref }}".StartsWith("refs/tags/")) {
-            build/ardoisetool.exe package ${{ github.ref_name }}
+            ./build/ardoisetool.exe package ${{ github.ref_name }}
           } else {
-            build/ardoisetool.exe package
+            ./build/ardoisetool.exe package
           }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      - name: Save libghostty-vt cache
-        if: always() && steps.cache-vt.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            build/vt/ghostty-vt-static.lib
-            build/vt/STAMP
-          key: vt-windows-v1-${{ hashFiles('tools/ardoisetool/build.odin') }}
 
       - name: Save D3D12 runtime cache
         if: always() && steps.cache-d3d12.outputs.cache-hit != 'true'
@@ -154,7 +121,7 @@ jobs:
             ext/gui_toolkit/build/D3D12
             ext/gui_toolkit/build/d3d10warp.dll
             ext/gui_toolkit/build/LICENSE-WARP.txt
-          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
 
       - uses: actions/upload-artifact@v4
         with:

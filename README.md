@@ -22,7 +22,7 @@ One file for Windows and Linux, in English and in French. It installs itself and
 ```sh
 git clone --recurse-submodules https://github.com/sachahjkl/ardoise
 cd ardoise
-nix develop        # Linux: the pinned Odin and Zig, Rust, the hooks
+nix develop        # Linux: the pinned Formula compiler, prebuilt native libraries, the hooks
 ./build.sh         # Windows: build.bat
 ```
 

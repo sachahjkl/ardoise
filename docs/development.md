@@ -5,27 +5,27 @@
 ```sh
 git clone --recurse-submodules https://github.com/sachahjkl/ardoise
 cd ardoise
-nix develop        # the pinned Odin, prebuilt gt_native, Zig 0.17.0, the git hooks
+nix develop        # the pinned Formula compiler, prebuilt trame_native and libghostty-vt, the git hooks
 ```
 
-Without Nix: Odin `dev-2026-11a` (`odin.version`), clang and lld, fontconfig (`tk build_native` fetches the toolkit's
-prebuilt native library; cargo is needed only for `notices` metadata or local native rebuilds with `GT_NATIVE_BUILD_LOCAL=1`).
-Zig is fetched by the build, pinned.
+Without Nix: Formula, clang and lld, fontconfig (`trame build_native` fetches the toolkit's prebuilt native library and
+libghostty-vt; cargo is needed only for `notices` metadata or local native rebuilds with `TRAME_NATIVE_BUILD_LOCAL=1`).
 
 ## ardoisetool
 
 Every step is a command of `tools/ardoisetool`. `./build.sh` is its shortcut for `build`.
 
 ```sh
-odin run tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoisetool -keep-executable -- help
+formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/ardoisetool -o build/ardoisetool.o && cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool && rm -f build/ardoisetool.o
+./build/ardoisetool help
 ```
 
 | Command | What it does |
 |---|---|
-| `build [release]` | libghostty-vt when its pin moved, the toolkit's native library when its sources changed, then `build/ardoise` |
+| `build [release]` | the toolkit's native library and libghostty-vt when needed, then `build/ardoise` |
 | `test [names]` | the tests of `src` and of the packages for the toolkit, with no window of the system |
-| `check` | the changelog and the roadmap, the binding against the headers, the scopes, `odin check -vet` for this system, Windows and macOS and of the tool, the tests, a release build |
-| `vt [--check]` | `src/vt/vt_gen.odin` from libghostty-vt's headers |
+| `check` | the changelog and the roadmap, the binding against the headers, the scopes, `formula check` for Linux and Windows and of the tool, the tests, a release build |
+| `vt [--check]` | `src/vt/vt_gen.fm` from libghostty-vt's headers |
 | `bench start|latency|flood|scroll|resize|all` | the budgets, measured on this machine (an optimised build) |
 | `shots [--out folder]` | the README's and the site's pictures: the program's own frames, headless |
 | `changelog new <type> <text>`, `check`, `preview` | a fragment of `changelog.d/`, their check, what the next version brings |
@@ -34,13 +34,12 @@ odin run tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoise
 | `site build|check|card` | the site |
 | `i18n fr [-check]` | `i18n/fr.txt` from the code's texts |
 
-`GT=<folder>` builds against another checkout of gui_toolkit.
+`TRAME=<folder>` builds against another checkout of gui_toolkit.
 
 The flake's package does not read the submodule: it takes the toolkit from the input `gui_toolkit` of `flake.nix`,
 pinned to a commit. A move of the submodule moves the pin too: set the input's url to
 `github:sachahjkl/gui_toolkit/<the submodule's commit>`, then `nix flake lock`. `check` refuses a pin that is not the
-submodule's commit. The flake builds libghostty-vt itself (Zig 0.17.0 pinned, its packages a fixed-output fetch) and puts
-it in `build/vt` with the stamp the tool writes.
+submodule's commit. The flake reuses `gui_toolkit`'s Formula compiler, `trame_native`, and `libghostty-vt` derivations.
 
 ## A change
 

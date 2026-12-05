@@ -3,15 +3,15 @@ Third-party notices
 ardoise is under the MIT licence (LICENSE). Its executable also holds the works below, each under its own
 licence, whose text follows. This file is written by the notices command of the project's tool.
 
-- gui_toolkit: MIT
-- gui_toolkit's attributions (the RAD Debugger's design, MIT; Slug's shader, MIT): MIT
+- Trame: MIT
+- Trame's attributions (the RAD Debugger's design, MIT; Slug's shader, MIT): MIT
 - Roboto (the embedded interface font): Apache-2.0
 - Paper Mono (the embedded monospace font): OFL-1.1
 - Lucide (the icons): ISC
 - The Nix snowflake (the setup's screen for a copy from the Nix store): CC-BY-4.0
-- Odin's core library: BSD-3-Clause
-- libghostty-vt (the terminal's emulation): MIT
-- the Rust crates of the native libraries (gui_toolkit's native/text, gui_toolkit's native/a11y):
+- Formula standard library: MIT
+- libghostty-vt (Ghostty's terminal emulation, trame:vt): MIT
+- the Rust crates of the native libraries (Trame's native/text, Trame's native/a11y):
   - accesskit 0.25.2: MIT OR Apache-2.0
   - accesskit_consumer 0.39.2: MIT OR Apache-2.0
   - accesskit_windows 0.35.2: MIT OR Apache-2.0
@@ -64,7 +64,7 @@ licence, whose text follows. This file is written by the notices command of the 
   - zerovec 0.11.9: Unicode-3.0
 
 ================================================================================
-gui_toolkit (MIT)
+Trame (MIT)
 ================================================================================
 
 MIT License
@@ -90,7 +90,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-gui_toolkit's attributions (the RAD Debugger's design, MIT; Slug's shader, MIT) (MIT)
+Trame's attributions (the RAD Debugger's design, MIT; Slug's shader, MIT) (MIT)
 ================================================================================
 
 # Attribution
@@ -159,7 +159,7 @@ monospace face of a program that gives none:
 ## Emoji (optional, `font.set_emoji_source`)
 
 - Noto Color Emoji (COLR v1), copyright Google, SIL Open Font License 1.1 (`src/font/data/NotoColorEmoji-OFL.txt`), is not part of
-  this repository: `tools/tk fetch_emoji` fetches it (Google Fonts' build, pinned by commit and SHA-256) for programs that
+  this repository: `tools/trame fetch_emoji` fetches it (Google Fonts' build, pinned by commit and SHA-256) for programs that
   ship it. The COLR interpreter itself reads any COLR font.
 - `src/font/emoji_data.odin` is generated from Unicode's `emoji-data.txt` (Unicode 18.0.0, Unicode License v3,
   <https://www.unicode.org/license.txt>).
@@ -167,7 +167,7 @@ monospace face of a program that gives none:
 
 ## Native text backend (optional, `-define:FONT_BACKEND=native`)
 
-`native/text` (in `gt_native.lib`, linked statically; `src/font/backend_native.odin`) is the portable text backend used on
+`native/text` (in `trame_native.lib`, linked statically; `src/font/backend_native.odin`) is the portable text backend used on
 every platform in place of DirectWrite. It is built on, under their own licenses:
 
 - [HarfRust](https://github.com/harfbuzz/harfrust) (`harfrust` 0.15.0), MIT, the shaper (a Rust port of HarfBuzz):
@@ -184,7 +184,7 @@ Exact versions and SHA-256 are in `native/text/Cargo.lock` (the build runs `--lo
 
 ## Accessibility adapter (optional, `-define:A11Y_ACCESSKIT=true`)
 
-`native/a11y` (in `gt_native.lib`, linked statically) is built on [AccessKit](https://github.com/AccessKit/accesskit)
+`native/a11y` (in `trame_native.lib`, linked statically) is built on [AccessKit](https://github.com/AccessKit/accesskit)
 (`accesskit` 0.25.2, `accesskit_consumer` 0.39.2, `accesskit_windows` 0.35.2), MIT or Apache-2.0, and its dependencies:
 the [windows](https://github.com/microsoft/windows-rs) crates 0.62 (MIT or Apache-2.0), `hashbrown` and `uuid` (MIT or
 Apache-2.0), `foldhash` (Zlib), and the build-time crates `syn`, `quote`, `proc-macro2`, `static_assertions` (MIT or
@@ -195,7 +195,7 @@ Apache-2.0) and `unicode-ident` ((MIT or Apache-2.0) and Unicode-3.0). Exact ver
 
 The renderer and application SPIR-V and DXIL blobs (`src/render/shaders/`, `src/ui/shaders/`, `tests/appshaders/shaders/`)
 are compiled from Bento sources by Shokado 0.1.0-alpha (<https://shokado.org>), built from its source release by the flake or
-fetched by `tools/tk fetch_shokado`. The compiler tools run at build time only, while each compiled shader blob links code from
+fetched by `tools/trame fetch_shokado`. The compiler tools run at build time only, while each compiled shader blob links code from
 Shokado's MIT-licensed standard library (`std.sbc`), which is embedded in executables with those blobs. Shokado is MIT licensed:
 
     Copyright © 2026 Dale Weiler
@@ -219,7 +219,7 @@ COPYRIGHT file gives them.
 
 ## The Direct3D 12 runtime (embedded in every Windows program)
 
-`tools/tk fetch_d3d12` fetches the Agility SDK's `D3D12Core.dll` (NuGet `Microsoft.Direct3D.D3D12` 1.620.2) and WARP's
+`tools/trame fetch_d3d12` fetches the Agility SDK's `D3D12Core.dll` (NuGet `Microsoft.Direct3D.D3D12` 1.620.2) and WARP's
 `d3d10warp.dll` (NuGet `Microsoft.Direct3D.WARP` 1.0.22) into the toolkit's build folder, with each package's licence
 (`D3D12/LICENSE-Agility-SDK.txt`, `LICENSE-WARP.txt`), and writes the zlib-compressed `D3D12/D3D12Core.dll.zlib` that every
 Windows program embeds (`src/render/d12_agility.odin`) and extracts to the user's cache on first start. Passing `-debug` also
@@ -595,29 +595,33 @@ Licence: Creative Commons Attribution 4.0 International (CC BY 4.0), https://cre
 The file is used as published; its colours are drawn flat (the toolkit's SVG reader takes a gradient's first colour).
 
 ================================================================================
-Odin's core library (BSD-3-Clause)
+Formula standard library (MIT)
 ================================================================================
 
-Copyright (c) 2016-2025 Ginger Bill. All rights reserved.
+MIT License
 
-This software is provided 'as-is', without any express or implied
-warranty. In no event will the authors be held liable for any damages
-arising from the use of this software.
+Copyright (c) 2026 sachahjkl
 
-Permission is granted to anyone to use this software for any purpose,
-including commercial applications, and to alter it and redistribute it
-freely, subject to the following restrictions:
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-1. The origin of this software must not be misrepresented; you must not
-   claim that you wrote the original software. If you use this software
-   in a product, an acknowledgment in the product documentation would be
-   appreciated but is not required.
-2. Altered source versions must be plainly marked as such, and must not be
-   misrepresented as being the original software.
-3. This notice may not be removed or altered from any source distribution.
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ================================================================================
-libghostty-vt (the terminal's emulation) (MIT)
+libghostty-vt (Ghostty's terminal emulation, trame:vt) (MIT)
 ================================================================================
 
 MIT License

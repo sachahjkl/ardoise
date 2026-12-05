@@ -1,0 +1,174 @@
+#module ardoise
+
+// The window's input before the interface sees it: the keys go to the pane with the keyboard, the pointer to the pane
+// that holds a press, else to the one under it (termview.event). What the window does itself stays the interface's: its
+// keys (actions.fm), a dialog's or the palette's input, the settings, the title bar. A pane's outcome that needs the
+// window (copy, paste, a menu, a link) is done here.
+
+#import "std:collections"
+json :: #import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:sync"
+host :: #import "trame:host"
+i18n :: #import "trame:i18n"
+#import "trame:platform"
+#import "trame:ui"
+termview :: #import "termview"
+
+app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
+	app := (^App)(h.user)
+	kept := collections.array_alloc_make(context.temp_allocator, platform.Event, len(events))
+	st := &h.state
+	covered := app.settings_open || ui.palette_is_open(&app.palette) || st.modals_open.count > 0 || st.menus.count > 0
+	keyboard := covered ? nil : focused_pane(app)
+	for e in events {
+		out := termview.Outcome.Ignored
+		pv: ^Pane_View
+		#partial switch e.kind {
+		case .Clipboard_Data:
+			if e.clipboard.id == app.clip_id && e.clipboard.ok {
+				if p := pane_view_of(app, app.clip_pane); p != nil { termview.paste(&p.view, e.clipboard.text) }
+				continue
+			}
+		case .Key_Press:
+			if action_key(e.key, e.mods) { break }   // (the window's: read by window_keys in the build)
+			// (the toolkit's debug window: its key is read at the end of the build, so a shell must not take it first)
+			if ui.DEBUG_WINDOW && e.key == .D && e.mods == {.Ctrl, .Alt, .Shift} { break }
+			pv = keyboard
+			if pv != nil { out = termview.event(&pv.view, e) }
+		case .Key_Release, .Text:
+			pv = keyboard
+			if pv != nil { out = termview.event(&pv.view, e) }
+		case .Scroll, .Mouse_Press:
+			if covered { break }
+			pv = pane_at(app, e.pos)
+			if pv == nil { break }
+			if e.kind == .Mouse_Press && pv.id != app.focus { pane_focus(app, pv.id) }
+			out = termview.event(&pv.view, e)
+		case .Mouse_Release, .Mouse_Move:
+			pv = pane_pressed(app)
+			if pv == nil && !covered { pv = pane_at(app, e.pos) }
+			if pv == nil { break }
+			was := pv.view.press
+			out = termview.event(&pv.view, e)
+			// (a selection made with the pointer: to the clipboard at once, when the settings say so)
+			if was == .Select && pv.view.press == .None && app.settings.copy_select {
+				if text := termview.selection_text(&pv.view, context.temp_allocator); text != "" { platform.set_clipboard(app.main.win, text) }
+			}
+		}
+		outcome(app, pv, out, e.pos)
+		if out == .Ignored { collections.array_alloc_append(&kept, e) }
+	}
+	return collections.array_alloc_slice(&kept)
+}
+
+@(private = "file")
+outcome :: proc(app: ^App, pv: ^Pane_View, out: termview.Outcome, at: [2]f32) {
+	if pv == nil { return }
+	switch out {
+	case .Ignored, .Taken:
+	case .Copy:  copy_selection(app)
+	case .Paste: paste_ask(app)
+	case .Menu:  app.menu_pane, app.menu_at = pv.id, at; ui.menu_open(PANE_MENU, at)
+	case .Open_Link:
+		uri := pv.view.link_uri
+		// (a page of the web opens at once; anything else, a file, a scheme of a program, asks first)
+		if strings.has_prefix(uri, "http://") || strings.has_prefix(uri, "https://") {
+			launch(app, .Url, uri)
+		} else {
+			link_ask(app, uri)
+		}
+	}
+	host_settle(app)
+}
+
+// The pane under `p` in the window, by the last frame's layout (nil: none).
+pane_at :: proc(app: ^App, p: [2]f32) -> ^Pane_View {
+	c := app.conn
+	if c == nil { return nil }
+	sync.mutex_lock(&c.lock)
+	defer sync.mutex_unlock(&c.lock)
+	t := shown_tab(app)
+	if t == nil { return nil }
+	ids := collections.array_alloc_make(context.temp_allocator, u32, 0)
+	node_panes_m(t.layout, &ids)
+	for id in collections.array_alloc_slice(&ids) {
+		pv := collections.map_alloc_get_or_zero(&c.panes, id)
+		if pv != nil && termview.contains(&pv.view, p) { return pv }
+	}
+	return nil
+}
+
+// The pane that holds a press (its release comes wherever the pointer is).
+pane_pressed :: proc(app: ^App) -> ^Pane_View {
+	c := app.conn
+	if c == nil { return nil }
+	sync.mutex_lock(&c.lock)
+	defer sync.mutex_unlock(&c.lock)
+	for entry in c.panes.entries {
+		if entry.state != .Occupied { continue }
+		if entry.value.view.press != .None { return entry.value }
+	}
+	return nil
+}
+
+////////////////////////////////
+// What the server says besides the model
+
+event_take :: proc(app: ^App, text: string, c: ^Conn) {
+	v, err := json.parse_value(context.temp_allocator, transmute([]u8)text)
+	if err.kind != .None { return }
+	pane := u32(json_int(v, "pane"))
+	switch json_text(v, "event") {
+	case "perform":
+		perform(app, c, json_text(v, "call_id"), json_text(v, "action"), json_text(v, "url"))
+	case "bell":
+		// (the window not in front: the taskbar asks for attention)
+		if !app.main.win.active { platform.taskbar_attention(app.main.win, true) }
+	case "notify":
+		title, body := json_text(v, "title"), json_text(v, "body")
+		shown := app.main.win.active && pane_shown(app, pane)
+		if !shown {
+			if title == "" { title = APP_TITLE }
+			launch(app, .Notify, title, body)
+		}
+	case "clipboard":
+		if app.settings.clipboard {
+			platform.set_clipboard(app.main.win, json_text(v, "text"))
+			say(app, i18n.tr("A program copied to the clipboard"))
+		}
+	case "exit":
+		code := json_int(v, "code")
+		if code != 0 { say(app, i18n.tr("A program ended with code %d"), fmt.value(code)) }
+	}
+}
+
+// What this window does for another client (client.perform): `rex open` asks client.url.open. A web page opens at
+// once; any other link asks first, as a link of a shell does, since any client of the server may ask. The reply goes
+// back on the connection that asked.
+perform :: proc(app: ^App, c: ^Conn, call_id, action, url: string) {
+	reply: string
+	switch {
+	case action != CLIENT_URL_OPEN:
+		msg := fmt.printf_alloc(context.temp_allocator, "Ardoise has no action %s", fmt.value(action))
+		reply = fmt.printf_alloc(context.temp_allocator, `{"call_id":%s,"error":{"code":"not_supported","message":%s}}`,
+			fmt.value(json_quoted(call_id)), fmt.value(json_quoted(msg)))
+	case url == "":
+		reply = fmt.printf_alloc(context.temp_allocator, `{"call_id":%s,"error":{"code":"bad_request","message":"no url"}}`,
+			fmt.value(json_quoted(call_id)))
+	case:
+		if strings.has_prefix(url, "http://") || strings.has_prefix(url, "https://") { launch(app, .Url, url) } else { link_ask(app, url) }
+		reply = fmt.printf_alloc(context.temp_allocator, `{"call_id":%s,"result":null}`, fmt.value(json_quoted(call_id)))
+	}
+	conn_call(c, "client.reply", reply)
+}
+
+// Whether a pane is in the tab shown.
+pane_shown :: proc(app: ^App, pane: u32) -> bool {
+	t := shown_tab(app)
+	if t == nil { return false }
+	return tab_pane(t, pane) != nil
+}
+
+PANE_MENU :: "###pane_menu"

@@ -1,0 +1,211 @@
+#module ardoise
+
+// What each pane's program says besides its output: its title (OSC 0/2), its folder (OSC 7), the program in the
+// foreground, its status (OSC 7501), its progress (OSC 9;4), its bell, its exit, its notifications and its copies.
+// Rex sends each as a block event of com.superlogical.terminal on the connection attached to the session.
+//
+// Events only tell changes, so a pane shown for the first time is asked once for its title, its processes, its
+// statuses and its folder (pane_live_probe). The state is kept per block on the connection, under its lock, apart from
+// the views: a model rebuilt from a new view (a split, a new tab) copies it again and loses nothing.
+
+#import "std:collections"
+json :: #import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+
+Pane_Live :: struct {
+	title, pwd, program: string,                                             // owned
+	status, status_kind, status_message, status_title, status_app: string,   // owned: the root record of OSC 7501
+	progress:       int,    // -1 none, -2 indeterminate
+	progress_error: bool,
+	bell:           bool,   // rang since the person last typed in the pane
+	exited:         bool,
+	exit_code:      int,
+	probed:         bool,   // its first values asked
+}
+
+@(private = "file")
+live_of_locked :: proc(c: ^Conn, block_rex_id: string) -> ^Pane_Live {
+	if l := collections.map_alloc_get_or_zero(&c.live, block_rex_id); l != nil { return l }
+	heap := os.heap_allocator()
+	l := memory.allocator_new(heap, Pane_Live)
+	l.progress = -1
+	l.exit_code = -1
+	collections.map_alloc_set(&c.live, strings.clone_or_empty(heap, block_rex_id), l)
+	return l
+}
+
+pane_live_free :: proc(c: ^Conn) {
+	heap := os.heap_allocator()
+	for entry in c.live.entries {
+		if entry.state != .Occupied { continue }
+		memory.allocator_free_string(heap, entry.key)
+		l := entry.value
+		for s in ([]string{l.title, l.pwd, l.program, l.status, l.status_kind, l.status_message, l.status_title, l.status_app}) {
+			memory.allocator_free_string(heap, s)
+		}
+		memory.allocator_free_ptr(heap, l)
+	}
+	collections.map_alloc_destroy(&c.live)
+}
+
+@(private = "file")
+set :: proc(field: ^string, value: string) {
+	heap := os.heap_allocator()
+	memory.allocator_free_string(heap, field^)
+	field^ = strings.clone_or_empty(heap, value)
+}
+
+// The name a process goes by: the script an interpreter runs, else its first argument (-zsh: zsh), else its name.
+program_name :: proc(p: json.Value) -> string {
+	base :: proc(s: string) -> string { return s[strings.last_index_byte(s, '/') + 1:] }
+	if s := json_text(p, "script"); s != "" { return base(s) }
+	if a := strings.trim_left(json_text(p, "argv0"), "-"); a != "" { return base(a) }
+	return json_text(p, "name")
+}
+
+// A folder as a program reports it: a file:// URL (OSC 7, with its host) or a path.
+@(private = "file")
+pwd_path :: proc(pwd: string) -> string {
+	if !strings.has_prefix(pwd, "file://") { return pwd }
+	rest := pwd[len("file://"):]
+	if i := strings.index_byte(rest, '/'); i >= 0 { return rest[i:] }
+	return rest
+}
+
+@(private = "file")
+status_set :: proc(l: ^Pane_Live, rec: json.Value) {
+	set(&l.status, json_text(rec, "state"))
+	set(&l.status_kind, json_text(rec, "kind"))
+	set(&l.status_message, json_text(rec, "msg"))
+	set(&l.status_title, json_text(rec, "title"))
+	set(&l.status_app, json_text(rec, "effective_app"))
+}
+
+// One block event of a terminal (Rex's block_event): the pane's state follows, and what the window must act on (a
+// bell, a notification, a copy, an exit) goes to the interface's events.
+pane_live_event :: proc(c: ^Conn, pl: json.Value) {
+	bid := json_text(pl, "block_id")
+	if bid == "" { return }
+	p := json_field(pl, "payload")
+	pane := rex_id_u32(bid)
+	heap := os.heap_allocator()
+	sync.mutex_lock(&c.lock)
+	l := live_of_locked(c, bid)
+	switch json_text(pl, "name") {
+	case "title_changed":
+		set(&l.title, json_text(p, "title"))
+	case "pwd_changed":
+		set(&l.pwd, pwd_path(json_text(p, "pwd")))
+	case "process_changed":
+		// (no ancestors: the foreground is the terminal's own program, the shell at its prompt)
+		anc, _ := json_field(p, "ancestors").(json.Array)
+		set(&l.program, anc.count > 0 ? program_name(json_field(p, "foreground")) : "")
+	case "program_status_changed":
+		if json_text(p, "id") == "" { status_set(l, json_field(p, "record")) }
+	case "program_status_removed":
+		ids, _ := json_field(p, "ids").(json.Array)
+		for id in json.array_slice(&ids) { if s, is := id.(json.String); is && s == "" { status_set(l, nil) } }
+	case "progress_report":
+		switch json_text(p, "state") {
+		case "set":           l.progress, l.progress_error = int(json_int(p, "progress")), false
+		case "indeterminate": l.progress, l.progress_error = -2, false
+		case "error":         l.progress_error = true
+		case "remove":        l.progress, l.progress_error = -1, false
+		}
+	case "bell":
+		l.bell = true
+		collections.array_alloc_append(&c.events, fmt.printf_alloc(heap, `{"event":"bell","pane":%d}`, fmt.value(pane)))
+	case "child_exited":
+		l.exited, l.exit_code = true, int(json_int(p, "exit_code", -1))
+		collections.array_alloc_append(&c.events, fmt.printf_alloc(heap, `{"event":"exit","pane":%d,"code":%d}`, fmt.value(pane), fmt.value(l.exit_code)))
+	case "desktop_notification":
+		collections.array_alloc_append(&c.events, fmt.printf_alloc(heap, `{"event":"notify","pane":%d,"title":%s,"body":%s}`,
+			fmt.value(pane), fmt.value(json_quoted(json_text(p, "title"))), fmt.value(json_quoted(json_text(p, "body")))))
+	case "clipboard_written":
+		if text := json_text(p, "text"); text != "" {
+			collections.array_alloc_append(&c.events, fmt.printf_alloc(heap, `{"event":"clipboard","pane":%d,"text":%s}`,
+				fmt.value(pane), fmt.value(json_quoted(text))))
+		}
+	}
+	conn_rebuild_model_locked(c)
+	sync.mutex_unlock(&c.lock)
+	conn_wake(c)
+}
+
+// The person typed in the pane: its bell is answered.
+pane_live_typed :: proc(c: ^Conn, block_rex_id: string) {
+	sync.mutex_lock(&c.lock)
+	defer sync.mutex_unlock(&c.lock)
+	if l := collections.map_alloc_get_or_zero(&c.live, block_rex_id); l != nil && l.bell {
+		l.bell = false
+		conn_rebuild_model_locked(c)
+	}
+}
+
+// Asks a pane shown for the first time for what its events only change. From any thread: the calls are queued.
+pane_live_probe :: proc(c: ^Conn, session_rex_id, block_rex_id: string) {
+	sync.mutex_lock(&c.lock)
+	l := live_of_locked(c, block_rex_id)
+	asked := l.probed
+	l.probed = true
+	sync.mutex_unlock(&c.lock)
+	if asked { return }
+	args := fmt.printf_alloc(context.temp_allocator, `{"session_id":%s,"block_id":%s,"args":{}}`,
+		fmt.value(json_quoted(session_rex_id)), fmt.value(json_quoted(block_rex_id)))
+	Probe :: struct { c: ^Conn, block: string, method: string }
+	heap := os.heap_allocator()
+	for method in ([]string{"title", "process", "program_status", "pwd"}) {
+		pr := memory.allocator_new(heap, Probe)
+		pr^ = {c, strings.clone_or_empty(heap, block_rex_id), method}
+		conn_call(c, fmt.printf_alloc(context.temp_allocator, "com.superlogical.terminal.%s", fmt.value(method)), args, proc(user: rawptr, res, ec, _em: string) {
+			pr := (^Probe)(user)
+			c := pr.c
+			defer {
+				h := os.heap_allocator()
+				memory.allocator_free_string(h, pr.block)
+				memory.allocator_free_ptr(h, pr)
+			}
+			if ec != "" { return }
+			v, err := json.parse_value(context.temp_allocator, transmute([]u8)res)
+			if err.kind != .None { return }
+			sync.mutex_lock(&c.lock)
+			l := live_of_locked(c, pr.block)
+			switch pr.method {
+			case "title":
+				set(&l.title, json_text(v, "title"))
+			case "pwd":
+				set(&l.pwd, pwd_path(json_text(v, "pwd")))
+			case "process":
+				fg, child := json_field(v, "foreground"), json_field(v, "child")
+				own := fg == nil || child == nil || json_int(fg, "pid") == json_int(child, "pid")
+				set(&l.program, own ? "" : program_name(fg))
+			case "program_status":
+				records, _ := json_field(v, "records").(json.Array)
+				for rec in json.array_slice(&records) { if json_text(rec, "id") == "" { status_set(l, rec) } }
+			}
+			conn_rebuild_model_locked(c)
+			sync.mutex_unlock(&c.lock)
+			conn_wake(c)
+		}, pr)
+	}
+}
+
+// The live state of a pane into the model's copy of it (the model's allocator).
+pane_live_copy :: proc(alloc: Allocator, p: ^Pane_M, l: ^Pane_Live) {
+	if l == nil { return }
+	if l.title != "" { p.title = strings.clone_or_empty(alloc, l.title) }
+	p.pwd = strings.clone_or_empty(alloc, l.pwd)
+	p.program = strings.clone_or_empty(alloc, l.program)
+	p.status = strings.clone_or_empty(alloc, l.status)
+	p.status_kind = strings.clone_or_empty(alloc, l.status_kind)
+	p.status_message = strings.clone_or_empty(alloc, l.status_message)
+	p.status_title = strings.clone_or_empty(alloc, l.status_title)
+	p.status_app = strings.clone_or_empty(alloc, l.status_app)
+	p.progress, p.progress_error = l.progress, l.progress_error
+	p.bell, p.exited = l.bell, l.exited
+	p.last_exit = l.exited ? l.exit_code : -1
+}

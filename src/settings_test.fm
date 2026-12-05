@@ -1,0 +1,24 @@
+#module ardoise
+
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
+
+// Every preference of ardoise's own has its line in docs/configuration.md.
+@(test)
+every_preference_is_documented :: proc(t: ^testing.T) {
+	doc :: #load("../docs/configuration.md", string)
+	for d in PREF_DEFS {
+		testing.expectf(t, strings.contains(doc, fmt.printf_alloc(context.temp_allocator, "| `%s` |", fmt.value(d.name))),
+			"docs/configuration.md has no line for %s", fmt.value(d.name))
+	}
+}
+
+// Every Action enum value is populated in ACTIONS (split across tables at init).
+@(test)
+every_action_is_defined :: proc(t: ^testing.T) {
+	actions_init()
+	for a in Action {
+		testing.expectf(t, ACTIONS[a].id != "", "ACTIONS[%d] has no id", fmt.value(int(a)))
+	}
+}

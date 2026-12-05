@@ -1,0 +1,13 @@
+#+build !linux
+#+build !windows
+#module rex
+
+resolve_local_socket :: proc(explicit: string = "", allocator: Allocator = context.temp_allocator) -> (path: string, personal: bool) {
+	_ = explicit; _ = allocator
+	return "", false
+}
+
+dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Transport, why: string) {
+	_ = endpoint; _ = autostart
+	return nil, "Rex local transport not yet supported on this platform"
+}

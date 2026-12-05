@@ -1,0 +1,96 @@
+#module ardoisetool
+
+// build, test, check: the toolkit's (toolbox.build_commands), the same steps on a laptop and in the CI.
+// libghostty-vt is managed by Trame via toolbox.Feature.Vt (reused from TRAME_NATIVE_PREBUILT, fetched from
+// Trame's release archives, or built with pinned Zig by trame build_native).
+
+#import "base:target"
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+changelog :: #import "trame:changelog"
+toolbox :: #import "trame:toolbox"
+
+VT_HEADERS     :: "ext/gui_toolkit/build/vt/ghostty/include/ghostty/vt"
+GHOSTTY_COMMIT :: "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec"
+
+// The packages that have tests. One thread for the program's: its tests share one interface.
+TESTS := [4]toolbox.Test_Package{
+	{path = "src", one_thread = true}, {path = "src/vt"}, {path = "src/termview", one_thread = true}, {path = "src/rex"},
+}
+CHECKS := [1]toolbox.Build_Check{check_vt_binding}
+
+build_options :: proc() -> toolbox.Build_Options {
+	p := project()
+	// (notices: the archive ships THIRD-PARTY-NOTICES, so check keeps it up to date)
+	return {
+		project = p, changelog_command = changelog.command(p), tests = TESTS[:], catalogues = I18N, notices = true,
+		prepare = prepare_vt, checks = CHECKS[:], iterate = .Dev, fresh = true,
+	}
+}
+
+// (where the headers are: a local Zig build of the emulation brings them; prebuilt/Nix builds keep only the library,
+// and then the binding is checked on machines that have them)
+@(private = "file")
+check_vt_binding :: proc(p: toolbox.Project) -> bool {
+	headers := fmt.printf_alloc(context.temp_allocator, "%s/build/vt/ghostty/include/ghostty/vt", fmt.value(toolbox.toolkit_dir(p)))
+	return !os.path_exists(headers) || vt_gen_run(headers, true)
+}
+
+@(private = "file")
+prepare_vt :: proc(p: toolbox.Project) -> bool {
+	// Windows: test executables live in build/ and need WARP 1.0.22 (Shader Model 6.9) beside them;
+	// trame fetch_d3d12 fetches it into <gt>/build/d3d10warp.dll (never shipped by package).
+	#if target.OS == .Windows {
+		_ = os.make_directory_all_err(toolbox.BUILD_DIR)
+		src := fmt.printf_alloc(context.temp_allocator, "%s/build/d3d10warp.dll", fmt.value(toolbox.toolkit_dir(p)))
+		dst := "build/d3d10warp.dll"
+		if os.path_exists(src) && !os.path_exists(dst) {
+			if os.copy_file(dst, src) != .None {
+				_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "prepare: cannot copy %s to %s\n", fmt.value(src), fmt.value(dst)))
+				return false
+			}
+		}
+	} else {
+		_ = p
+	}
+	return true
+}
+
+read_bytes :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
+	file, opened := os.file_open_handle(path, {.Read})
+	if !opened { return nil, false }
+	defer _ = os.file_close_handle(&file)
+	out := collections.array_alloc_make(allocator, u8, 4096)
+	chunk: [4096]u8
+	for {
+		n, read_ok := os.file_read_handle(&file, chunk[:])
+		if !read_ok { collections.array_alloc_destroy(&out); return nil, false }
+		if n == 0 { break }
+		if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, false }
+	}
+	return collections.array_alloc_slice(&out), true
+}
+
+read_text :: proc(path: string) -> string {
+	data, ok := read_bytes(context.temp_allocator, path)
+	return ok ? string(data) : ""
+}
+
+// A folder, with its parents.
+make_folder :: proc(path: string) -> bool {
+	err := os.make_directory_all_err(path)
+	if err == .None || os.is_directory(path) { return true }
+	_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "cannot make the folder %s: %d\n", fmt.value(path), fmt.value(int(err))))
+	return false
+}
+
+// Every file under `dir`.
+files_under :: proc(dir: string, out: ^collections.Array(string)) {
+	entries, err := os.read_directory_entries_err(context.temp_allocator, dir)
+	if err != .None { return }
+	for e in entries {
+		if e.type == .Directory { files_under(e.fullpath, out); continue }
+		collections.array_alloc_append(out, e.fullpath)
+	}
+}

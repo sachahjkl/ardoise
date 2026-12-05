@@ -1,0 +1,103 @@
+// ardoisetool: the project's machinery, one program, whatever the shell.
+//
+//   formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/ardoisetool -o build/ardoisetool.o
+//   cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool && rm -f build/ardoisetool.o
+//   ./build/ardoisetool <command>
+//   (build.sh and build.bat are its shortcuts for `build`)
+//
+// What it needs is on the path: git, formula, cc/lld-link, tar; trame build_native fetches or reuses the toolkit's
+// prebuilt native libraries (trame_native and libghostty-vt; cargo is only needed for `notices` metadata or local
+// native rebuilds); gh for what is published; cwebp for the site. TRAME=<folder>: another checkout of gui_toolkit.
+#module ardoisetool
+
+#import "base:target"
+#import "std:collections"
+changelog :: #import "trame:changelog"
+cli :: #import "trame:cli"
+release :: #import "trame:release"
+toolbox :: #import "trame:toolbox"
+ardoise_licence :: #import "../../src/licence"
+ardoise_update :: #import "../../src/update"
+
+REPOSITORY :: "https://github.com/sachahjkl/ardoise"
+#if target.OS == .Windows {
+	PROGRAM :: "build/ardoise.exe"
+} else {
+	PROGRAM :: "build/ardoise"
+}
+
+project :: proc() -> toolbox.Project {
+	return {
+		name = "ardoise", repository = REPOSITORY, changelog = "CHANGELOG.md",
+		version_file = "src/main.fm", version_line = "APP_VERSION :: ", program = PROGRAM,
+		systems = {.Windows, .Linux},
+		title = "Ardoise", description = DESCRIPTION,
+		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
+		// (only the icons ardoise names are compiled in; the DevTools endpoint in a release too, for the live test;
+		// screen readers on Windows through AccessKit; libghostty-vt for terminal emulation)
+		features = {.Lucide_Subset, .Devtools, .Accessibility, .Vt},
+		// (ardoise.com, the console launcher: a window detaches; the server, the CLI and the install's commands wait and
+		// give their output and exit code through)
+		launcher = {default_rule = "detach", others = "install,--install,uninstall,--uninstall,status,--status,version,--version,help,-h,--help"},
+	}
+}
+
+// What ardoise does for the person, in one line: the site, the archive, the Windows resource.
+DESCRIPTION :: "Terminal"
+
+// The `licence` and `paddle` commands: ardoise's licence (src/licence), its development pair, its Paddle catalogue.
+LICENCE_TOOL :: toolbox.Licence_Tool{
+	product  = ardoise_licence.PRODUCT,
+	// (the development pair's private key, public on purpose: "ardoise-dev-licence-test-seed-1!")
+	dev_seed = "YXJkb2lzZS1kZXYtbGljZW5jZS10ZXN0LXNlZWQtMSE",
+	hint     = "Open this file with Ardoise (Settings > General > Licence, Choose a file), or paste the key there.",
+	paddle   = {name = "Ardoise User License", description = "A personal, perpetual licence of Ardoise, the terminal.", amounts = "supporter=1500", currency = "EUR"},
+}
+
+// What goes beside the program in a release's archive: the file, and its name there (on Windows, the Agility SDK
+// licence accompanies the embedded Direct3D 12 runtime).
+#if target.OS == .Windows {
+	RELEASE_FILES := [6][2]string{
+		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{"THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"},
+		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+		{"ext/gui_toolkit/build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
+	}
+} else {
+	RELEASE_FILES := [5][2]string{
+		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{"THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"},
+		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+	}
+}
+
+// ardoise's texts, from its code, into i18n/<language>.txt (the program embeds them).
+I18N_DIRS := [1]string{"src"}
+I18N := toolbox.I18n_Catalogues{dirs = I18N_DIRS[:], folder = "i18n"}
+
+commands :: proc() -> []toolbox.Command {
+	p := project()
+	b := toolbox.build_commands(build_options())
+	r := release.commands({project = p, dist = "build/dist", files = RELEASE_FILES[:], check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = ardoise_update.PRODUCT})
+	l := toolbox.licence_commands(LICENCE_TOOL)
+	list := collections.array_alloc_make(context.temp_allocator, toolbox.Command, 16)
+	collections.array_alloc_append_slice(&list, []toolbox.Command{
+		b[0], b[1], b[2],
+		toolbox.Command{name = "vt", usage = "[--check] [--headers folder]: src/vt/vt_gen.fm, all of libghostty-vt's C API, from its headers", run = run_vt},
+		toolbox.Command{name = "shots", usage = "[--out folder]: the pictures of the README and the site, the program's own frames, headless", run = run_shots},
+		toolbox.Command{name = "bench", usage = "start|latency|flood|scroll|resize|all [--runs n]: the budgets of src/md/features/budgets.md, measured on this machine (an optimised build)", run = run_bench},
+		toolbox.logo_command(logo()),
+		r[0], r[1], r[2],
+		toolbox.Command{name = "update", usage = "keygen <file> | pubkey | manifest <program> <version> - <out> | verify <manifest> -: ardoise's update key and manifests", run = proc(args: []string) -> cli.Exit { return toolbox.update_command(ardoise_update.PRODUCT, args) }},
+		changelog.command(p),
+		toolbox.i18n_command(I18N),
+		toolbox.notices_command(p),
+		site_command(),
+		l[0], l[1],
+	})
+	return collections.array_alloc_slice(&list)
+}
+
+main :: proc() {
+	toolbox.tool_main("ardoisetool", commands(), toolbox.ROOT_MARK_DEFAULT)
+}

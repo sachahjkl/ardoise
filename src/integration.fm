@@ -1,0 +1,183 @@
+#module ardoise
+
+// ardoise on the user's desktop (Trame's desktop and setup, through prefs_page.Install), and its single instance.
+// The install puts the copy in a folder of its own, its launcher in the application menu with its icons, and ardoise on
+// the PATH; everything in the user's profile. The settings' Installation page shows the install and acts on it.
+//
+//   ardoise --install     this copy installed for the user (no window)
+//   ardoise --uninstall   the install taken away; the settings stay (no window)
+//   ardoise --status      what is installed, and whether ardoise runs (no window)
+//   ardoise --setup       the window, the install's dialog open
+//
+// On Windows a copy that is not installed offers the install at its start; on Linux Nix installs it, or
+// `ardoise --install`. One ardoise runs per person: a second start hands its file to the first (app_message).
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+desktop :: #import "trame:desktop"
+host :: #import "trame:host"
+i18n :: #import "trame:i18n"
+instance :: #import "trame:instance"
+#import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
+setup :: #import "trame:setup"
+#import "trame:ui"
+
+ICON_PNGS := [5]desktop.Icon{
+	{16, #load("../assets/logo_16.png")},
+	{32, #load("../assets/logo_32.png")},
+	{64, #load("../assets/logo_64.png")},
+	{128, #load("../assets/logo_128.png")},
+	{256, #load("../assets/logo_256.png")},
+}
+
+// The vendor's mark in the install's dialog and page ("By <mark> Froment Software").
+VENDOR_MARK_PNG :: #load("../assets/froment-software-64.png")
+
+// The identity's derived strings are allocated: they are made once, for the whole run (the tasks and the setup's jobs
+// share them).
+@(private = "file") identity: desktop.Identity
+@(private = "file") identity_once: sync.Once
+
+ardoise_identity :: proc() -> desktop.Identity {
+	sync.once_do(&identity_once, proc() {
+		id := desktop.identity_of("Froment Software", APP_TITLE, APP_NAME, os.heap_allocator())
+		id.description = "Terminal"
+		id.generic_name, id.categories = "Terminal", "System;TerminalEmulator;"
+		id.keywords = "terminal;shell;console;command;prompt;ssh;session;"
+		id.uninstall_arguments = "--setup"
+		identity = id
+	})
+	return identity
+}
+
+// ardoise's own part of an install: the PATH (on Windows with ardoise.com, the console launcher the toolkit's build
+// embeds: `ardoise ls` typed in a terminal gives its output and exit code).
+ardoise_parts :: proc(o: ^desktop.Integration_Options) {
+	o.add_to_path = true
+}
+
+@(private = "file")
+env_lookup :: proc(name: string) -> string { return os.get_env(context.temp_allocator, name) }
+
+////////////////////////////////
+// The install (prefs_page.Install: the offer, the dialog, the settings' Installation page)
+
+setup_options :: proc() -> setup.Setup_Options {
+	return setup.Setup_Options{
+		identity = ardoise_identity(), version = APP_VERSION, icons = ICON_PNGS[:],
+		vendor_url = "https://froment.software",
+		choices = SETUP_CHOICES[:], square = true, running = app_running, quit = app_quit,
+		prepare = proc(o: ^desktop.Integration_Options, choices: []bool, user: rawptr) {
+			ardoise_parts(o)
+			if len(choices) == len(SETUP_CHOICES) { o.add_to_path = choices[SETUP_PATH] }
+			desktop.roots_from_env(o, env_lookup)   // (a test's places: nothing of the person's)
+		},
+	}
+}
+
+// The boxes of the install's dialog, by index.
+SETUP_PATH :: 0
+
+// (not rodata: i18n.later marks the labels for the catalogue; tr where they are shown)
+@(private = "file")
+SETUP_CHOICES := [1]setup.Choice{
+	SETUP_PATH = {label = i18n.later("Ardoise in the terminal (on the PATH)"), on = true, parts = {.Path}},
+}
+
+// Each frame: the install's dialog and page. The installed copy started takes over once this one ends. (The menu's
+// and the session's switches follow the installed copy by themselves: prefs_page.install_follow.)
+install_follow :: proc(app: ^App) {
+	// (the installed copy starts at the end: app_close)
+	if prefs_page.install_frame(&app.install) == .Launched { app.quit = true }
+}
+
+////////////////////////////////
+// The single instance (trame:instance)
+
+// What a second start hands the first: its launcher's activation token on a line of its own, then a line asking the
+// install's dialog, then the other computer it names. Each mark is a byte no path has.
+APP_MESSAGE_TOKEN :: "\x01"
+APP_MESSAGE_SETUP :: "\x02"
+
+// The single instance's name: the person's (a debug build has its own: a build tried beside the installed copy).
+app_instance_name :: proc() -> string {
+	return instance.key(#config(DEBUG, false) ? "ardoise.dev" : "ardoise", platform.user_dir(.Config, "", context.temp_allocator))
+}
+
+// Whether an ardoise runs and answers (--status: setup.Setup_Options.running).
+app_running :: proc() -> bool { return instance.running({name = app_instance_name()}) }
+
+// Asks the ardoise that runs to end as its Quit does (--quit: setup.Setup_Options.quit); true when it took the request.
+app_quit :: proc() -> bool { return instance.quit({name = app_instance_name()}) }
+
+app_message_make :: proc(token, path: string, setup_asked: bool) -> string {
+	b := strings.allocator_builder_make(context.temp_allocator)
+	if token != "" {
+		strings.allocator_builder_append_string(&b, APP_MESSAGE_TOKEN)
+		strings.allocator_builder_append_string(&b, token)
+		strings.allocator_builder_append_byte(&b, '\n')
+	}
+	if setup_asked {
+		strings.allocator_builder_append_string(&b, APP_MESSAGE_SETUP)
+		strings.allocator_builder_append_byte(&b, '\n')
+	}
+	strings.allocator_builder_append_string(&b, path)
+	return strings.allocator_builder_to_string(&b)
+}
+
+app_message_read :: proc(text: string) -> (token, path: string, setup_asked: bool) {
+	for line in strings.split_lines_alloc(context.temp_allocator, text) {
+		switch {
+		case strings.has_prefix(line, APP_MESSAGE_TOKEN): token = line[len(APP_MESSAGE_TOKEN):]
+		case line == APP_MESSAGE_SETUP:                   setup_asked = true
+		case line != "":                                  path = line
+		}
+	}
+	return
+}
+
+// A second start's file, or the toolkit's messages (--status, --quit), on the instance's thread: what acts is handed
+// to the interface's. (Not private: the tests deliver messages to it.)
+app_message :: proc(user: rawptr, message: []u8) {
+	app := (^App)(user)
+	switch string(message) {
+	case instance.MESSAGE_PING: return   // (the answer alone tells --status that ardoise runs)
+	case instance.MESSAGE_QUIT:
+		ui.post(&app.main.state, proc(data: rawptr, _: u64) { (^App)(data).quit = true }, app)
+		return
+	}
+	heap := os.heap_allocator()
+	m := memory.allocator_new(heap, App_Message)
+	m^ = {app = app, text = strings.clone_or_empty(heap, string(message))}
+	if !ui.post(&app.main.state, app_message_open, m) { app_message_free(m) }
+}
+
+@(private = "file")
+App_Message :: struct {
+	app:  ^App,
+	text: string,   // owned (the heap's)
+}
+
+@(private = "file")
+app_message_free :: proc(m: ^App_Message) {
+	heap := os.heap_allocator()
+	memory.allocator_free_string(heap, m.text)
+	memory.allocator_free_ptr(heap, m)
+}
+
+// A second start: a new tab here (or the other computer it names, attached), the window in front.
+@(private = "file")
+app_message_open :: proc(data: rawptr, _: u64) {
+	m := (^App_Message)(data)
+	defer app_message_free(m)
+	app := m.app
+	token, path, setup_asked := app_message_read(m.text)
+	if path == "" { tab_new(app) } else { say(app, "%s", fmt.value(path)) }
+	if setup_asked { prefs_page.install_open(&app.install) }
+	platform.raise_window_token(app.main.win, token)
+	host.host_settle(&app.main)
+}

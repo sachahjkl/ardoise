@@ -1,0 +1,65 @@
+#module ardoisetool
+
+// bench: the budgets of src/md/features/budgets.md, measured on this machine with an optimised build. Each is an opt-in
+// test of the program (a --define), run here one after the other, never two at once: two would share the machine and
+// lie. Their figures (the lines the tests print) go in the intent file.
+
+#import "base:target"
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+@(private = "file")
+Bench :: struct { name, define, pkg: string }
+
+@(private = "file")
+BENCHES := [6]Bench{
+	{"start",   "ARDOISE_START_TIMING",  "src"},
+	{"drain",   "PTY_DRAIN_TIMING",      "src/pty"},
+	{"latency", "ARDOISE_LATENCY",       "src"},
+	{"flood",   "ARDOISE_FLOOD_TIMING",  "src"},
+	{"scroll",  "ARDOISE_SCROLL_TIMING", "src"},
+	{"resize",  "ARDOISE_RESIZE_TIMING", "src"},
+}
+
+run_bench :: proc(args: []string) -> cli.Exit {
+	if len(args) == 0 { _ = os.write_standard_error("bench: start|drain|latency|flood|scroll|resize|all\n"); return .Usage }
+	chosen := collections.array_alloc_make(context.temp_allocator, Bench, 8)
+	for a in args {
+		found := false
+		for b in BENCHES {
+			if a == "all" || a == b.name { collections.array_alloc_append(&chosen, b); found = true }
+		}
+		if !found { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "bench: what is %s?\n", fmt.value(a))); return .Usage }
+	}
+	o := build_options()
+	if !toolbox.build_native(o.project, release = true) { return .Failed }
+	cols := toolbox.project_collections(o.project)
+	gt := toolbox.toolkit_dir(o.project)
+	for b in collections.array_alloc_slice(&chosen) {
+		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "bench %s\n", fmt.value(b.name)))
+		exe := fmt.printf_alloc(context.temp_allocator, "build/bench_%s%s", fmt.value(b.name), fmt.value(toolbox.EXE_SUFFIX))
+		defs := collections.array_alloc_make(context.temp_allocator, string, 8)
+		collections.array_alloc_append_slice(&defs, toolbox.project_defines(o.project, target.OS, linked = false))
+		collections.array_alloc_append(&defs, fmt.printf_alloc(context.temp_allocator, "%s=true", fmt.value(b.define)))
+		opts := toolbox.Formula_Build_Options{
+			pkg             = b.pkg,
+			out             = exe,
+			root            = gt,
+			collections     = cols,
+			defines         = collections.array_alloc_slice(&defs),
+			release         = true,
+			test            = true,
+			link_native     = true,
+			link_vt         = .Vt in o.features,
+			link_fontconfig = target.OS == .Linux,
+		}
+		if !toolbox.formula_build_exe(opts, {echo = true}) || !toolbox.run({exe}, {echo = true}) {
+			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "bench %s: failed\n", fmt.value(b.name)))
+			return .Failed
+		}
+	}
+	return .Done
+}

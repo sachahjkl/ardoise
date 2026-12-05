@@ -10,10 +10,10 @@
   inputs = {
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
     # (gui_toolkit docs/toolbox.md, "The flake's toolkit"; ardoisetool check holds the two equal). Keeping it as a
-    # flake lets us reuse its prebuilt `odin` and `native` (libgt_native.a) derivations directly from
-    # https://cache.froment.software.
+    # flake lets us reuse its prebuilt `formula` and `native` (libtrame_native.a + libghostty-vt.a) derivations
+    # directly from https://cache.froment.software.
     gui_toolkit = {
-      url = "github:sachahjkl/gui_toolkit/a35b7fe0a0df9eba2489127500ade45b36335122";
+      url = "github:sachahjkl/trame/77ac7805d4126a07fba56c55dc8bcf42f671433c";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -34,78 +34,8 @@
     pkgs = nixpkgs.legacyPackages.${system};
     inherit (pkgs) lib;
 
-    inherit (gui_toolkit.packages.${system}) odin;
-    gtNative = gui_toolkit.packages.${system}.native;
-
-    # Zig 0.17.0, the release the emulation's build asks for, pinned by SHA-256 as tools/ardoisetool/build.odin pins it
-    # (nixpkgs 26.05 has no zig_0_17). Its archive is a static program: it runs as it is.
-    zig = pkgs.stdenvNoCC.mkDerivation {
-      pname = "zig";
-      version = "0.17.0";
-      src = pkgs.fetchurl {
-        url = "https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz";
-        sha256 = "1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026";
-      };
-      dontBuild = true;
-      dontPatchELF = true;
-      dontStrip = true;
-      installPhase = ''
-        mkdir -p $out/lib/zig $out/bin
-        cp -r . $out/lib/zig
-        ln -s $out/lib/zig/zig $out/bin/zig
-      '';
-    };
-
-    # Ghostty's terminal emulation (libghostty-vt), as tools/ardoisetool/build.odin builds it: the commit of its tag vt-1.0.0.
-    ghosttyCommit = "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec";
-    ghosttySrc = pkgs.fetchFromGitHub {
-      owner = "ghostty-org";
-      repo = "ghostty";
-      rev = ghosttyCommit;
-      hash = "sha256-XHatB+PU7Os1/inapleBdUThGCAGhRnqT0o0EWpNa3s=";
-    };
-    # the packages of its build.zig.zon, fetched once (a fixed output): the build makes no request
-    ghosttyDeps = pkgs.stdenvNoCC.mkDerivation {
-      pname = "ghostty-vt-deps";
-      version = "vt-1.0.0";
-      src = ghosttySrc;
-      nativeBuildInputs = [zig];
-      dontConfigure = true;
-      dontFixup = true;
-      outputHashMode = "recursive";
-      outputHashAlgo = "sha256";
-      outputHash = "sha256-FCYhIMDe9KNa1Qz2iZ5cfK1U+QwDGt6DdP1Wa3DpiEI=";
-      buildPhase = ''
-        export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
-        export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-cache"
-        zig build --fetch=all
-      '';
-      installPhase = ''
-        cp -r "$ZIG_GLOBAL_CACHE_DIR/p" $out
-      '';
-    };
-    libghosttyVt = pkgs.stdenvNoCC.mkDerivation {
-      pname = "libghostty-vt";
-      version = "1.0.0";
-      src = ghosttySrc;
-      nativeBuildInputs = [zig];
-      dontConfigure = true;
-      buildPhase = ''
-        runHook preBuild
-        export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-cache"
-        mkdir -p "$ZIG_GLOBAL_CACHE_DIR"
-        cp -r ${ghosttyDeps} "$ZIG_GLOBAL_CACHE_DIR/p"
-        chmod -R u+w "$ZIG_GLOBAL_CACHE_DIR"
-        # (ReleaseFast: the parser's speed is the terminal's throughput. The target: the ABI of the linker Odin uses)
-        zig build -Demit-lib-vt=true -Doptimize=ReleaseFast -Dtarget=x86_64-linux-gnu
-        runHook postBuild
-      '';
-      installPhase = ''
-        runHook preInstall
-        install -Dm644 zig-out/lib/libghostty-vt.a "$out/lib/libghostty-vt.a"
-        runHook postInstall
-      '';
-    };
+    inherit (gui_toolkit.packages.${system}) formula vt;
+    trameNative = gui_toolkit.packages.${system}.native;
 
     runtime = with pkgs; [
       vulkan-loader
@@ -118,12 +48,12 @@
       fontconfig
       freetype
       dbus
-      curl # (gt:http opens libcurl at run time)
+      curl # (trame:http opens libcurl at run time)
     ];
 
-    # APP_VERSION of src/main.odin
+    # APP_VERSION of src/main.fm
     version = let
-      line = lib.findFirst (lib.hasPrefix "APP_VERSION ::") "" (lib.splitString "\n" (builtins.readFile ./src/main.odin));
+      line = lib.findFirst (lib.hasPrefix "APP_VERSION ::") "" (lib.splitString "\n" (builtins.readFile ./src/main.fm));
     in
       builtins.head (builtins.match ''APP_VERSION +:: "([^"]+)".*'' line);
 
@@ -143,32 +73,34 @@
           ./README.md
           ./CHANGELOG.md
           ./THIRD-PARTY-NOTICES
-          ./odin.version
+          ./flake.nix
         ]) (lib.fileset.maybeMissing ./src/md);
       };
-      # (the toolkit from its input, where the submodule goes; tk build_native reuses GT_NATIVE_PREBUILT directly)
+      # (the toolkit from its input, where the submodule goes; trame build_native reuses TRAME_NATIVE_PREBUILT directly)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
         cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
         chmod -R u+w $sourceRoot/ext/gui_toolkit
       '';
 
-      GT_NATIVE_PREBUILT = gtNative;
+      TRAME_NATIVE_PREBUILT = trameNative;
 
-      nativeBuildInputs = [odin pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems];
+      nativeBuildInputs = [formula pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems];
       buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
       # what it opens with dlopen goes in its RUNPATH; the Vulkan driver is the system's
       runtimeDependencies = runtime;
-      # Odin links a foreign library as -l:<absolute path> with -L/, which the purity check of the linker wrapper drops
       NIX_ENFORCE_PURITY = 0;
 
       buildPhase = ''
         runHook preBuild
-        # libghostty-vt, built above, with the stamp ardoisetool writes: it fetches neither Zig nor Ghostty
-        mkdir -p build/vt
-        cp ${libghosttyVt}/lib/libghostty-vt.a build/vt/libghostty-vt.a
-        echo "${ghosttyCommit} 0.17.0 linux" > build/vt/STAMP
-        odin run tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoisetool -- build release
+        mkdir -p build
+        formula build --emit-obj \
+          --collection trame=ext/gui_toolkit/src \
+          --collection vendor=ext/gui_toolkit/vendor \
+          tools/ardoisetool -o build/ardoisetool.o
+        cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool
+        rm -f build/ardoisetool.o
+        ./build/ardoisetool build release
         runHook postBuild
       '';
 
@@ -216,8 +148,8 @@
     };
   in {
     packages.${system} = {
-      inherit ardoise odin zig libghosttyVt;
-      gt-native = gtNative;
+      inherit ardoise formula vt;
+      trame-native = trameNative;
       default = ardoise;
     };
     apps.${system}.default = {
@@ -231,16 +163,17 @@
     formatter.${system} = pkgs.alejandra;
 
     devShells.${system}.default = pkgs.mkShell {
-      # (zig: the emulation's build, the same as ardoisetool fetches; cargo: metadata only for ardoisetool notices --check;
-      # gt_native comes prebuilt from gui_toolkit)
-      packages = [odin zig pkgs.cargo pkgs.curl] ++ preCommitCheck.enabledPackages;
+      # (cargo: metadata only for ardoisetool notices --check; libwebp: cwebp for site build;
+      # trame_native and libghostty-vt come prebuilt from gui_toolkit)
+      packages = [formula] ++ (with pkgs; [clang lld cargo curl libwebp]) ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       shellHook =
         preCommitCheck.shellHook
         + ''
-          export GT_NATIVE_PREBUILT=${gtNative}
+          export TRAME_NATIVE_PREBUILT=${trameNative}
           export LD_LIBRARY_PATH=${lib.makeLibraryPath runtime}
           export XDG_DATA_DIRS="${pkgs.mesa}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+          export TRAME_TEST_LAVAPIPE=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
         '';
     };
   };

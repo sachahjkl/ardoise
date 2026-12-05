@@ -1,27 +1,27 @@
 # ardoise
 
-A terminal, in Odin, on the `ext/gui_toolkit` submodule (collection `gt`), for Windows and Linux (Wayland and X11).
-Its shells live in a server, the same program without a window: closing the window kills nothing, another window or
-another computer (over SSH) attaches to them again. Sessions, tabs and panes; libghostty-vt for the emulation. One
-version, everything in it.
+A terminal, in Formula, on Trame (`ext/gui_toolkit`, collection `trame`), for Windows and Linux (Wayland and X11).
+Its shells live in Rex: closing the window kills nothing, another window or another computer attaches to them again.
+Sessions, tabs and panes; libghostty-vt for the emulation. One version, everything in it.
 
 Read first: [README.md](README.md), [src/md/README.md](src/md/README.md) (the intent), [ROADMAP.md](ROADMAP.md),
 [docs/development.md](docs/development.md).
 
 ## Build and test
 
-Every step is a command of `tools/ardoisetool` (`help` lists them):
+Every step is a command of `tools/ardoisetool` (`help` lists them). Build `tools/ardoisetool` once:
 
-    odin run tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoisetool -keep-executable -- <command>
+    formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/ardoisetool -o build/ardoisetool.o && cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool && rm -f build/ardoisetool.o
 
-- `build [release]` builds libghostty-vt when its pin moved (Zig 0.17.0, fetched pinned into `build/vt`), then
+- `./build/ardoisetool build [release]` prepares the toolkit's native library and libghostty-vt, then builds
   `build/ardoise` (`build.sh` and `build.bat` are shortcuts).
-- `test [names]`: the tests of `src` and of the pieces that move to the toolkit (`src/vt`, `src/pty`, `src/termview`,
-  `src/shellserver`), headless. `check`: the changelog and the roadmap, the binding against the headers, the scopes,
-  `odin check -vet` for this system, Windows and macOS, the tests, a release build.
-- `vt`: `src/vt/vt_gen.odin` from libghostty-vt's headers. `bench`: the budgets, measured (opt-in, an optimised build).
+- `./build/ardoisetool test [names]`: the tests of `src`, `src/vt`, `src/termview`, and `src/rex`, headless.
+  `./build/ardoisetool check`: the changelog and the roadmap, the binding against the headers, the scopes,
+  `formula check` for Linux and Windows and of the tool, the tests, a release build.
+- `vt`: `src/vt/vt_gen.fm` from libghostty-vt's headers. `bench`: the budgets, measured (opt-in, an optimised build).
 - `changelog new|check|preview`, `logo`, `shots`.
-- Linux: `nix develop` first (`flake.nix`: the pinned Odin and Zig, prebuilt `gt_native`, `libghostty-vt`, the hooks).
+- Linux: `nix develop` first (`flake.nix`: the pinned Formula compiler, prebuilt `trame_native` and `libghostty-vt`,
+  Mesa's lavapipe, the hooks).
 
 ## Rules
 
@@ -35,10 +35,10 @@ Every step is a command of `tools/ardoisetool` (`help` lists them):
 - The pieces that more than one program needs are built here ready to move: `src/vt` (gt:vt), `src/pty` (gt:pty),
   `src/termview` (gt:term's next version), `src/shellserver` (Tower's shells too). They import nothing of
   ardoise. [src/md/infrastructure/toolkit-pieces.md](src/md/infrastructure/toolkit-pieces.md) lists them and what moves.
-- Platform code goes in files with a system suffix (`*_linux.odin`, `*_windows.odin`, `*_other.odin`) behind one interface,
+- Platform code goes in files with a system suffix (`*_linux.fm`, `*_windows.fm`, `*_other.fm`) behind one interface,
   so that a macOS backend plugs in later.
 - Windows: the system's ConPTY only; nothing is shipped beside the program.
-- A preference is a `config.Def` in `src/settings.odin` with its line in `docs/configuration.md`.
+- A preference is a `config.Def` in `src/settings.fm` with its line in `docs/configuration.md`.
 - Tests never read or write the person's files, sessions or desktop: a test's server runs in the test's own folder, and
   the window is headless, drawn by the software renderer.
 - Automation is a command of `tools/ardoisetool`, never a shell, batch, PowerShell, Python or Node script.

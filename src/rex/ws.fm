@@ -1,0 +1,272 @@
+#module rex
+
+// Minimal RFC 6455 WebSocket client (client-masked frames, text/binary/ping/pong/close, fragmentation reassembly)
+// over an abstract byte Transport (Unix domain socket on Linux, named pipe / TCP on Windows).
+
+#import "std:collections"
+#import "std:crypto"
+#import "std:encoding/base"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+http :: #import "trame:http"
+
+Transport :: struct {
+	read:  proc(t: ^Transport, buf: []u8) -> (n: int, ok: bool),
+	write: proc(t: ^Transport, data: []u8) -> bool,
+	close: proc(t: ^Transport),
+	free:  proc(t: ^Transport),
+}
+
+WS_Opcode :: enum u8 {
+	Continuation = 0x0,
+	Text         = 0x1,
+	Binary       = 0x2,
+	Close        = 0x8,
+	Ping         = 0x9,
+	Pong         = 0xA,
+}
+
+WS :: struct {
+	tr:         ^Transport,
+	write_lock: sync.Mutex,
+	rbuf:       collections.Array(u8),
+	rpos:       int,
+	closed:     bool,           // (atomic)
+	net:        ^http.Socket,   // a server on the network: trame:http's socket, and no transport of ours
+}
+
+@(private)
+put_u16_be :: proc "contextless" (dst: []u8, v: u16) {
+	dst[0] = u8(v >> 8)
+	dst[1] = u8(v)
+}
+
+@(private)
+put_u64_be :: proc "contextless" (dst: []u8, v: u64) {
+	for i in 0 ..< 8 { dst[i] = u8(v >> u64(56 - i * 8)) }
+}
+
+@(private)
+get_u16_be :: proc "contextless" (src: []u8) -> u16 {
+	return u16(src[0]) << 8 | u16(src[1])
+}
+
+@(private)
+get_u64_be :: proc "contextless" (src: []u8) -> u64 {
+	v: u64 = 0
+	for i in 0 ..< 8 { v = (v << 8) | u64(src[i]) }
+	return v
+}
+
+@(private)
+get_u64_le :: proc "contextless" (src: []u8) -> u64 {
+	v: u64 = 0
+	for i in 0 ..< 8 { v |= u64(src[i]) << u64(i * 8) }
+	return v
+}
+
+@(private = "file")
+ws_fill :: proc(ws: ^WS, need: int) -> bool {
+	if ws.rpos > 0 && (ws.rpos == ws.rbuf.count || ws.rpos >= 65536) {
+		rem := ws.rbuf.count - ws.rpos
+		if rem > 0 { copy(ws.rbuf.data[:rem], ws.rbuf.data[ws.rpos : ws.rbuf.count]) }
+		ws.rbuf.count = rem
+		ws.rpos = 0
+	}
+	tmp: [65536]u8
+	for ws.rbuf.count - ws.rpos < need {
+		n, ok := ws.tr.read(ws.tr, tmp[:])
+		if !ok || n <= 0 { return false }
+		_ = collections.array_alloc_append_slice(&ws.rbuf, tmp[:n])
+	}
+	return true
+}
+
+@(private = "file")
+ws_take :: proc(ws: ^WS, n: int) -> ([]u8, bool) {
+	if !ws_fill(ws, n) { return nil, false }
+	out := ws.rbuf.data[ws.rpos : ws.rpos + n]
+	ws.rpos += n
+	return out, true
+}
+
+// Performs an HTTP/1.1 WebSocket upgrade on `tr` to `path` requesting `subprotocol`. Takes ownership of `tr`.
+ws_open :: proc(tr: ^Transport, host, path, subprotocol: string) -> (ws: ^WS, why: string) {
+	if tr == nil { return nil, "no transport" }
+	heap := os.heap_allocator()
+	nonce: [16]u8
+	crypto.rand_bytes(nonce[:])
+	key_buf: [32]u8
+	key_bytes, _ := base.base64_encode(key_buf[:], nonce[:])
+	key := string(key_bytes)
+	req := fmt.printf_alloc(
+		context.temp_allocator,
+		"GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: %s\r\n\r\n",
+		fmt.value(path), fmt.value(host), fmt.value(key), fmt.value(subprotocol),
+	)
+	if !tr.write(tr, transmute([]u8)req) {
+		tr.close(tr); tr.free(tr)
+		return nil, "websocket upgrade write failed"
+	}
+	ws = memory.allocator_new(heap, WS)
+	ws.tr = tr
+	ws.rbuf = collections.array_alloc_make(heap, u8, 4096)
+	hdr_end := -1
+	tmp: [4096]u8
+	for ws.rbuf.count < 16384 {
+		n, ok := tr.read(tr, tmp[:])
+		if !ok || n <= 0 {
+			ws_destroy(ws)
+			return nil, "websocket upgrade closed"
+		}
+		_ = collections.array_alloc_append_slice(&ws.rbuf, tmp[:n])
+		if idx := strings.index_string(string(collections.array_alloc_slice(&ws.rbuf)), "\r\n\r\n"); idx >= 0 {
+			hdr_end = idx + 4
+			break
+		}
+	}
+	if hdr_end < 0 {
+		ws_destroy(ws)
+		return nil, "websocket upgrade header too large"
+	}
+	hdr := string(ws.rbuf.data[:hdr_end])
+	line_end := strings.index_string(hdr, "\r\n")
+	status_line := line_end >= 0 ? hdr[:line_end] : hdr
+	if !strings.contains(status_line, " 101 ") {
+		why_str := fmt.printf_alloc(context.temp_allocator, "websocket upgrade rejected: %s", fmt.value(status_line))
+		ws_destroy(ws)
+		return nil, why_str
+	}
+	ws.rpos = hdr_end
+	return ws, ""
+}
+
+ws_close :: proc(ws: ^WS) {
+	if ws == nil { return }
+	if sync.atomic_exchange(&ws.closed, true) { return }
+	if ws.net != nil { http.ws_stop(ws.net); return }
+	ws.tr.close(ws.tr)
+}
+
+ws_send_close :: proc(ws: ^WS, code: u16 = 1000) {
+	if ws == nil || sync.atomic_load(&ws.closed) { return }
+	payload: [2]u8
+	put_u16_be(payload[:], code)
+	_ = ws_send(ws, .Close, payload[:])
+}
+
+ws_destroy :: proc(ws: ^WS) {
+	if ws == nil { return }
+	ws_close(ws)
+	if ws.net != nil { http.ws_close(ws.net) } else { ws.tr.free(ws.tr) }
+	collections.array_alloc_destroy(&ws.rbuf)
+	memory.allocator_free_ptr(os.heap_allocator(), ws)
+}
+
+// Thread-safe masked client WebSocket frame write.
+ws_send :: proc(ws: ^WS, op: WS_Opcode, payload: []u8) -> bool {
+	if ws == nil || sync.atomic_load(&ws.closed) { return false }
+	if ws.net != nil {
+		// (the system's client answers pings and closes: only the messages are ours)
+		#partial switch op {
+		case .Text:   return http.ws_send(ws.net, payload, .Text) == .None
+		case .Binary: return http.ws_send(ws.net, payload, .Binary) == .None
+		}
+		return true
+	}
+	sync.mutex_lock(&ws.write_lock)
+	defer sync.mutex_unlock(&ws.write_lock)
+	if sync.atomic_load(&ws.closed) { return false }
+	mask: [4]u8
+	crypto.rand_bytes(mask[:])
+	hdr: [14]u8
+	hlen := 0
+	hdr[0] = 0x80 | u8(op)
+	n := len(payload)
+	switch {
+	case n < 126:
+		hdr[1] = 0x80 | u8(n)
+		hlen = 2
+	case n < 65536:
+		hdr[1] = 0x80 | 126
+		put_u16_be(hdr[2:4], u16(n))
+		hlen = 4
+	case:
+		hdr[1] = 0x80 | 127
+		put_u64_be(hdr[2:10], u64(n))
+		hlen = 10
+	}
+	copy(hdr[hlen:hlen + 4], mask[:])
+	hlen += 4
+
+	frame := memory.allocator_make_slice(context.temp_allocator, u8, hlen + n)
+	copy(frame[:hlen], hdr[:hlen])
+	for b, i in payload { frame[hlen + i] = b ~ mask[i & 3] }
+	return ws.tr.write(ws.tr, frame)
+}
+
+// Reads one complete WebSocket message (reassembling continuations and automatically answering Pings with Pong).
+// Returns payload allocated in `allocator`.
+ws_recv :: proc(ws: ^WS, allocator: Allocator = context.temp_allocator) -> (op: WS_Opcode, payload: []u8, ok: bool) {
+	if ws == nil { return }
+	if ws.net != nil {
+		m, err := http.ws_recv(ws.net)
+		if err != .None || m.kind == .Close { return .Close, nil, false }
+		out := memory.allocator_make_slice(allocator, u8, len(m.data))
+		copy(out, m.data)
+		return m.kind == .Binary ? .Binary : .Text, out, true
+	}
+	msg := collections.array_alloc_make(allocator, u8, 256)
+	msg_op := WS_Opcode.Continuation
+	for !sync.atomic_load(&ws.closed) {
+		head, hok := ws_take(ws, 2)
+		if !hok { collections.array_alloc_destroy(&msg); return {}, nil, false }
+		fin := (head[0] & 0x80) != 0
+		fop := WS_Opcode(head[0] & 0x0f)
+		masked := (head[1] & 0x80) != 0
+		ln := u64(head[1] & 0x7f)
+		if ln == 126 {
+			ext, eok := ws_take(ws, 2)
+			if !eok { collections.array_alloc_destroy(&msg); return {}, nil, false }
+			ln = u64(get_u16_be(ext))
+		} else if ln == 127 {
+			ext, eok := ws_take(ws, 8)
+			if !eok { collections.array_alloc_destroy(&msg); return {}, nil, false }
+			ln = get_u64_be(ext)
+		}
+		if ln > 32 * 1024 * 1024 { collections.array_alloc_destroy(&msg); return {}, nil, false }
+		mask: [4]u8
+		if masked {
+			m, mok := ws_take(ws, 4)
+			if !mok { collections.array_alloc_destroy(&msg); return {}, nil, false }
+			copy(mask[:], m)
+		}
+		body, bok := ws_take(ws, int(ln))
+		if !bok { collections.array_alloc_destroy(&msg); return {}, nil, false }
+		if masked {
+			for i in 0 ..< len(body) { body[i] ~= mask[i & 3] }
+		}
+		#partial switch fop {
+		case .Ping:
+			_ = ws_send(ws, .Pong, body)
+			continue
+		case .Pong:
+			continue
+		case .Close:
+			collections.array_alloc_destroy(&msg)
+			return .Close, nil, false
+		case .Text, .Binary:
+			msg_op = fop
+			_ = collections.array_alloc_append_slice(&msg, body)
+			if fin { return msg_op, collections.array_alloc_slice(&msg), true }
+		case .Continuation:
+			_ = collections.array_alloc_append_slice(&msg, body)
+			if fin { return msg_op, collections.array_alloc_slice(&msg), true }
+		}
+	}
+	collections.array_alloc_destroy(&msg)
+	return {}, nil, false
+}

@@ -1,0 +1,72 @@
+#module ardoisetool
+
+// shots: the pictures of the README and the site. They are the program's own frames, made by src/shots_test.fm in
+// the program's headless session (the software renderer, the fonts compiled in: the same pixels on every machine), on
+// pictures the test paints itself. Written to docs/screenshots, then copied to site/img for the site.
+
+#import "base:target"
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+base :: #import "trame:base"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+SHOTS_OUT  :: "docs/screenshots"
+SHOTS_SITE :: "site/img"
+
+run_shots :: proc(args: []string) -> cli.Exit {
+	out := SHOTS_OUT
+	for i := 0; i < len(args); i += 1 {
+		if args[i] == "--out" && i + 1 < len(args) { i += 1; out = args[i]; continue }
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "shots: what is %s?\n", fmt.value(args[i])))
+		return .Usage
+	}
+	_ = os.make_directory_all_err(out)
+	abs, err := os.get_absolute_path(out, context.temp_allocator)
+	if err != .None { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "shots: %s cannot be made\n", fmt.value(out))); return .Failed }
+	o := build_options()
+	if !toolbox.build_native(o.project) { return .Failed }
+	if o.prepare != nil && !o.prepare(o.project) { return .Failed }
+	exe := fmt.printf_alloc(context.temp_allocator, "build/test_shots%s", fmt.value(toolbox.EXE_SUFFIX))
+	defs := collections.array_alloc_make(context.temp_allocator, string, 8)
+	collections.array_alloc_append_slice(&defs, toolbox.project_defines(o.project, target.OS, linked = false))
+	collections.array_alloc_append(&defs, fmt.printf_alloc(context.temp_allocator, "ARDOISE_SHOTS=%s", fmt.value(abs)))
+	opts := toolbox.Formula_Build_Options{
+		pkg             = "src",
+		out             = exe,
+		root            = toolbox.toolkit_dir(o.project),
+		collections     = toolbox.project_collections(o.project),
+		defines         = collections.array_alloc_slice(&defs),
+		test            = true,
+		link_native     = true,
+		link_vt         = .Vt in o.features,
+		link_fontconfig = target.OS == .Linux,
+	}
+	if !toolbox.formula_build_exe(opts, {echo = true}) { return .Failed }
+	env: []string
+	#if target.OS == .Linux {
+		given, _ := os.lookup_env(context.temp_allocator, "VK_DRIVER_FILES")
+		if !strings.contains(given, "lvp_icd") {
+			if lvp, found := base.software_vulkan_driver(); found {
+				env = toolbox.env_with({"VK_ICD_FILENAMES"}, strings.concatenate(context.temp_allocator, []string{"VK_DRIVER_FILES=", lvp}) or_else "")
+			}
+		}
+	}
+	if !toolbox.run({exe}, {echo = true, env = env}) { return .Failed }
+	// (the site shows the same pictures)
+	if out == SHOTS_OUT {
+		_ = os.make_directory_all_err(SHOTS_SITE)
+		files, _ := os.read_directory_entries_err(context.temp_allocator, out)
+		for f in files {
+			if filepath.extension(f.name) != ".png" { continue }
+			data, ok := read_bytes(context.temp_allocator, f.fullpath)
+			if !ok { continue }
+			_ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(SHOTS_SITE), fmt.value(f.name)), data)
+		}
+	}
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "shots: %s\n", fmt.value(out)))
+	return .Done
+}

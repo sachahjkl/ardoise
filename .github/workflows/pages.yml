@@ -22,30 +22,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-      - uses: actions/configure-pages@v5
-      - uses: ./.github/actions/setup-odin-linux
-      - run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends webp   # (cwebp: the pictures in WebP, site build)
-      - run: |
-          mkdir -p build && odin build tools/ardoisetool -collection:gt=ext/gui_toolkit/src -out:build/ardoisetool
-          build/ardoisetool site build site _site
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-
-  # A job of its own: the list of a run's artifacts can be late, and a deployment in the step after the upload found none.
-  # It can also run again alone.
   deploy:
-    needs: build
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/configure-pages@v5
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@v6.2.0
+      - run: |
+          nix develop --command sh -c '
+            set -e
+            mkdir -p build
+            formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/ardoisetool -o build/ardoisetool.o
+            cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool
+            rm -f build/ardoisetool.o
+            ./build/ardoisetool site build site _site
+          '
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v4
