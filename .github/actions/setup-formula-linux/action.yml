@@ -16,13 +16,13 @@ runs:
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/formula-dist
-        key: formula-linux-x64-bookworm-79e228473a47acbecb8d0288d69f8728541feb7d
+        key: formula-linux-x64-bookworm-a8f2214348dae29d2ad8f4335d0ca559bd5f2a41
 
     - name: Bootstrap Formula from pinned commit (on cache miss)
       if: steps.cache-formula.outputs.cache-hit != 'true'
       shell: bash
       env:
-        FORMULA_REV: 79e228473a47acbecb8d0288d69f8728541feb7d
+        FORMULA_REV: a8f2214348dae29d2ad8f4335d0ca559bd5f2a41
       run: |
         set -euo pipefail
         tarball="$RUNNER_TEMP/formula-$FORMULA_REV.tar.gz"
