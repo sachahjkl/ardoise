@@ -34,7 +34,7 @@ WS :: struct {
 	write_lock: sync.Mutex,
 	rbuf:       collections.Array(u8),
 	rpos:       int,
-	closed:     bool,           // (atomic)
+	closed:     Atomic(bool),
 	net:        ^http.Socket,   // a server on the network: trame:http's socket, and no transport of ours
 }
 
@@ -80,7 +80,7 @@ ws_fill :: proc(ws: ^WS, need: int) -> bool {
 	for ws.rbuf.count - ws.rpos < need {
 		n, ok := ws.tr.read(ws.tr, tmp[:])
 		if !ok || n <= 0 { return false }
-		_ = collections.array_alloc_append_slice(&ws.rbuf, tmp[:n])
+		_ = collections.append_slice(&ws.rbuf, tmp[:n])
 	}
 	return true
 }
@@ -100,20 +100,19 @@ ws_open :: proc(tr: ^Transport, host, path, subprotocol: string) -> (ws: ^WS, wh
 	nonce: [16]u8
 	crypto.rand_bytes(nonce[:])
 	key_buf: [32]u8
-	key_bytes, _ := base.base64_encode(key_buf[:], nonce[:])
+	key_bytes, _ := base.base64_encode_into(key_buf[:], nonce[:])
 	key := string(key_bytes)
-	req := fmt.printf_alloc(
-		context.temp_allocator,
-		"GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: %s\r\n\r\n",
-		fmt.value(path), fmt.value(host), fmt.value(key), fmt.value(subprotocol),
+	req := fmt.temp(
+		"GET {} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {}\r\n\r\n",
+		path, host, key, subprotocol,
 	)
 	if !tr.write(tr, transmute([]u8)req) {
 		tr.close(tr); tr.free(tr)
 		return nil, "websocket upgrade write failed"
 	}
-	ws = memory.allocator_new(heap, WS)
+	ws, _ = memory.new(WS, heap)
 	ws.tr = tr
-	ws.rbuf = collections.array_alloc_make(heap, u8, 4096)
+	ws.rbuf = collections.array_make(u8, 4096, heap)
 	hdr_end := -1
 	tmp: [4096]u8
 	for ws.rbuf.count < 16384 {
@@ -122,8 +121,8 @@ ws_open :: proc(tr: ^Transport, host, path, subprotocol: string) -> (ws: ^WS, wh
 			ws_destroy(ws)
 			return nil, "websocket upgrade closed"
 		}
-		_ = collections.array_alloc_append_slice(&ws.rbuf, tmp[:n])
-		if idx := strings.index_string(string(collections.array_alloc_slice(&ws.rbuf)), "\r\n\r\n"); idx >= 0 {
+		_ = collections.append_slice(&ws.rbuf, tmp[:n])
+		if idx := strings.index_string(string(collections.to_slice(&ws.rbuf)), "\r\n\r\n"); idx >= 0 {
 			hdr_end = idx + 4
 			break
 		}
@@ -136,7 +135,7 @@ ws_open :: proc(tr: ^Transport, host, path, subprotocol: string) -> (ws: ^WS, wh
 	line_end := strings.index_string(hdr, "\r\n")
 	status_line := line_end >= 0 ? hdr[:line_end] : hdr
 	if !strings.contains(status_line, " 101 ") {
-		why_str := fmt.printf_alloc(context.temp_allocator, "websocket upgrade rejected: %s", fmt.value(status_line))
+		why_str := fmt.temp("websocket upgrade rejected: {}", status_line)
 		ws_destroy(ws)
 		return nil, why_str
 	}
@@ -146,13 +145,13 @@ ws_open :: proc(tr: ^Transport, host, path, subprotocol: string) -> (ws: ^WS, wh
 
 ws_close :: proc(ws: ^WS) {
 	if ws == nil { return }
-	if sync.atomic_exchange(&ws.closed, true) { return }
+	if ws.closed.exchange(true, .Acq_Rel) { return }
 	if ws.net != nil { http.ws_stop(ws.net); return }
 	ws.tr.close(ws.tr)
 }
 
 ws_send_close :: proc(ws: ^WS, code: u16 = 1000) {
-	if ws == nil || sync.atomic_load(&ws.closed) { return }
+	if ws == nil || ws.closed.load(.Acquire) { return }
 	payload: [2]u8
 	put_u16_be(payload[:], code)
 	_ = ws_send(ws, .Close, payload[:])
@@ -162,13 +161,13 @@ ws_destroy :: proc(ws: ^WS) {
 	if ws == nil { return }
 	ws_close(ws)
 	if ws.net != nil { http.ws_close(ws.net) } else { ws.tr.free(ws.tr) }
-	collections.array_alloc_destroy(&ws.rbuf)
-	memory.allocator_free_ptr(os.heap_allocator(), ws)
+	collections.destroy(&ws.rbuf)
+	memory.free(ws, os.heap_allocator())
 }
 
 // Thread-safe masked client WebSocket frame write.
 ws_send :: proc(ws: ^WS, op: WS_Opcode, payload: []u8) -> bool {
-	if ws == nil || sync.atomic_load(&ws.closed) { return false }
+	if ws == nil || ws.closed.load(.Acquire) { return false }
 	if ws.net != nil {
 		// (the system's client answers pings and closes: only the messages are ours)
 		#partial switch op {
@@ -179,7 +178,7 @@ ws_send :: proc(ws: ^WS, op: WS_Opcode, payload: []u8) -> bool {
 	}
 	sync.mutex_lock(&ws.write_lock)
 	defer sync.mutex_unlock(&ws.write_lock)
-	if sync.atomic_load(&ws.closed) { return false }
+	if ws.closed.load(.Acquire) { return false }
 	mask: [4]u8
 	crypto.rand_bytes(mask[:])
 	hdr: [14]u8
@@ -202,7 +201,7 @@ ws_send :: proc(ws: ^WS, op: WS_Opcode, payload: []u8) -> bool {
 	copy(hdr[hlen:hlen + 4], mask[:])
 	hlen += 4
 
-	frame := memory.allocator_make_slice(context.temp_allocator, u8, hlen + n)
+	frame, _ := memory.make_slice(u8, hlen + n, context.temp_allocator)
 	copy(frame[:hlen], hdr[:hlen])
 	for b, i in payload { frame[hlen + i] = b ~ mask[i & 3] }
 	return ws.tr.write(ws.tr, frame)
@@ -215,37 +214,37 @@ ws_recv :: proc(ws: ^WS, allocator: Allocator = context.temp_allocator) -> (op: 
 	if ws.net != nil {
 		m, err := http.ws_recv(ws.net)
 		if err != .None || m.kind == .Close { return .Close, nil, false }
-		out := memory.allocator_make_slice(allocator, u8, len(m.data))
+		out, _ := memory.make_slice(u8, len(m.data), allocator)
 		copy(out, m.data)
 		return m.kind == .Binary ? .Binary : .Text, out, true
 	}
-	msg := collections.array_alloc_make(allocator, u8, 256)
+	msg := collections.array_make(u8, 256, allocator)
 	msg_op := WS_Opcode.Continuation
-	for !sync.atomic_load(&ws.closed) {
+	for !ws.closed.load(.Acquire) {
 		head, hok := ws_take(ws, 2)
-		if !hok { collections.array_alloc_destroy(&msg); return {}, nil, false }
+		if !hok { collections.destroy(&msg); return {}, nil, false }
 		fin := (head[0] & 0x80) != 0
 		fop := WS_Opcode(head[0] & 0x0f)
 		masked := (head[1] & 0x80) != 0
 		ln := u64(head[1] & 0x7f)
 		if ln == 126 {
 			ext, eok := ws_take(ws, 2)
-			if !eok { collections.array_alloc_destroy(&msg); return {}, nil, false }
+			if !eok { collections.destroy(&msg); return {}, nil, false }
 			ln = u64(get_u16_be(ext))
 		} else if ln == 127 {
 			ext, eok := ws_take(ws, 8)
-			if !eok { collections.array_alloc_destroy(&msg); return {}, nil, false }
+			if !eok { collections.destroy(&msg); return {}, nil, false }
 			ln = get_u64_be(ext)
 		}
-		if ln > 32 * 1024 * 1024 { collections.array_alloc_destroy(&msg); return {}, nil, false }
+		if ln > 32 * 1024 * 1024 { collections.destroy(&msg); return {}, nil, false }
 		mask: [4]u8
 		if masked {
 			m, mok := ws_take(ws, 4)
-			if !mok { collections.array_alloc_destroy(&msg); return {}, nil, false }
+			if !mok { collections.destroy(&msg); return {}, nil, false }
 			copy(mask[:], m)
 		}
 		body, bok := ws_take(ws, int(ln))
-		if !bok { collections.array_alloc_destroy(&msg); return {}, nil, false }
+		if !bok { collections.destroy(&msg); return {}, nil, false }
 		if masked {
 			for i in 0 ..< len(body) { body[i] ~= mask[i & 3] }
 		}
@@ -256,17 +255,17 @@ ws_recv :: proc(ws: ^WS, allocator: Allocator = context.temp_allocator) -> (op: 
 		case .Pong:
 			continue
 		case .Close:
-			collections.array_alloc_destroy(&msg)
+			collections.destroy(&msg)
 			return .Close, nil, false
 		case .Text, .Binary:
 			msg_op = fop
-			_ = collections.array_alloc_append_slice(&msg, body)
-			if fin { return msg_op, collections.array_alloc_slice(&msg), true }
+			_ = collections.append_slice(&msg, body)
+			if fin { return msg_op, collections.to_slice(&msg), true }
 		case .Continuation:
-			_ = collections.array_alloc_append_slice(&msg, body)
-			if fin { return msg_op, collections.array_alloc_slice(&msg), true }
+			_ = collections.append_slice(&msg, body)
+			if fin { return msg_op, collections.to_slice(&msg), true }
 		}
 	}
-	collections.array_alloc_destroy(&msg)
+	collections.destroy(&msg)
 	return {}, nil, false
 }

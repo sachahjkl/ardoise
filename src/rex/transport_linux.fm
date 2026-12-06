@@ -5,7 +5,6 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 #import "std:sys/linux"
 #import "std:sys/posix"
 time :: #import "std:temporal"
@@ -16,16 +15,16 @@ process :: #import "trame:process"
 Fd_Transport :: struct {
 	using tr: Transport,
 	fd:       posix.FD,
-	closed:   bool,
+	closed:   Atomic(bool),
 }
 
 @(private = "file")
 fd_transport :: proc(fd: posix.FD) -> ^Transport {
-	t := memory.allocator_new(os.heap_allocator(), Fd_Transport)
+	t, _ := memory.new(Fd_Transport, os.heap_allocator())
 	t.fd = fd
 	t.read = proc(tr: ^Transport, buf: []u8) -> (int, bool) {
 		f := (^Fd_Transport)(tr)
-		for !sync.atomic_load(&f.closed) {
+		for !f.closed.load(.Acquire) {
 			n := posix.read(f.fd, raw_data(buf), uint(len(buf)))
 			if n > 0 { return int(n), true }
 			if n == 0 { return 0, false }
@@ -38,7 +37,7 @@ fd_transport :: proc(fd: posix.FD) -> ^Transport {
 		f := (^Fd_Transport)(tr)
 		rest := data
 		for len(rest) > 0 {
-			if sync.atomic_load(&f.closed) { return false }
+			if f.closed.load(.Acquire) { return false }
 			n := posix.write(f.fd, raw_data(rest), uint(len(rest)))
 			if n > 0 { rest = rest[n:]; continue }
 			if n < 0 && posix.errno() == .EINTR { continue }
@@ -48,13 +47,13 @@ fd_transport :: proc(fd: posix.FD) -> ^Transport {
 	}
 	t.close = proc(tr: ^Transport) {
 		f := (^Fd_Transport)(tr)
-		if sync.atomic_exchange(&f.closed, true) { return }
+		if f.closed.exchange(true, .Acq_Rel) { return }
 		_ = linux.socket_shutdown(i32(f.fd), linux.SHUT_RDWR)
 	}
 	t.free = proc(tr: ^Transport) {
 		f := (^Fd_Transport)(tr)
 		_ = posix.close(f.fd)
-		memory.allocator_free_ptr(os.heap_allocator(), f)
+		memory.free(f, os.heap_allocator())
 	}
 	return t
 }
@@ -78,17 +77,25 @@ dial_unix :: proc(path: string) -> (^Transport, bool) {
 // Resolves the local Rex server Unix socket path: explicit endpoint / $REX_SERVER, else personal
 // $XDG_RUNTIME_DIR/rex/server.sock, else shared /run/rex/server.sock.
 resolve_local_socket :: proc(explicit: string = "", allocator: Allocator = context.temp_allocator) -> (path: string, personal: bool) {
-	raw := explicit != "" ? explicit : os.get_env(context.temp_allocator, "REX_SERVER")
+	raw := explicit != "" ? explicit : os.get_env("REX_SERVER", context.temp_allocator)
 	if raw != "" {
 		p := strings.trim_prefix(raw, "unix://")
-		return strings.clone_or_empty(allocator, p), false
+		res, _ := strings.clone(p, allocator)
+		return res, false
 	}
-	rt := os.get_env(context.temp_allocator, "XDG_RUNTIME_DIR")
-	if rt == "" { rt = fmt.printf_alloc(context.temp_allocator, "/run/user/%d", fmt.value(int(linux.getuid()))) }
-	pers, _ := strings.concatenate(context.temp_allocator, []string{rt, "/rex/server.sock"})
-	if os.path_exists(pers) { return strings.clone_or_empty(allocator, pers), true }
-	if os.path_exists("/run/rex/server.sock") { return strings.clone_or_empty(allocator, "/run/rex/server.sock"), false }
-	return strings.clone_or_empty(allocator, pers), true
+	rt := os.get_env("XDG_RUNTIME_DIR", context.temp_allocator)
+	if rt == "" { rt = fmt.temp("/run/user/{}", int(linux.getuid())) }
+	pers, _ := strings.concatenate([]string{rt, "/rex/server.sock"}, context.temp_allocator)
+	if os.exists(pers) {
+		res, _ := strings.clone(pers, allocator)
+		return res, true
+	}
+	if os.exists("/run/rex/server.sock") {
+		res, _ := strings.clone("/run/rex/server.sock", allocator)
+		return res, false
+	}
+	res, _ := strings.clone(pers, allocator)
+	return res, true
 }
 
 // Opens a transport to the local Rex server (auto-starting `rex server start` if needed when autostart is true).
@@ -96,18 +103,18 @@ dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Tr
 	path, personal := resolve_local_socket(endpoint, context.temp_allocator)
 	if t, ok := dial_unix(path); ok { return t, "" }
 	if !autostart || !personal {
-		return nil, fmt.printf_alloc(context.temp_allocator, "cannot reach Rex server at %s", fmt.value(path))
+		return nil, fmt.temp("cannot reach Rex server at {}", path)
 	}
 	// Start the personal Rex server in the background and poll briefly for its socket.
 	p, err := process.start({command = {"rex", "server", "start"}})
 	if err != .None {
 		return nil, "rex is not installed or could not start (install rex and run 'rex server start')"
 	}
-	_ = thread.create_and_start_with_poly_data(p, proc(p: os.Process) { _, _ = os.process_wait(p) }, context, self_cleanup = true)
-	began := os.tick_now()
-	for os.tick_since(began) < 5 * time.Second {
+	_ = thread.create_and_start_with_poly_data(p, proc(p: os.Process) { h := p; _, _ = os.process_wait(&h) }, context, self_cleanup = true)
+	began := time.monotonic_now()
+	for time.monotonic_since(began) < 5 * time.Second {
 		if t, ok := dial_unix(path); ok { return t, "" }
-		thread.sleep_milliseconds(15)
+		thread.sleep(15 * time.Millisecond)
 	}
-	return nil, fmt.printf_alloc(context.temp_allocator, "Rex server did not answer at %s", fmt.value(path))
+	return nil, fmt.temp("Rex server did not answer at {}", path)
 }

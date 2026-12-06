@@ -7,7 +7,6 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
-#import "std:sync"
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
@@ -55,9 +54,9 @@ about_modal_build :: proc(app: ^App) {
 	}
 	CONN_STATE_NAMES := [Conn_State]string{.Connecting = "Connecting", .Ready = "Ready", .Lost = "Lost", .Refused = "Refused"}
 	endpoint := app.conn != nil && conn_endpoint(app.conn) != "" ? conn_endpoint(app.conn) : "local Rex server"
-	state := app.conn != nil ? sync.atomic_load(&app.conn.state) : Conn_State.Lost
-	diag := fmt.printf_alloc(context.temp_allocator, "Renderer: %s\nRex endpoint: %s (%s)\nlibghostty-vt: %s",
-		fmt.value(render.backend_name()), fmt.value(endpoint), fmt.value(CONN_STATE_NAMES[state]), fmt.value(VT_COMMIT[:8]))
+	state := app.conn != nil ? app.conn.state.load(.Acquire) : Conn_State.Lost
+	diag := fmt.temp("Renderer: {}\nRex endpoint: {} ({})\nlibghostty-vt: {}",
+		render.backend_name(), endpoint, CONN_STATE_NAMES[state], VT_COMMIT[:8])
 	ui.about_modal("###ardoise_about", &app.about_open, {
 		name         = APP_TITLE,
 		version      = APP_VERSION,
@@ -100,14 +99,14 @@ act_theme_previous :: proc(app: ^App) { theme_step(app, -1) }
 // The theme after or before this one, in the settings' order (their cards').
 @(private = "file")
 theme_step :: proc(app: ^App, by: int) {
-	list := collections.array_alloc_slice(&app.themes_file.all)
+	list := collections.to_slice(&app.themes_file.all)
 	n := len(list)
 	if n == 0 { return }
 	at := 0
 	for t, i in list { if t.name == app.settings.look.theme { at = i } }
 	name := list[((at + by) % n + n) % n].name
 	pref_set_string(app, prefs_page.THEME_PREF, name)
-	say(app, i18n.tr("Theme: %s"), fmt.value(name))
+	say(app, i18n.tr("Theme: {}"), name)
 }
 
 // The density of the compact rows, the suite's value: the toolkit's controls, a little closer.
@@ -119,7 +118,7 @@ act_density :: proc(app: ^App) {
 		_ = config.reset(&app.prefs, "appearance.density")
 		settings_reread(app)
 	} else {
-		pref_set_string(app, "appearance.density", fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(DENSITY_COMPACT)))
+		pref_set_string(app, "appearance.density", fmt.temp("{}", DENSITY_COMPACT))
 	}
 	say(app, compact ? i18n.tr("Comfortable rows") : i18n.tr("Compact rows"))
 }
@@ -140,15 +139,15 @@ act_text_smaller :: proc(app: ^App) { text_size_step(app, -TEXT_STEP) }
 act_text_reset :: proc(app: ^App) {
 	_ = config.reset(&app.prefs, prefs_page.FONT_SIZE_PREF)
 	settings_reread(app)
-	say(app, i18n.tr("Text size: %v"), fmt.value(app.settings.look.font_size))
+	say(app, i18n.tr("Text size: {}"), app.settings.look.font_size)
 }
 
 @(private = "file")
 text_size_step :: proc(app: ^App, by: f32) {
 	size := clamp(app.settings.look.font_size + by, prefs_page.FONT_SIZE_MIN, prefs_page.FONT_SIZE_MAX)
 	if size == app.settings.look.font_size { return }
-	pref_set_string(app, prefs_page.FONT_SIZE_PREF, fmt.printf_alloc(context.temp_allocator, "%v", fmt.value(size)))
-	say(app, i18n.tr("Text size: %v"), fmt.value(app.settings.look.font_size))
+	pref_set_string(app, prefs_page.FONT_SIZE_PREF, fmt.temp("{}", size))
+	say(app, i18n.tr("Text size: {}"), app.settings.look.font_size)
 }
 
 // A preference set as the settings page sets it: the user's layer, which the writer saves; the standard ones are

@@ -2,7 +2,6 @@
 
 #import "std:collections"
 json :: #import "std:encoding/json"
-fmt :: #import "std:format"
 #import "std:testing"
 config :: #import "trame:config"
 prefs_page :: #import "trame:prefs_page"
@@ -35,8 +34,8 @@ default_theme_is_terminal_and_ardoise_remains_selectable :: proc(t: ^testing.T) 
 	p: config.Prefs
 	rest, problems := prefs_open(&p, nil, read_file = false, descriptions = context.temp_allocator)
 	defer {
-		collections.array_alloc_destroy(&rest)
-		collections.array_alloc_destroy(&problems)
+		collections.destroy(&rest)
+		collections.destroy(&problems)
 		config.prefs_destroy(&p)
 	}
 	s := prefs_read(&p)
@@ -53,16 +52,16 @@ default_theme_is_terminal_and_ardoise_remains_selectable :: proc(t: ^testing.T) 
 @(test)
 terminal_theme_is_neutral_and_high_contrast :: proc(t: ^testing.T) {
 	for step in THEME_TERMINAL.dark.steps {
-		testing.expectf(t, is_neutral_rgb(step), "dark surface 0x%08x is not neutral", fmt.value(step))
+		testing.expectf(t, is_neutral_rgb(step), "dark surface 0x{:08x} is not neutral", step)
 	}
 	for txt in THEME_TERMINAL.dark.texts {
-		testing.expectf(t, is_neutral_rgb(txt), "dark text 0x%08x is not neutral", fmt.value(txt))
+		testing.expectf(t, is_neutral_rgb(txt), "dark text 0x{:08x} is not neutral", txt)
 	}
 	for step in THEME_TERMINAL.light.steps {
-		testing.expectf(t, is_neutral_rgb(step), "light surface 0x%08x is not neutral", fmt.value(step))
+		testing.expectf(t, is_neutral_rgb(step), "light surface 0x{:08x} is not neutral", step)
 	}
 	for txt in THEME_TERMINAL.light.texts {
-		testing.expectf(t, is_neutral_rgb(txt), "light text 0x%08x is not neutral", fmt.value(txt))
+		testing.expectf(t, is_neutral_rgb(txt), "light text 0x{:08x} is not neutral", txt)
 	}
 
 	dark_shown := ui.Theme_Shown{def = THEME_TERMINAL, light = false}
@@ -71,10 +70,10 @@ terminal_theme_is_neutral_and_high_contrast :: proc(t: ^testing.T) {
 	testing.expect_value(t, dark.foreground, u32(0xdcdcdc))
 	testing.expect_value(t, dark.cursor, u32(0xd8d8d8))
 	testing.expect(t, dark.dark)
-	testing.expectf(t, contrast_ratio(dark.foreground, dark.background) >= 12.0, "dark fg contrast %.2f", fmt.value(contrast_ratio(dark.foreground, dark.background)))
+	testing.expectf(t, contrast_ratio(dark.foreground, dark.background) >= 12.0, "dark fg contrast {:.2f}", contrast_ratio(dark.foreground, dark.background))
 	for i in 1 ..< 16 {
 		ratio := contrast_ratio(dark.palette[i], dark.background)
-		testing.expectf(t, ratio >= 4.5, "dark ANSI %d (0x%06x) contrast %.2f < 4.5", fmt.value(i), fmt.value(dark.palette[i]), fmt.value(ratio))
+		testing.expectf(t, ratio >= 4.5, "dark ANSI {} (0x{:06x}) contrast {:.2f} < 4.5", i, dark.palette[i], ratio)
 	}
 
 	light_shown := ui.Theme_Shown{def = THEME_TERMINAL, light = true}
@@ -83,10 +82,10 @@ terminal_theme_is_neutral_and_high_contrast :: proc(t: ^testing.T) {
 	testing.expect_value(t, light.foreground, u32(0x1a1a1a))
 	testing.expect_value(t, light.cursor, u32(0x242424))
 	testing.expect(t, !light.dark)
-	testing.expectf(t, contrast_ratio(light.foreground, light.background) >= 12.0, "light fg contrast %.2f", fmt.value(contrast_ratio(light.foreground, light.background)))
+	testing.expectf(t, contrast_ratio(light.foreground, light.background) >= 12.0, "light fg contrast {:.2f}", contrast_ratio(light.foreground, light.background))
 	for i in 0 ..< 16 {
 		ratio := contrast_ratio(light.palette[i], light.background)
-		testing.expectf(t, ratio >= 4.5, "light ANSI %d (0x%06x) contrast %.2f < 4.5", fmt.value(i), fmt.value(light.palette[i]), fmt.value(ratio))
+		testing.expectf(t, ratio >= 4.5, "light ANSI {} (0x{:06x}) contrast {:.2f} < 4.5", i, light.palette[i], ratio)
 	}
 }
 
@@ -126,12 +125,12 @@ rex_theme_args_are_one_json_object :: proc(t: ^testing.T) {
 		shown := ui.Theme_Shown{def = THEME_TERMINAL, light = light}
 		c := term_colors(&shown)
 		raw := term_colors_rex_json(&c)
-		v, err := json.parse_value(context.temp_allocator, transmute([]u8)raw)
-		testing.expectf(t, err.kind == .None, "set_theme args are not JSON (%d): %s", fmt.value(int(err.kind)), fmt.value(raw))
+		v, err := json.parse(raw, allocator = context.temp_allocator)
+		testing.expectf(t, err.kind == .None, "set_theme args are not JSON ({}): {}", int(err.kind), raw)
 		obj, ok := v.(json.Object)
 		testing.expect(t, ok)
 		pal_val, has := json.object_get(&obj, "palette")
-		pal, is_arr := pal_val.(json.Array)
-		testing.expect(t, has && is_arr && pal.count == 256)
+		pal, is_arr := json.as_array(pal_val)
+		testing.expect(t, has && is_arr && len(pal) == 256)
 	}
 }

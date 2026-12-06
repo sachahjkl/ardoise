@@ -59,7 +59,7 @@ Control :: struct {
 	reconnect_token: string,   // owned; never logged
 	api_revision:    int,
 	max_msg_bytes:   int,
-	closed:          bool,     // (atomic)
+	closed:          Atomic(bool),
 }
 
 // Opens a control connection to the Rex server at `endpoint` (empty: local default socket), completes hello/welcome,
@@ -75,11 +75,10 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 	} else {
 		plat :: "other"
 	}
-	tok_part := reconnect_token != "" ? fmt.printf_alloc(context.temp_allocator, `,"reconnect_token":%s`, fmt.value(json_quote(reconnect_token))) : ""
-	hello := fmt.printf_alloc(
-		context.temp_allocator,
-		`{"type":"hello","api_revision":%d,"client":{"kind":"app","platform":"%s","name":%s,"version":%s}%s}`,
-		fmt.value(API_REVISION), fmt.value(plat), fmt.value(json_quote(app_name)), fmt.value(json_quote(app_version)), fmt.value(tok_part),
+	tok_part := reconnect_token != "" ? fmt.temp(`,"reconnect_token":{}`, json_quote(reconnect_token)) : ""
+	hello := fmt.temp(
+		`{{"type":"hello","api_revision":{},"client":{{"kind":"app","platform":"{}","name":{},"version":{}}}{}}}`,
+		API_REVISION, plat, json_quote(app_name), json_quote(app_version), tok_part,
 	)
 	if !ws_send(ws, .Text, transmute([]u8)hello) {
 		ws_destroy(ws)
@@ -90,7 +89,7 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 		ws_destroy(ws)
 		return nil, "Rex server did not answer hello"
 	}
-	v, err := json.parse_value(context.temp_allocator, data)
+	v, err := json.parse(data, allocator = context.temp_allocator)
 	if err.kind != .None {
 		ws_destroy(ws)
 		return nil, "Rex welcome is not JSON"
@@ -100,11 +99,11 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 		return nil, "unexpected Rex welcome protocol"
 	}
 	heap := os.heap_allocator()
-	c = memory.allocator_new(heap, Control)
+	c, _ = memory.new(Control, heap)
 	c.ws = ws
-	c.endpoint = strings.clone_or_empty(heap, endpoint)
+	c.endpoint, _ = strings.clone(endpoint, heap)
 	c.hooks = hooks
-	c.pending = collections.map_alloc_make(heap, string, Pending, 16)
+	c.pending = collections.map_make(string, Pending, 16, heap)
 	c.api_revision = int(jint(v, "api_revision", API_REVISION))
 	if lim, has_lim := jfield_ok(v, "limits"); has_lim {
 		c.max_msg_bytes = int(jint(lim, "max_message_bytes", 1048576))
@@ -112,8 +111,8 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 		c.max_msg_bytes = 1048576
 	}
 	if cl, has_cl := jfield_ok(v, "client"); has_cl {
-		c.client_id = strings.clone_or_empty(heap, jstr(cl, "id"))
-		c.reconnect_token = strings.clone_or_empty(heap, jstr(cl, "reconnect_token"))
+		c.client_id, _ = strings.clone(jstr(cl, "id"), heap)
+		c.reconnect_token, _ = strings.clone(jstr(cl, "reconnect_token"), heap)
 	}
 	c.reader = thread.create_and_start_with_poly_data(c, control_reader, context)
 	return c, ""
@@ -121,7 +120,7 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 
 control_destroy :: proc(c: ^Control) {
 	if c == nil { return }
-	sync.atomic_store(&c.closed, true)
+	c.closed.store(true, .Release)
 	ws_send_close(c.ws, 1000)
 	ws_close(c.ws)
 	if c.reader != nil {
@@ -132,73 +131,73 @@ control_destroy :: proc(c: ^Control) {
 	heap := os.heap_allocator()
 	for entry in c.pending.entries {
 		if entry.state != .Occupied { continue }
-		memory.allocator_free_slice(heap, transmute([]u8)entry.key)
+		memory.free(entry.key, heap)
 	}
-	collections.map_alloc_destroy(&c.pending)
-	memory.allocator_free_slice(heap, transmute([]u8)c.endpoint)
-	memory.allocator_free_slice(heap, transmute([]u8)c.client_id)
-	memory.allocator_free_slice(heap, transmute([]u8)c.reconnect_token)
-	memory.allocator_free_ptr(heap, c)
+	collections.destroy(&c.pending)
+	memory.free(c.endpoint, heap)
+	memory.free(c.client_id, heap)
+	memory.free(c.reconnect_token, heap)
+	memory.free(c, heap)
 }
 
 // Sends a control API request asynchronously; `done` runs on the control reader thread (may be nil).
 control_call :: proc(c: ^Control, method: string, payload_json: string = "", done: Reply_Proc = nil, user: rawptr = nil) -> bool {
-	if c == nil || sync.atomic_load(&c.closed) {
+	if c == nil || c.closed.load(.Acquire) {
 		if done != nil { done(user, "", "closed", "connection closed") }
 		return false
 	}
 	heap := os.heap_allocator()
 	sync.mutex_lock(&c.lock)
 	c.next_id += 1
-	id_str := fmt.printf_alloc(heap, "%d", fmt.value(c.next_id))
+	id_str := fmt.to_string("{}", c.next_id, allocator = heap)
 	if done != nil {
-		_ = collections.map_alloc_set(&c.pending, id_str, Pending{done = done, user = user})
+		_ = collections.set(&c.pending, id_str, Pending{done = done, user = user})
 	}
 	sync.mutex_unlock(&c.lock)
 	req: string
 	if payload_json != "" {
-		req = fmt.printf_alloc(context.temp_allocator, `{"type":"request","id":"%s","method":%s,"payload":%s}`, fmt.value(id_str), fmt.value(json_quote(method)), fmt.value(payload_json))
+		req = fmt.temp(`{{"type":"request","id":"{}","method":{},"payload":{}}}`, id_str, json_quote(method), payload_json)
 	} else {
-		req = fmt.printf_alloc(context.temp_allocator, `{"type":"request","id":"%s","method":%s}`, fmt.value(id_str), fmt.value(json_quote(method)))
+		req = fmt.temp(`{{"type":"request","id":"{}","method":{}}}`, id_str, json_quote(method))
 	}
 	ok := ws_send(c.ws, .Text, transmute([]u8)req)
 	if !ok {
 		if done != nil {
 			sync.mutex_lock(&c.lock)
-			existed := collections.map_alloc_delete_key(&c.pending, id_str)
-			if existed { memory.allocator_free_slice(heap, transmute([]u8)id_str) }
+			existed := collections.remove(&c.pending, id_str)
+			if existed { memory.free(id_str, heap) }
 			sync.mutex_unlock(&c.lock)
 			if existed { done(user, "", "closed", "connection closed") }
 		} else {
-			memory.allocator_free_slice(heap, transmute([]u8)id_str)
+			memory.free(id_str, heap)
 		}
 		return false
 	}
-	if done == nil { memory.allocator_free_slice(heap, transmute([]u8)id_str) }
+	if done == nil { memory.free(id_str, heap) }
 	return true
 }
 
 // Sends a control API request and waits for its response (never call from the UI thread or the control reader thread).
 control_call_wait :: proc(c: ^Control, method: string, payload_json: string = "", timeout: time.Duration = 10 * time.Second, allocator: Allocator = context.allocator) -> (result: string, err_code: string, err_msg: string) {
-	if c == nil || sync.atomic_load(&c.closed) { return "", "closed", "connection closed" }
+	if c == nil || c.closed.load(.Acquire) { return "", "closed", "connection closed" }
 	heap := os.heap_allocator()
-	w := memory.allocator_new(heap, Wait)
-	defer memory.allocator_free_ptr(heap, w)
+	w, _ := memory.new(Wait, heap)
+	defer memory.free(w, heap)
 	sync.mutex_lock(&c.lock)
 	c.next_id += 1
-	id_str := fmt.printf_alloc(heap, "%d", fmt.value(c.next_id))
-	_ = collections.map_alloc_set(&c.pending, id_str, Pending{wait = w})
+	id_str := fmt.to_string("{}", c.next_id, allocator = heap)
+	_ = collections.set(&c.pending, id_str, Pending{wait = w})
 	sync.mutex_unlock(&c.lock)
 	req: string
 	if payload_json != "" {
-		req = fmt.printf_alloc(context.temp_allocator, `{"type":"request","id":"%s","method":%s,"payload":%s}`, fmt.value(id_str), fmt.value(json_quote(method)), fmt.value(payload_json))
+		req = fmt.temp(`{{"type":"request","id":"{}","method":{},"payload":{}}}`, id_str, json_quote(method), payload_json)
 	} else {
-		req = fmt.printf_alloc(context.temp_allocator, `{"type":"request","id":"%s","method":%s}`, fmt.value(id_str), fmt.value(json_quote(method)))
+		req = fmt.temp(`{{"type":"request","id":"{}","method":{}}}`, id_str, json_quote(method))
 	}
 	if !ws_send(c.ws, .Text, transmute([]u8)req) {
 		sync.mutex_lock(&c.lock)
-		if collections.map_alloc_delete_key(&c.pending, id_str) {
-			memory.allocator_free_slice(heap, transmute([]u8)id_str)
+		if collections.remove(&c.pending, id_str) {
+			memory.free(id_str, heap)
 		}
 		sync.mutex_unlock(&c.lock)
 		return "", "closed", "write failed"
@@ -211,18 +210,18 @@ control_call_wait :: proc(c: ^Control, method: string, payload_json: string = ""
 	sync.mutex_unlock(&w.lock)
 	if !ready {
 		sync.mutex_lock(&c.lock)
-		if collections.map_alloc_delete_key(&c.pending, id_str) {
-			memory.allocator_free_slice(heap, transmute([]u8)id_str)
+		if collections.remove(&c.pending, id_str) {
+			memory.free(id_str, heap)
 		}
 		sync.mutex_unlock(&c.lock)
 		return "", "timeout", "request timed out"
 	}
-	result = strings.clone_or_empty(allocator, w.payload)
-	err_code = strings.clone_or_empty(allocator, w.err_code)
-	err_msg = strings.clone_or_empty(allocator, w.err_msg)
-	memory.allocator_free_slice(heap, transmute([]u8)w.payload)
-	memory.allocator_free_slice(heap, transmute([]u8)w.err_code)
-	memory.allocator_free_slice(heap, transmute([]u8)w.err_msg)
+	result, _ = strings.clone(w.payload, allocator)
+	err_code, _ = strings.clone(w.err_code, allocator)
+	err_msg, _ = strings.clone(w.err_msg, allocator)
+	memory.free(w.payload, heap)
+	memory.free(w.err_code, heap)
+	memory.free(w.err_msg, heap)
 	return
 }
 
@@ -230,8 +229,8 @@ control_call_wait :: proc(c: ^Control, method: string, payload_json: string = ""
 control_reader :: proc(c: ^Control) {
 	heap := os.heap_allocator()
 	scratch := memory.growing_arena_make(heap)
-	defer memory.growing_arena_destroy(&scratch)
-	context = Context{allocator = heap, temp_allocator = memory.growing_arena_allocator(&scratch)}
+	defer memory.destroy(&scratch)
+	context = Context{allocator = heap, temp_allocator = memory.allocator(&scratch)}
 
 	defer {
 		// Fail all waiting callers
@@ -241,45 +240,37 @@ control_reader :: proc(c: ^Control) {
 			p := entry.value
 			if p.wait != nil {
 				sync.mutex_lock(&p.wait.lock)
-				p.wait.err_code = strings.clone_or_empty(heap, "closed")
-				p.wait.err_msg = strings.clone_or_empty(heap, "connection closed")
+				p.wait.err_code, _ = strings.clone("closed", heap)
+				p.wait.err_msg, _ = strings.clone("connection closed", heap)
 				p.wait.ready = true
 				sync.cond_signal(&p.wait.cond)
 				sync.mutex_unlock(&p.wait.lock)
 			} else if p.done != nil {
 				p.done(p.user, "", "closed", "connection closed")
 			}
-			memory.allocator_free_slice(heap, transmute([]u8)entry.key)
+			memory.free(entry.key, heap)
 		}
-		collections.map_alloc_clear(&c.pending)
+		collections.clear(&c.pending)
 		sync.mutex_unlock(&c.lock)
-		if !sync.atomic_load(&c.closed) && c.hooks.lost != nil { c.hooks.lost(c.hooks.user) }
+		if !c.closed.load(.Acquire) && c.hooks.lost != nil { c.hooks.lost(c.hooks.user) }
 	}
-	for !sync.atomic_load(&c.closed) {
+	for !c.closed.load(.Acquire) {
 		op, data, ok := ws_recv(c.ws, context.temp_allocator)
 		if !ok { return }
-		if op != .Text { memory.growing_arena_clear(&scratch); continue }
+		if op != .Text { memory.clear(&scratch); continue }
 		raw := string(data)
-		v, err := json.parse_value(context.temp_allocator, data)
-		if err.kind != .None { memory.growing_arena_clear(&scratch); continue }
+		v, err := json.parse(data, allocator = context.temp_allocator)
+		if err.kind != .None { memory.clear(&scratch); continue }
 		switch jstr(v, "type") {
 		case "response":
 			id := jstr(v, "id")
 			p: Pending
 			found := false
 			sync.mutex_lock(&c.lock)
-			if existing, has := collections.map_alloc_get(&c.pending, id); has {
-				for entry in c.pending.entries {
-					if entry.state != .Occupied { continue }
-					if entry.key == id {
-						owned_key := entry.key
-						p = existing
-						found = true
-						_ = collections.map_alloc_delete_key(&c.pending, owned_key)
-						memory.allocator_free_slice(heap, transmute([]u8)owned_key)
-						break
-					}
-				}
+			if owned_key, existing, has := collections.remove_kv(&c.pending, id); has {
+				p = existing
+				found = true
+				memory.free(owned_key, heap)
 			}
 			sync.mutex_unlock(&c.lock)
 			if found {
@@ -293,9 +284,9 @@ control_reader :: proc(c: ^Control) {
 				}
 				if p.wait != nil {
 					sync.mutex_lock(&p.wait.lock)
-					p.wait.payload = strings.clone_or_empty(heap, payload)
-					p.wait.err_code = strings.clone_or_empty(heap, ecode)
-					p.wait.err_msg = strings.clone_or_empty(heap, emsg)
+					p.wait.payload, _ = strings.clone(payload, heap)
+					p.wait.err_code, _ = strings.clone(ecode, heap)
+					p.wait.err_msg, _ = strings.clone(emsg, heap)
 					p.wait.ready = true
 					sync.cond_signal(&p.wait.cond)
 					sync.mutex_unlock(&p.wait.lock)
@@ -311,7 +302,7 @@ control_reader :: proc(c: ^Control) {
 				}
 			}
 		}
-		memory.growing_arena_clear(&scratch)
+		memory.clear(&scratch)
 	}
 }
 
@@ -342,21 +333,21 @@ parse_event_envelope :: proc(v: json.Value) -> (name: string, session_id: string
 // Minimal JSON helpers
 
 json_quote :: proc(s: string, allocator: Allocator = context.temp_allocator) -> string {
-	sb := strings.allocator_builder_make(allocator, len(s) + 8)
-	strings.allocator_builder_append_byte(&sb, '"')
+	sb := strings.builder_make(len(s) + 8, allocator)
+	_ = strings.builder_write_byte(&sb, '"')
 	for c in transmute([]u8)s {
 		switch c {
-		case '"':  strings.allocator_builder_append_string(&sb, `\"`)
-		case '\\': strings.allocator_builder_append_string(&sb, `\\`)
-		case '\n': strings.allocator_builder_append_string(&sb, `\n`)
-		case '\r': strings.allocator_builder_append_string(&sb, `\r`)
-		case '\t': strings.allocator_builder_append_string(&sb, `\t`)
+		case '"':  _, _ = strings.builder_write_string(&sb, `\"`)
+		case '\\': _, _ = strings.builder_write_string(&sb, `\\`)
+		case '\n': _, _ = strings.builder_write_string(&sb, `\n`)
+		case '\r': _, _ = strings.builder_write_string(&sb, `\r`)
+		case '\t': _, _ = strings.builder_write_string(&sb, `\t`)
 		case:
-			if c < 0x20 { fmt.printf_builder(&sb, `\u%04x`, fmt.value(int(c))) } else { strings.allocator_builder_append_byte(&sb, c) }
+			if c < 0x20 { _, _ = fmt.write(&sb, `\u{:04x}`, int(c)) } else { _ = strings.builder_write_byte(&sb, c) }
 		}
 	}
-	strings.allocator_builder_append_byte(&sb, '"')
-	return strings.allocator_builder_to_string(&sb)
+	_ = strings.builder_write_byte(&sb, '"')
+	return strings.to_string(&sb)
 }
 
 jfield_ok :: proc(v: json.Value, key: string) -> (json.Value, bool) {
@@ -393,7 +384,7 @@ jint :: proc(v: json.Value, key: string, def: i64 = 0) -> i64 {
 // Extracts the raw JSON value substring for top-level key `name` (e.g. "payload") without re-marshalling.
 @(private)
 json_extract_raw_field :: proc(raw: string, name: string) -> string {
-	needle := fmt.printf_alloc(context.temp_allocator, `"%s":`, fmt.value(name))
+	needle := fmt.temp(`"{}":`, name)
 	// Scan top-level JSON object keys only (depth 1) so nested "payload" keys are skipped.
 	depth := 0
 	in_str := false

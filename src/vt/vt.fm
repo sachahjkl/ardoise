@@ -44,5 +44,5 @@ writer_of :: proc(out: ^collections.Array(u8)) -> Writer {
 writer_append :: proc "c" (userdata: rawptr, data: [^]u8, len: uint) -> bool {
 	out := (^collections.Array(u8))(userdata)
 	context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
-	return collections.array_alloc_append_slice(out, data[:len])
+	return collections.append_slice(out, data[:len]) == .None
 }

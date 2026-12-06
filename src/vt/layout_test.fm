@@ -5,13 +5,12 @@
 
 #import "std:collections"
 #import "std:encoding/json"
-fmt :: #import "std:format"
 #import "std:strings"
 #import "std:testing"
 
 @(test)
 layouts_are_the_library_s :: proc(t: ^testing.T) {
-	doc, err := json.parse_value(context.temp_allocator, transmute([]u8)string(type_json()))
+	doc, err := json.parse(string(type_json()), allocator = context.temp_allocator)
 	testing.expect(t, err.kind == .None, "type_json parse error")
 	root, root_ok := doc.(json.Object)
 	if !testing.expect(t, root_ok, "type_json root is not object") { return }
@@ -22,13 +21,13 @@ layouts_are_the_library_s :: proc(t: ^testing.T) {
 	checked := 0
 	for l in LAYOUTS {
 		entry_val, known := json.object_get(&types, l.c)
-		if !testing.expectf(t, known, "%s: not described by the library", fmt.value(l.c)) { continue }
+		if !testing.expectf(t, known, "{}: not described by the library", l.c) { continue }
 		entry, entry_ok := entry_val.(json.Object)
-		if !testing.expectf(t, entry_ok, "%s: entry is not object", fmt.value(l.c)) { continue }
+		if !testing.expectf(t, entry_ok, "{}: entry is not object", l.c) { continue }
 		sz_val, sz_ok := json.object_get(&entry, "size")
-		if testing.expectf(t, sz_ok, "%s: no size", fmt.value(l.c)) {
+		if testing.expectf(t, sz_ok, "{}: no size", l.c) {
 			sz_num := json_i64(sz_val)
-			testing.expectf(t, sz_num == i64(l.size), "%s: %d bytes, the library says %d", fmt.value(l.c), fmt.value(l.size), fmt.value(sz_num))
+			testing.expectf(t, sz_num == i64(l.size), "{}: {} bytes, the library says {}", l.c, l.size, sz_num)
 		}
 		fields_val, has := json.object_get(&entry, "fields")
 		if !has { checked += 1; continue }
@@ -36,13 +35,13 @@ layouts_are_the_library_s :: proc(t: ^testing.T) {
 		if !fields_ok { checked += 1; continue }
 		for lf in l.fields {
 			f_val, described := json.object_get(&fields, lf.name)
-			if !testing.expectf(t, described, "%s.%s: not a field the library has", fmt.value(l.c), fmt.value(lf.name)) { continue }
+			if !testing.expectf(t, described, "{}.{}: not a field the library has", l.c, lf.name) { continue }
 			f_obj, f_ok := f_val.(json.Object)
-			if !testing.expectf(t, f_ok, "%s.%s: field is not object", fmt.value(l.c), fmt.value(lf.name)) { continue }
+			if !testing.expectf(t, f_ok, "{}.{}: field is not object", l.c, lf.name) { continue }
 			off_val, off_ok := json.object_get(&f_obj, "offset")
-			if testing.expectf(t, off_ok, "%s.%s: no offset", fmt.value(l.c), fmt.value(lf.name)) {
+			if testing.expectf(t, off_ok, "{}.{}: no offset", l.c, lf.name) {
 				off_num := json_i64(off_val)
-				testing.expectf(t, off_num == i64(lf.offset), "%s.%s: at %d, the library says %d", fmt.value(l.c), fmt.value(lf.name), fmt.value(lf.offset), fmt.value(off_num))
+				testing.expectf(t, off_num == i64(lf.offset), "{}.{}: at {}, the library says {}", l.c, lf.name, lf.offset, off_num)
 			}
 		}
 		checked += 1
@@ -73,7 +72,7 @@ terminal_prints :: proc(t: ^testing.T) {
 	f: Formatter
 	testing.expect_value(t, formatter_terminal_new(nil, &f, term), Result(SUCCESS))
 	defer formatter_free(f)
-	out := collections.array_alloc_make(context.temp_allocator, u8, 64)
+	out := collections.array_make(u8, 64, context.temp_allocator)
 	testing.expect_value(t, formatter_format(f, writer_of(&out)), Result(SUCCESS))
-	testing.expect(t, strings.contains(string(collections.array_alloc_slice(&out)), "hello\nworld"))
+	testing.expect(t, strings.contains(string(collections.to_slice(&out)), "hello\nworld"))
 }

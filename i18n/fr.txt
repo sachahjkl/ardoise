@@ -178,17 +178,17 @@ fr Cet ordinateur
 en A program copied to the clipboard
 fr Un programme a copié dans le presse-papiers
 
-en A program ended with code %d
-fr Un programme s'est terminé avec le code %d
+en A program ended with code {}
+fr Un programme s'est terminé avec le code {}
 
 en Ardoise in the terminal (on the PATH)
 fr Ardoise dans le terminal (dans le PATH)
 
-en Nothing opens %s
-fr Rien n'ouvre %s
+en Nothing opens {}
+fr Rien n'ouvre {}
 
-en No file manager opens %s
-fr Aucun gestionnaire de fichiers n'ouvre %s
+en No file manager opens {}
+fr Aucun gestionnaire de fichiers n'ouvre {}
 
 en No window could be started
 fr Aucune fenêtre n'a pu démarrer
@@ -199,20 +199,20 @@ fr Changer
 en Rex session
 fr Session Rex
 
-en 1 tab · %s
-fr 1 onglet · %s
+en 1 tab · {}
+fr 1 onglet · {}
 
 en 1 tab
 fr 1 onglet
 
-en %d tabs · %s
-fr %d onglets · %s
+en {} tabs · {}
+fr {} onglets · {}
 
-en %d tabs
-fr %d onglets
+en {} tabs
+fr {} onglets
 
-en New session “%s”
-fr Nouvelle session « %s »
+en New session “{}”
+fr Nouvelle session « {} »
 
 en Repository
 fr Dépôt
@@ -220,8 +220,8 @@ fr Dépôt
 en The version is copied
 fr La version est copiée
 
-en Theme: %s
-fr Thème : %s
+en Theme: {}
+fr Thème : {}
 
 en Comfortable rows
 fr Lignes aérées
@@ -232,8 +232,8 @@ fr Animations activées
 en Animations off
 fr Animations désactivées
 
-en Text size: %v
-fr Taille du texte : %v
+en Text size: {}
+fr Taille du texte : {}
 
 en Text size of the shells
 fr Taille du texte des shells
@@ -355,8 +355,8 @@ fr Nouvelle session ici
 en Remove this computer…
 fr Retirer cet ordinateur…
 
-en The server refused: %s
-fr Le serveur a refusé : %s
+en The server refused: {}
+fr Le serveur a refusé : {}
 
 en Copied
 fr Copié

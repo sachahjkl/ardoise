@@ -71,26 +71,34 @@ Settings :: struct {
 }
 
 prefs_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}) or_else ""
+	res, _ := strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}, allocator)
+	return res
 }
 
 themes_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}) or_else ""
+	res, _ := strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}, allocator)
+	return res
 }
 
 palette_choices_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"}) or_else ""
+	res, _ := strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"}, allocator)
+	return res
 }
 
 views_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/views.txt"}) or_else ""
+	res, _ := strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/views.txt"}, allocator)
+	return res
 }
 
 // The server's state folder: its sessions on disk (shellserver's state.json).
 server_state_dir :: proc(allocator: Allocator = context.allocator) -> string {
 	// (a test's server keeps its sessions in its own folder, never in the person's)
-	if dir := os.get_env(context.temp_allocator, "ARDOISE_RUNTIME_DIR"); dir != "" { return strings.clone_or_empty(allocator, dir) }
-	return strings.clone_or_empty(allocator, platform.user_dir(.State, APP_FOLDER, context.temp_allocator))
+	if dir := os.get_env("ARDOISE_RUNTIME_DIR", context.temp_allocator); dir != "" {
+		res, _ := strings.clone(dir, allocator)
+		return res
+	}
+	res, _ := strings.clone(platform.user_dir(.State, APP_FOLDER, context.temp_allocator), allocator)
+	return res
 }
 
 prefs_open :: proc(p: ^config.Prefs, args: []string, read_file: bool = true, descriptions: Allocator = context.allocator) -> (rest: collections.Array(string), problems: collections.Array(string)) {
@@ -101,7 +109,7 @@ prefs_open :: proc(p: ^config.Prefs, args: []string, read_file: bool = true, des
 	file_problems: collections.Array(string)
 	if read_file { _, file_problems = config.load_file(p, prefs_file(), .User) }
 	rest, problems = config.apply_args(p, args, context.temp_allocator)
-	collections.array_alloc_append_slice(&problems, collections.array_alloc_slice(&file_problems))
+	_ = collections.append_slice(&problems, collections.to_slice(&file_problems))
 	return
 }
 
@@ -114,7 +122,7 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 	s.copy_select = config.bool_of(p, COPY_SELECT_PREF)
 	s.dim = config.bool_of(p, DIM_PREF)
 	s.clipboard = config.bool_of(p, CLIPBOARD_PREF)
-	s.shell = strings.clone_or_empty(allocator, config.string_of(p, SHELL_PREF))
+	s.shell, _ = strings.clone(config.string_of(p, SHELL_PREF), allocator)
 	s.resume = lines_of(config.string_of(p, RESUME_PREF), allocator)
 	s.sidebar = config.bool_of(p, SIDEBAR_PREF)
 	s.look = prefs_page.appearance_read(p, allocator)
@@ -126,18 +134,22 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 
 @(private = "file")
 lines_of :: proc(text: string, allocator: Allocator = context.allocator) -> collections.Array(string) {
-	out := collections.array_alloc_make(allocator, string, 0)
-	for line in strings.split_lines_alloc(context.temp_allocator, text) {
+	out := collections.array_make(string, 0, allocator)
+	lines, _ := strings.split_lines(text, context.temp_allocator)
+	for line in lines {
 		l := strings.trim_space(line)
-		if l != "" { collections.array_alloc_append(&out, strings.clone_or_empty(allocator, l)) }
+		if l != "" {
+			l_copy, _ := strings.clone(l, allocator)
+			_ = collections.append(&out, l_copy)
+		}
 	}
 	return out
 }
 
 settings_free :: proc(s: ^Settings) {
 	prefs_page.appearance_destroy(&s.look)
-	memory.allocator_free_string(context.allocator, s.shell)
-	for x in collections.array_alloc_slice(&s.resume) { memory.allocator_free_string(context.allocator, x) }
-	collections.array_alloc_destroy(&s.resume)
+	memory.free(s.shell, context.allocator)
+	for x in collections.to_slice(&s.resume) { memory.free(x, context.allocator) }
+	collections.destroy(&s.resume)
 	s^ = {}
 }

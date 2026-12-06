@@ -5,8 +5,7 @@
 // (src/md/features/budgets.md). Marks are atomic stores: any thread marks its step.
 
 fmt :: #import "std:format"
-#import "std:os"
-#import "std:sync"
+time :: #import "std:temporal"
 
 Trace_Step :: enum u8 {
 	Process,        // main began
@@ -19,7 +18,7 @@ Trace_Step :: enum u8 {
 }
 
 trace_on: bool
-@(private = "file") trace_ticks: [Trace_Step]i64   // (atomic) nanoseconds of os.tick_now, 0: not yet
+@(private = "file") trace_ticks: [Trace_Step]Atomic(i64)   // nanoseconds of time.monotonic_now, 0: not yet
 @(private = "file") trace_said: bool
 
 @(private = "file")
@@ -34,18 +33,18 @@ TRACE_STEP_NAMES := [Trace_Step]string{
 }
 
 trace_mark :: proc(step: Trace_Step) {
-	now := os.tick_now().nanoseconds
-	sync.atomic_compare_exchange_strong(&trace_ticks[step], 0, now)
+	now := i64(time.monotonic_now())
+	_, _ = trace_ticks[step].compare_exchange(0, now, .Acq_Rel, .Relaxed)
 }
 
 // (a bench that starts the window ten times in one process: each start's trace from zero)
 trace_reset :: proc "contextless" () {
-	for step in Trace_Step { sync.atomic_store(&trace_ticks[step], 0) }
+	for step in Trace_Step { trace_ticks[step].store(0, .Release) }
 }
 
 trace_at :: proc(step: Trace_Step) -> (ms: f64, ok: bool) {
-	t := sync.atomic_load(&trace_ticks[step])
-	start := sync.atomic_load(&trace_ticks[.Process])
+	t := trace_ticks[step].load(.Acquire)
+	start := trace_ticks[.Process].load(.Acquire)
 	if t == 0 || start == 0 { return }
 	return f64(t - start) / 1e6, true
 }
@@ -57,9 +56,7 @@ trace_report :: proc() {
 	trace_said = true
 	for step in Trace_Step {
 		if ms, ok := trace_at(step); ok {
-			line := fmt.printf_alloc(context.temp_allocator, "ardoise start: %-13s %8.2f ms\n", fmt.value(TRACE_STEP_NAMES[step]), fmt.value(ms))
-			_ = os.write_standard_error(line)
+			fmt.eprintln("ardoise start: {:<13} {:>8.2f} ms", TRACE_STEP_NAMES[step], ms)
 		}
 	}
-	_ = os.flush(os.stderr)
 }

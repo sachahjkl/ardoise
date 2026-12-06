@@ -39,15 +39,15 @@ Out :: struct {
 
 Conn :: struct {
 	endpoints:     []string,              // where the host's server is, tried in order (owned; {""}: the local default)
-	at:            int,                   // the endpoint that answered last (atomic)
+	at:            Atomic(int),           // the endpoint that answered last
 	label:         string,                // the host's name, shown (owned)
 	local:         bool,                  // this computer's server: started when missing, a first session made when empty
 	hosts:         ^Hosts,                // the local connection reads the host list into it (hosts.fm)
-	state:         Conn_State,            // (atomic)
-	stopping:      bool,                  // (atomic)
+	state:         Atomic(Conn_State),
+	stopping:      Atomic(bool),
 	wake:          proc(user: rawptr),
 	wake_user:     rawptr,
-	wake_owed:     bool,                  // (atomic)
+	wake_owed:     Atomic(bool),
 
 	ctrl:          ^rex.Control,
 	worker:        ^thread.Thread,
@@ -110,23 +110,23 @@ Write_Lane :: struct {
 // A connection to a host's server. `endpoints`: where it is, tried in order (nil: the local default server).
 conn_start :: proc(endpoints: []string, label: string = "", local: bool = true) -> ^Conn {
 	heap := os.heap_allocator()
-	c := memory.allocator_new(heap, Conn)
-	c.endpoints = memory.allocator_make_slice(heap, string, max(len(endpoints), 1))
-	for e, i in endpoints { c.endpoints[i] = strings.clone_or_empty(heap, e) }
-	c.label = strings.clone_or_empty(heap, label)
+	c, _ := memory.new(Conn, heap)
+	c.endpoints, _ = memory.make_slice(string, max(len(endpoints), 1), heap)
+	for e, i in endpoints { c.endpoints[i], _ = strings.clone(e, heap) }
+	c.label, _ = strings.clone(label, heap)
 	c.local = local
-	c.outbox = collections.array_alloc_make(heap, Out, 0)
-	c.events = collections.array_alloc_make(heap, string, 0)
-	c.panes = collections.map_alloc_make(heap, u32, ^Pane_View, 8)
-	c.graveyard = collections.array_alloc_make(heap, ^Pane_View, 0)
-	c.sessions = collections.array_alloc_make(heap, Rex_Session_Entry, 0)
-	c.views = collections.map_alloc_make(heap, string, string, 8)
-	c.revisions = collections.map_alloc_make(heap, string, i64, 8)
-	c.attached_sids = collections.map_alloc_make(heap, string, bool, 8)
-	c.tickets = collections.map_alloc_make(heap, string, string, 8)
-	c.lanes = collections.map_alloc_make(heap, string, ^Write_Lane, 8)
-	c.live = collections.map_alloc_make(heap, string, ^Pane_Live, 8)
-	c.retries = collections.array_alloc_make(heap, ^Retry, 0)
+	c.outbox = collections.array_make(Out, 0, heap)
+	c.events = collections.array_make(string, 0, heap)
+	c.panes = collections.map_make(u32, ^Pane_View, 8, heap)
+	c.graveyard = collections.array_make(^Pane_View, 0, heap)
+	c.sessions = collections.array_make(Rex_Session_Entry, 0, heap)
+	c.views = collections.map_make(string, string, 8, heap)
+	c.revisions = collections.map_make(string, i64, 8, heap)
+	c.attached_sids = collections.map_make(string, bool, 8, heap)
+	c.tickets = collections.map_make(string, string, 8, heap)
+	c.lanes = collections.map_make(string, ^Write_Lane, 8, heap)
+	c.live = collections.map_make(string, ^Pane_Live, 8, heap)
+	c.retries = collections.array_make(^Retry, 0, heap)
 	c.estimate = {cols = 100, rows = 30}
 	c.worker = thread.create_and_start_with_poly_data(c, conn_run, context)
 	c.sender = thread.create_and_start_with_poly_data(c, conn_send, context)
@@ -136,7 +136,7 @@ conn_start :: proc(endpoints: []string, label: string = "", local: bool = true) 
 
 conn_stop :: proc(c: ^Conn) {
 	if c == nil { return }
-	sync.atomic_store(&c.stopping, true)
+	c.stopping.store(true, .Release)
 	conn_out(c, {kind = .Stop})
 	thread.join(c.sender)
 	thread.destroy(c.sender)
@@ -151,88 +151,88 @@ conn_stop :: proc(c: ^Conn) {
 	for entry in c.panes.entries {
 		if entry.state != .Occupied { continue }
 		pv := entry.value
-		sync.atomic_store(&pv.gone, true)
+		pv.gone.store(true, .Release)
 		sync.mutex_lock(&pv.stream_lock)
 		st := pv.stream
 		pv.stream = nil
 		sync.mutex_unlock(&pv.stream_lock)
 		if st != nil { rex.stream_close(st) }
-		collections.array_alloc_append(&c.graveyard, pv)
+		_ = collections.append(&c.graveyard, pv)
 	}
-	collections.map_alloc_clear(&c.panes)
+	collections.clear(&c.panes)
 	sync.mutex_unlock(&c.lock)
 	// Wait briefly for detached stream threads to drop holds
-	began := os.tick_now()
-	for c.graveyard.count > 0 && os.tick_since(began) < 2 * time.SECOND {
+	began := time.monotonic_now()
+	for c.graveyard.count > 0 && time.monotonic_since(began) < 2 * time.Second {
 		for i := c.graveyard.count - 1; i >= 0; i -= 1 {
-			if sync.atomic_load(&c.graveyard.data[i].holds) == 0 {
+			if c.graveyard.data[i].holds.load(.Acquire) == 0 {
 				pane_view_free(c.graveyard.data[i])
-				collections.array_alloc_unordered_remove(&c.graveyard, i)
+				_ = collections.unordered_remove(&c.graveyard, i)
 			}
 		}
-		if c.graveyard.count > 0 { thread.sleep_milliseconds(2) }
+		if c.graveyard.count > 0 { thread.sleep(2 * time.Millisecond) }
 	}
-	for pv in collections.array_alloc_slice(&c.graveyard) { pane_view_free(pv) }
-	collections.array_alloc_destroy(&c.graveyard)
-	collections.map_alloc_destroy(&c.panes)
+	for pv in collections.to_slice(&c.graveyard) { pane_view_free(pv) }
+	collections.destroy(&c.graveyard)
+	collections.destroy(&c.panes)
 	model_free(c.model)
-	for e in collections.array_alloc_slice(&c.events) { memory.allocator_free_string(heap, e) }
-	collections.array_alloc_destroy(&c.events)
-	for o in collections.array_alloc_slice(&c.outbox) { out_free(o) }
-	collections.array_alloc_destroy(&c.outbox)
-	for s in collections.array_alloc_slice(&c.sessions) {
-		memory.allocator_free_string(heap, s.rex_id)
-		memory.allocator_free_string(heap, s.label)
+	for e in collections.to_slice(&c.events) { memory.free(e, heap) }
+	collections.destroy(&c.events)
+	for o in collections.to_slice(&c.outbox) { out_free(o) }
+	collections.destroy(&c.outbox)
+	for s in collections.to_slice(&c.sessions) {
+		memory.free(s.rex_id, heap)
+		memory.free(s.label, heap)
 	}
-	collections.array_alloc_destroy(&c.sessions)
+	collections.destroy(&c.sessions)
 	for entry in c.views.entries {
 		if entry.state != .Occupied { continue }
-		memory.allocator_free_string(heap, entry.key)
-		memory.allocator_free_string(heap, entry.value)
+		memory.free(entry.key, heap)
+		memory.free(entry.value, heap)
 	}
-	collections.map_alloc_destroy(&c.views)
+	collections.destroy(&c.views)
 	for entry in c.revisions.entries {
 		if entry.state != .Occupied { continue }
-		memory.allocator_free_string(heap, entry.key)
+		memory.free(entry.key, heap)
 	}
-	collections.map_alloc_destroy(&c.revisions)
+	collections.destroy(&c.revisions)
 	for entry in c.attached_sids.entries {
 		if entry.state != .Occupied { continue }
-		memory.allocator_free_string(heap, entry.key)
+		memory.free(entry.key, heap)
 	}
-	collections.map_alloc_destroy(&c.attached_sids)
+	collections.destroy(&c.attached_sids)
 	for entry in c.tickets.entries {
 		if entry.state != .Occupied { continue }
-		memory.allocator_free_string(heap, entry.key)
-		memory.allocator_free_string(heap, entry.value)
+		memory.free(entry.key, heap)
+		memory.free(entry.value, heap)
 	}
-	collections.map_alloc_destroy(&c.tickets)
+	collections.destroy(&c.tickets)
 	for entry in c.lanes.entries {
 		if entry.state != .Occupied { continue }
 		l := entry.value
-		memory.allocator_free_string(heap, l.session_rex_id)
-		memory.allocator_free_string(heap, l.block_rex_id)
-		collections.array_alloc_destroy(&l.pending)
-		memory.allocator_free_ptr(heap, l)
+		memory.free(l.session_rex_id, heap)
+		memory.free(l.block_rex_id, heap)
+		collections.destroy(&l.pending)
+		memory.free(l, heap)
 	}
-	collections.map_alloc_destroy(&c.lanes)
+	collections.destroy(&c.lanes)
 	pane_live_free(c)
-	for r in collections.array_alloc_slice(&c.retries) { retry_free(r) }
-	collections.array_alloc_destroy(&c.retries)
-	memory.allocator_free_string(heap, c.why)
-	for e in c.endpoints { memory.allocator_free_string(heap, e) }
-	memory.allocator_free_slice(heap, c.endpoints)
-	memory.allocator_free_string(heap, c.label)
-	memory.allocator_free_string(heap, c.reconnect_tok)
-	memory.allocator_free_ptr(heap, c)
+	for r in collections.to_slice(&c.retries) { retry_free(r) }
+	collections.destroy(&c.retries)
+	memory.free(c.why, heap)
+	for e in c.endpoints { memory.free(e, heap) }
+	memory.free(c.endpoints, heap)
+	memory.free(c.label, heap)
+	memory.free(c.reconnect_tok, heap)
+	memory.free(c, heap)
 }
 
 @(private = "file")
 out_free :: proc(o: Out) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, o.session_rex_id)
-	memory.allocator_free_string(heap, o.block_rex_id)
-	memory.allocator_free_string(heap, o.data)
+	memory.free(o.session_rex_id, heap)
+	memory.free(o.block_rex_id, heap)
+	memory.free(o.data, heap)
 }
 
 // Why the connection is not ready ("": `otherwise`), for a tip. Read under its lock.
@@ -240,7 +240,7 @@ conn_why :: proc(c: ^Conn, otherwise: string) -> string {
 	if c == nil { return otherwise }
 	sync.mutex_lock(&c.lock)
 	defer sync.mutex_unlock(&c.lock)
-	return c.why != "" ? fmt.printf_alloc(context.temp_allocator, "%s: %s", fmt.value(otherwise), fmt.value(c.why)) : otherwise
+	return c.why != "" ? fmt.temp("{}: {}", otherwise, c.why) : otherwise
 }
 
 // The actions this window performs for other clients (client.perform), declared after each connection.
@@ -248,43 +248,49 @@ CLIENT_URL_OPEN     :: "client.url.open"
 CLIENT_ACTIONS_JSON :: `{"server_actions":"none","actions":[{"name":"client.url.open","kind":"client","title":"Open URL","description":"Opens a URL with the app this computer uses for it, such as the browser.","args":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}]}`
 
 // The endpoint that answered (a stream opens on the same server).
-conn_endpoint :: proc(c: ^Conn) -> string { return c.endpoints[sync.atomic_load(&c.at)] }
+conn_endpoint :: proc(c: ^Conn) -> string { return c.endpoints[c.at.load(.Acquire)] }
 
 conn_wake :: proc(c: ^Conn) {
-	if c.wake == nil || sync.atomic_exchange(&c.wake_owed, true) { return }
+	if c.wake == nil || c.wake_owed.exchange(true, .Acq_Rel) { return }
 	c.wake(c.wake_user)
 }
 
 conn_out :: proc(c: ^Conn, o: Out) {
 	sync.mutex_lock(&c.out_lock)
-	collections.array_alloc_append(&c.outbox, o)
+	_ = collections.append(&c.outbox, o)
 	sync.cond_signal(&c.out_cond)
 	sync.mutex_unlock(&c.out_lock)
 }
 
 conn_call :: proc(c: ^Conn, method: string, params: string = "", done: rex.Reply_Proc = nil, user: rawptr = nil) {
 	if c == nil { return }
-	conn_out(c, {kind = .Request, method = method, data = strings.clone_or_empty(os.heap_allocator(), params), done = done, user = user})
+	data, _ := strings.clone(params, os.heap_allocator())
+	conn_out(c, {kind = .Request, method = method, data = data, done = done, user = user})
 }
 
 conn_input :: proc(c: ^Conn, session_rex_id, block_rex_id, bytes: string) {
 	if c == nil || session_rex_id == "" || block_rex_id == "" || bytes == "" { return }
 	heap := os.heap_allocator()
+	sid, _ := strings.clone(session_rex_id, heap)
+	bid, _ := strings.clone(block_rex_id, heap)
+	data, _ := strings.clone(bytes, heap)
 	conn_out(c, {
 		kind           = .Input,
-		session_rex_id = strings.clone_or_empty(heap, session_rex_id),
-		block_rex_id   = strings.clone_or_empty(heap, block_rex_id),
-		data           = strings.clone_or_empty(heap, bytes),
+		session_rex_id = sid,
+		block_rex_id   = bid,
+		data           = data,
 	})
 }
 
 conn_size :: proc(c: ^Conn, session_rex_id, block_rex_id: string, size: Pane_Size) {
 	if c == nil || session_rex_id == "" || block_rex_id == "" { return }
 	heap := os.heap_allocator()
+	sid, _ := strings.clone(session_rex_id, heap)
+	bid, _ := strings.clone(block_rex_id, heap)
 	conn_out(c, {
 		kind           = .Size,
-		session_rex_id = strings.clone_or_empty(heap, session_rex_id),
-		block_rex_id   = strings.clone_or_empty(heap, block_rex_id),
+		session_rex_id = sid,
+		block_rex_id   = bid,
 		size           = size,
 	})
 }
@@ -293,21 +299,21 @@ conn_size :: proc(c: ^Conn, session_rex_id, block_rex_id: string, size: Pane_Siz
 conn_send :: proc(c: ^Conn) {
 	heap := os.heap_allocator()
 	scratch := memory.growing_arena_make(heap)
-	defer memory.growing_arena_destroy(&scratch)
-	context = Context{allocator = heap, temp_allocator = memory.growing_arena_allocator(&scratch)}
-	batch := collections.array_alloc_make(heap, Out, 0)
-	defer collections.array_alloc_destroy(&batch)
+	defer memory.destroy(&scratch)
+	context = Context{allocator = heap, temp_allocator = memory.allocator(&scratch)}
+	batch := collections.array_make(Out, 0, heap)
+	defer collections.destroy(&batch)
 	for {
 		sync.mutex_lock(&c.out_lock)
 		for c.outbox.count == 0 { sync.cond_wait(&c.out_cond, &c.out_lock) }
-		collections.array_alloc_clear(&batch)
-		collections.array_alloc_append_slice(&batch, collections.array_alloc_slice(&c.outbox))
-		collections.array_alloc_clear(&c.outbox)
+		collections.clear(&batch)
+		_ = collections.append_slice(&batch, collections.to_slice(&c.outbox))
+		collections.clear(&c.outbox)
 		sync.mutex_unlock(&c.out_lock)
-		for o in collections.array_alloc_slice(&batch) {
+		for o in collections.to_slice(&batch) {
 			if o.kind == .Stop { out_free(o); return }
 			ctrl := c.ctrl
-			if ctrl == nil || sync.atomic_load(&c.state) != .Ready {
+			if ctrl == nil || c.state.load(.Acquire) != .Ready {
 				if o.done != nil { o.done(o.user, "", "offline", "not connected") }
 				out_free(o)
 				continue
@@ -321,21 +327,21 @@ conn_send :: proc(c: ^Conn) {
 			case .Size:
 				payload: string
 				if o.size.cell_w > 0 && o.size.cell_h > 0 {
-					payload = fmt.printf_alloc(context.temp_allocator,
-						`{"session_id":%s,"block_id":%s,"args":{"columns":%d,"rows":%d,"cell_width_px":%d,"cell_height_px":%d}}`,
-						fmt.value(rex.json_quote(o.session_rex_id)), fmt.value(rex.json_quote(o.block_rex_id)),
-						fmt.value(o.size.cols), fmt.value(o.size.rows), fmt.value(o.size.cell_w), fmt.value(o.size.cell_h))
+					payload = fmt.temp(
+						`{{"session_id":{},"block_id":{},"args":{{"columns":{},"rows":{},"cell_width_px":{},"cell_height_px":{}}}}}`,
+						rex.json_quote(o.session_rex_id), rex.json_quote(o.block_rex_id),
+						o.size.cols, o.size.rows, o.size.cell_w, o.size.cell_h)
 				} else {
-					payload = fmt.printf_alloc(context.temp_allocator,
-						`{"session_id":%s,"block_id":%s,"args":{"columns":%d,"rows":%d}}`,
-						fmt.value(rex.json_quote(o.session_rex_id)), fmt.value(rex.json_quote(o.block_rex_id)),
-						fmt.value(o.size.cols), fmt.value(o.size.rows))
+					payload = fmt.temp(
+						`{{"session_id":{},"block_id":{},"args":{{"columns":{},"rows":{}}}}}`,
+						rex.json_quote(o.session_rex_id), rex.json_quote(o.block_rex_id),
+						o.size.cols, o.size.rows)
 				}
 				rex.control_call(ctrl, "com.superlogical.terminal.resize", payload)
 			}
 			out_free(o)
 		}
-		memory.growing_arena_clear(&scratch)
+		memory.clear(&scratch)
 	}
 }
 
@@ -347,14 +353,15 @@ conn_call_safe :: proc(c: ^Conn, method, payload: string, done: rex.Reply_Proc =
 	key: [16]u8
 	crypto.rand_bytes(key[:])
 	hex_buf: [32]u8
-	hex_out, _ := base.hex_encode(hex_buf[:], key[:])
+	hex_out, _ := base.hex_encode_into(hex_buf[:], key[:])
 	body := strings.trim_left_space(payload)
 	if !strings.has_prefix(body, "{") { return }
 	sep := strings.trim_space(body[1:]) == "}" ? "" : ","
-	r := memory.allocator_new(heap, Retry)
-	r^ = {conn = c, method = strings.clone_or_empty(heap, method), done = done, user = user}
-	r.payload = fmt.printf_alloc(heap, `{"idempotency_key":"%s"%s%s`,
-		fmt.value(string(hex_out)), fmt.value(sep), fmt.value(body[1:]))
+	r, _ := memory.new(Retry, heap)
+	m_copy, _ := strings.clone(method, heap)
+	r^ = {conn = c, method = m_copy, done = done, user = user}
+	r.payload = fmt.to_string(`{{"idempotency_key":"{}"{}{}`,
+		string(hex_out), sep, body[1:], allocator = heap)
 	retry_send(r)
 }
 
@@ -373,9 +380,9 @@ retry_send :: proc(r: ^Retry) {
 		c := r.conn
 		// (the reader may hold the control's lock on this path: no call from here, only the list)
 		lost := ec == "offline" || ec == "closed" || ec == "timeout"
-		if lost && r.attempts < RETRY_ATTEMPTS && !sync.atomic_load(&c.stopping) {
+		if lost && r.attempts < RETRY_ATTEMPTS && !c.stopping.load(.Acquire) {
 			sync.mutex_lock(&c.lock)
-			collections.array_alloc_append(&c.retries, r)
+			_ = collections.append(&c.retries, r)
 			sync.mutex_unlock(&c.lock)
 			return
 		}
@@ -388,8 +395,8 @@ retry_send :: proc(r: ^Retry) {
 @(private = "file")
 retries_send :: proc(c: ^Conn) {
 	sync.mutex_lock(&c.lock)
-	kept := slice.clone_or_nil(context.temp_allocator, collections.array_alloc_slice(&c.retries))
-	collections.array_alloc_clear(&c.retries)
+	kept, _ := slice.clone(collections.to_slice(&c.retries), context.temp_allocator)
+	collections.clear(&c.retries)
 	sync.mutex_unlock(&c.lock)
 	for r in kept { retry_send(r) }
 }
@@ -397,9 +404,9 @@ retries_send :: proc(c: ^Conn) {
 @(private = "file")
 retry_free :: proc(r: ^Retry) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, r.method)
-	memory.allocator_free_string(heap, r.payload)
-	memory.allocator_free_ptr(heap, r)
+	memory.free(r.method, heap)
+	memory.free(r.payload, heap)
+	memory.free(r, heap)
 }
 
 // Adds typed bytes to the pane's lane, and sends them now when no write of that pane is in flight.
@@ -407,16 +414,16 @@ retry_free :: proc(r: ^Retry) {
 lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string) {
 	heap := os.heap_allocator()
 	sync.mutex_lock(&c.lanes_lock)
-	l := collections.map_alloc_get_or_zero(&c.lanes, block_rex_id)
+	l, _ := collections.get(&c.lanes, block_rex_id)
 	if l == nil {
-		l = memory.allocator_new(heap, Write_Lane)
+		l, _ = memory.new(Write_Lane, heap)
 		l.conn = c
-		l.session_rex_id = strings.clone_or_empty(heap, session_rex_id)
-		l.block_rex_id = strings.clone_or_empty(heap, block_rex_id)
-		l.pending = collections.array_alloc_make(heap, u8, 0)
-		collections.map_alloc_set(&c.lanes, l.block_rex_id, l)
+		l.session_rex_id, _ = strings.clone(session_rex_id, heap)
+		l.block_rex_id, _ = strings.clone(block_rex_id, heap)
+		l.pending = collections.array_make(u8, 0, heap)
+		_ = collections.set(&c.lanes, l.block_rex_id, l)
 	}
-	collections.array_alloc_append_slice(&l.pending, transmute([]u8)data)
+	_ = collections.append_slice(&l.pending, transmute([]u8)data)
 	send := !l.in_flight
 	defer pane_live_typed(c, block_rex_id)
 	if send { l.in_flight = true }
@@ -431,26 +438,26 @@ lane_send :: proc(l: ^Write_Lane) {
 	c := l.conn
 	sync.mutex_lock(&c.lanes_lock)
 	if l.pending.count == 0 || c.ctrl == nil {
-		collections.array_alloc_clear(&l.pending)
+		collections.clear(&l.pending)
 		l.in_flight = false
 		sync.mutex_unlock(&c.lanes_lock)
 		return
 	}
 	heap := os.heap_allocator()
-	payload := fmt.printf_alloc(heap, `{"session_id":%s,"block_id":%s,"args":{"data":%s}}`,
-		fmt.value(rex.json_quote(l.session_rex_id)), fmt.value(rex.json_quote(l.block_rex_id)),
-		fmt.value(rex.json_quote(string(collections.array_alloc_slice(&l.pending)))))
-	collections.array_alloc_clear(&l.pending)
+	payload := fmt.to_string(`{{"session_id":{},"block_id":{},"args":{{"data":{}}}}}`,
+		rex.json_quote(l.session_rex_id), rex.json_quote(l.block_rex_id),
+		rex.json_quote(string(collections.to_slice(&l.pending))), allocator = heap)
+	collections.clear(&l.pending)
 	ctrl := c.ctrl
 	sync.mutex_unlock(&c.lanes_lock)
-	defer memory.allocator_free_string(heap, payload)
+	defer memory.free(payload, heap)
 	rex.control_call(ctrl, "com.superlogical.terminal.write", payload, proc(user: rawptr, _res, ec, _em: string) {
 		l := (^Write_Lane)(user)
 		c := l.conn
 		if ec != "" {
 			// (the reader may hold the control's lock here: no call from this path)
 			sync.mutex_lock(&c.lanes_lock)
-			collections.array_alloc_clear(&l.pending)
+			collections.clear(&l.pending)
 			l.in_flight = false
 			sync.mutex_unlock(&c.lanes_lock)
 			return
@@ -463,48 +470,48 @@ lane_send :: proc(l: ^Write_Lane) {
 conn_run :: proc(c: ^Conn) {
 	heap := os.heap_allocator()
 	scratch := memory.growing_arena_make(heap)
-	defer memory.growing_arena_destroy(&scratch)
-	context = Context{allocator = heap, temp_allocator = memory.growing_arena_allocator(&scratch)}
+	defer memory.destroy(&scratch)
+	context = Context{allocator = heap, temp_allocator = memory.allocator(&scratch)}
 	tries := 0
-	for !sync.atomic_load(&c.stopping) {
+	for !c.stopping.load(.Acquire) {
 		// (each endpoint in turn, from the first: the list's order is the person's preference)
 		ctrl: ^rex.Control
 		why: string
 		for ep, i in c.endpoints {
 			ctrl, why = rex.control_connect(ep, APP_TITLE, APP_VERSION, conn_hooks(c), c.reconnect_tok, autostart = c.local && i == 0)
-			if ctrl != nil { sync.atomic_store(&c.at, i); break }
-			if sync.atomic_load(&c.stopping) { return }
+			if ctrl != nil { c.at.store(i, .Release); break }
+			if c.stopping.load(.Acquire) { return }
 		}
 		if ctrl == nil {
 			sync.mutex_lock(&c.lock)
-			memory.allocator_free_string(heap, c.why)
-			c.why = strings.clone_or_empty(heap, why)
+			memory.free(c.why, heap)
+			c.why, _ = strings.clone(why, heap)
 			sync.mutex_unlock(&c.lock)
 			tries += 1
-			sync.atomic_store(&c.state, tries == 1 ? Conn_State.Connecting : Conn_State.Lost)
+			c.state.store(tries == 1 ? Conn_State.Connecting : Conn_State.Lost, .Release)
 			conn_wake(c)
-			for wait := min(50 << uint(min(tries, 6)), 3000); wait > 0 && !sync.atomic_load(&c.stopping); wait -= 10 { thread.sleep_milliseconds(10) }
-			memory.growing_arena_clear(&scratch)
+			for wait := min(50 << uint(min(tries, 6)), 3000); wait > 0 && !c.stopping.load(.Acquire); wait -= 10 { thread.sleep(10 * time.Millisecond) }
+			memory.clear(&scratch)
 			continue
 		}
 		trace_mark(.Server_Up)
 		tries = 0
 		if ctrl.reconnect_token != "" {
-			memory.allocator_free_string(heap, c.reconnect_tok)
-			c.reconnect_tok = strings.clone_or_empty(heap, ctrl.reconnect_token)
+			memory.free(c.reconnect_tok, heap)
+			c.reconnect_tok, _ = strings.clone(ctrl.reconnect_token, heap)
 		}
 		c.ctrl = ctrl
-		sync.atomic_store(&c.state, .Ready)
+		c.state.store(.Ready, .Release)
 		conn_bootstrap(c, ctrl)
 		retries_send(c)
 		conn_call(c, "client.keymap", CLIENT_ACTIONS_JSON)
 		if c.hosts != nil { hosts_refresh(c) }
 		conn_wake(c)
-		for sync.atomic_load(&c.state) == .Ready && !sync.atomic_load(&c.stopping) { thread.sleep_milliseconds(20) }
-		if sync.atomic_load(&c.stopping) { return }
+		for c.state.load(.Acquire) == .Ready && !c.stopping.load(.Acquire) { thread.sleep(20 * time.Millisecond) }
+		if c.stopping.load(.Acquire) { return }
 		c.ctrl = nil
 		rex.control_destroy(ctrl)
-		memory.growing_arena_clear(&scratch)
+		memory.clear(&scratch)
 	}
 }
 
@@ -513,7 +520,7 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 	req := `{"event_scope":"session","data_tickets":[{"creator_name":"com.superlogical.terminal","data_ref_id":"terminal","subprotocol":"rex.data.terminal.v1"}]}`
 	res, ec, _ := rex.control_call_wait(ctrl, "session.bootstrap", req, allocator = context.temp_allocator)
 	if ec != "" { return }
-	v, err := json.parse_value(context.temp_allocator, transmute([]u8)res)
+	v, err := json.parse(res, allocator = context.temp_allocator)
 	if err.kind != .None { return }
 
 	heap := os.heap_allocator()
@@ -521,23 +528,25 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 	// Reset connection-scoped attachment state
 	for entry in c.attached_sids.entries {
 		if entry.state != .Occupied { continue }
-		memory.allocator_free_string(heap, entry.key)
+		memory.free(entry.key, heap)
 	}
-	collections.map_alloc_clear(&c.attached_sids)
+	collections.clear(&c.attached_sids)
 	for entry in c.tickets.entries {
 		if entry.state != .Occupied { continue }
-		memory.allocator_free_string(heap, entry.key)
-		memory.allocator_free_string(heap, entry.value)
+		memory.free(entry.key, heap)
+		memory.free(entry.value, heap)
 	}
-	collections.map_alloc_clear(&c.tickets)
+	collections.clear(&c.tickets)
 
 	// 1. Pre-issued data tickets for every visible terminal block
-	if dt, ok := json_field(v, "data_tickets").(json.Array); ok {
-		for item in json.array_slice(&dt) {
+	if dt, ok := json.as_array(json_field(v, "data_tickets")); ok {
+		for item in dt {
 			bid := json_text(item, "block_id")
 			tok := json_text(item, "ticket")
 			if bid != "" && tok != "" {
-				collections.map_alloc_set(&c.tickets, strings.clone_or_empty(heap, bid), strings.clone_or_empty(heap, tok))
+				k, _ := strings.clone(bid, heap)
+				val, _ := strings.clone(tok, heap)
+				_ = collections.set(&c.tickets, k, val)
 			}
 		}
 	}
@@ -553,7 +562,8 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 			rev := json_int(view_v, "revision")
 			if sid != "" {
 				has_selected = true
-				collections.map_alloc_set(&c.attached_sids, strings.clone_or_empty(heap, sid), true)
+				sid_copy, _ := strings.clone(sid, heap)
+				_ = collections.set(&c.attached_sids, sid_copy, true)
 				if raw_view := extract_view_json(res); raw_view != "" {
 					conn_view_set_locked(c, sid, rev, raw_view)
 				}
@@ -564,27 +574,27 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 	ask := empty && !c.asked_session && c.local
 	if ask { c.asked_session = true }
 	conn_rebuild_model_locked(c)
-	kept := collections.array_alloc_make(context.temp_allocator, ^Pane_View, c.panes.count)
+	kept := collections.array_make(^Pane_View, c.panes.count, context.temp_allocator)
 	for entry in c.panes.entries {
 		if entry.state != .Occupied { continue }
-		collections.array_alloc_append(&kept, entry.value)
+		_ = collections.append(&kept, entry.value)
 	}
 	sync.mutex_unlock(&c.lock)
 
 	// The panes shown before the control connection was lost read streams of that connection: open them again.
-	for pv in collections.array_alloc_slice(&kept) { pane_stream_revive(c, pv) }
+	for pv in collections.to_slice(&kept) { pane_stream_revive(c, pv) }
 
 	if ask {
 		rex.control_call(ctrl, "session.create", `{"initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`, proc(user: rawptr, res, ec, _em: string) {
 			if ec != "" { return }
 			c := (^Conn)(user)
-			v, err := json.parse_value(context.temp_allocator, transmute([]u8)res)
+			v, err := json.parse(res, allocator = context.temp_allocator)
 			if err.kind != .None { return }
 			if sid := json_text(v, "session_id"); sid != "" { conn_attach_session(c, sid) }
 		}, c)
 	} else if !has_selected && c.sessions.count > 0 {
 		sync.mutex_lock(&c.lock)
-		first := strings.clone_or_empty(context.temp_allocator, c.sessions.data[0].rex_id)
+		first, _ := strings.clone(c.sessions.data[0].rex_id, context.temp_allocator)
 		sync.mutex_unlock(&c.lock)
 		conn_attach_session(c, first)
 	}
@@ -594,11 +604,11 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 // Attaches to `sid` (if not yet attached) and fetches its view.
 conn_attach_session :: proc(c: ^Conn, sid: string) {
 	if c == nil || sid == "" { return }
-	payload := fmt.printf_alloc(context.temp_allocator, `{"session_id":%s}`, fmt.value(json_quoted(sid)))
+	payload := fmt.temp(`{{"session_id":{}}}`, json_quoted(sid))
 	conn_call(c, "session.attach", payload, proc(user: rawptr, res, ec, _em: string) {
 		if ec != "" { return }
 		c := (^Conn)(user)
-		v, err := json.parse_value(context.temp_allocator, transmute([]u8)res)
+		v, err := json.parse(res, allocator = context.temp_allocator)
 		if err.kind != .None { return }
 		view_v := json_field(v, "view")
 		if view_v == nil { return }
@@ -607,8 +617,9 @@ conn_attach_session :: proc(c: ^Conn, sid: string) {
 		raw_view := extract_view_json(res)
 		if sid == "" || raw_view == "" { return }
 		sync.mutex_lock(&c.lock)
-		if !collections.map_alloc_has(&c.attached_sids, sid) {
-			collections.map_alloc_set(&c.attached_sids, strings.clone_or_empty(os.heap_allocator(), sid), true)
+		if !collections.has(&c.attached_sids, sid) {
+			sid_copy, _ := strings.clone(sid, os.heap_allocator())
+			_ = collections.set(&c.attached_sids, sid_copy, true)
 		}
 		conn_view_set_locked(c, sid, rev, raw_view)
 		conn_rebuild_model_locked(c)
@@ -620,11 +631,11 @@ conn_attach_session :: proc(c: ^Conn, sid: string) {
 @(private = "file")
 conn_fetch_view :: proc(c: ^Conn, sid: string) {
 	if sid == "" { return }
-	payload := fmt.printf_alloc(context.temp_allocator, `{"session_id":%s}`, fmt.value(json_quoted(sid)))
+	payload := fmt.temp(`{{"session_id":{}}}`, json_quoted(sid))
 	conn_call(c, "session.view", payload, proc(user: rawptr, res, ec, _em: string) {
 		if ec != "" { return }
 		c := (^Conn)(user)
-		v, err := json.parse_value(context.temp_allocator, transmute([]u8)res)
+		v, err := json.parse(res, allocator = context.temp_allocator)
 		if err.kind != .None { return }
 		sid := json_text(v, "session_id")
 		rev := json_int(v, "revision")
@@ -642,7 +653,7 @@ conn_refresh_sessions :: proc(c: ^Conn) {
 	conn_call(c, "session.list", "", proc(user: rawptr, res, ec, _em: string) {
 		if ec != "" { return }
 		c := (^Conn)(user)
-		v, err := json.parse_value(context.temp_allocator, transmute([]u8)res)
+		v, err := json.parse(res, allocator = context.temp_allocator)
 		if err.kind != .None { return }
 		sync.mutex_lock(&c.lock)
 		conn_sessions_replace_locked(c, json_field(v, "sessions"))
@@ -663,7 +674,7 @@ conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 				rev := json_int(pl, "revision")
 				need := false
 				sync.mutex_lock(&c.lock)
-				if cur, has := collections.map_alloc_get(&c.revisions, sid); !has || rev > cur { need = true }
+				if cur, has := collections.get(&c.revisions, sid); !has || rev > cur { need = true }
 				sync.mutex_unlock(&c.lock)
 				if need && sid != "" { conn_fetch_view(c, sid) }
 			case "session_created", "session_destroyed", "session_moved":
@@ -676,11 +687,11 @@ conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 			case "client_perform_requested":
 				// (an action asked of this window, such as rex open's client.url.open: the interface does it and replies)
 				sync.mutex_lock(&c.lock)
-				collections.array_alloc_append(&c.events, fmt.printf_alloc(os.heap_allocator(),
-					`{"event":"perform","call_id":%s,"action":%s,"url":%s}`,
-					fmt.value(json_quoted(json_text(pl, "call_id"))),
-					fmt.value(json_quoted(json_text(pl, "action"))),
-					fmt.value(json_quoted(json_text(json_field(pl, "args"), "url")))))
+				_ = collections.append(&c.events, fmt.to_string(
+					`{{"event":"perform","call_id":{},"action":{},"url":{}}}`,
+					json_quoted(json_text(pl, "call_id")),
+					json_quoted(json_text(pl, "action")),
+					json_quoted(json_text(json_field(pl, "args"), "url")), allocator = os.heap_allocator()))
 				sync.mutex_unlock(&c.lock)
 				conn_wake(c)
 			case "hosts_changed":
@@ -689,7 +700,7 @@ conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 		},
 		lost = proc(user: rawptr) {
 			c := (^Conn)(user)
-			sync.atomic_store(&c.state, .Lost)
+			c.state.store(.Lost, .Release)
 			conn_wake(c)
 		},
 	}
@@ -698,21 +709,20 @@ conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 @(private = "file")
 conn_sessions_replace_locked :: proc(c: ^Conn, arr_val: json.Value) {
 	heap := os.heap_allocator()
-	for s in collections.array_alloc_slice(&c.sessions) {
-		memory.allocator_free_string(heap, s.rex_id)
-		memory.allocator_free_string(heap, s.label)
+	for s in collections.to_slice(&c.sessions) {
+		memory.free(s.rex_id, heap)
+		memory.free(s.label, heap)
 	}
-	collections.array_alloc_clear(&c.sessions)
-	arr, ok := arr_val.(json.Array)
+	collections.clear(&c.sessions)
+	arr, ok := json.as_array(arr_val)
 	if !ok { return }
-	for sv in json.array_slice(&arr) {
+	for sv in arr {
 		sid := json_text(sv, "session_id")
 		lbl := json_text(sv, "label")
 		if sid != "" {
-			collections.array_alloc_append(&c.sessions, Rex_Session_Entry{
-				strings.clone_or_empty(heap, sid),
-				strings.clone_or_empty(heap, lbl),
-			})
+			sid_copy, _ := strings.clone(sid, heap)
+			lbl_copy, _ := strings.clone(lbl, heap)
+			_ = collections.append(&c.sessions, Rex_Session_Entry{sid_copy, lbl_copy})
 		}
 	}
 }
@@ -720,22 +730,25 @@ conn_sessions_replace_locked :: proc(c: ^Conn, arr_val: json.Value) {
 @(private = "file")
 conn_view_set_locked :: proc(c: ^Conn, sid: string, rev: i64, raw_view: string) {
 	heap := os.heap_allocator()
-	if cur, has := collections.map_alloc_get(&c.revisions, sid); has && rev < cur { return }
-	if prev, has := collections.map_alloc_get(&c.views, sid); has {
-		memory.allocator_free_string(heap, prev)
-		collections.map_alloc_set(&c.views, sid, strings.clone_or_empty(heap, raw_view))
+	if cur, has := collections.get(&c.revisions, sid); has && rev < cur { return }
+	view_copy, _ := strings.clone(raw_view, heap)
+	if prev, has := collections.get(&c.views, sid); has {
+		memory.free(prev, heap)
+		_ = collections.set(&c.views, sid, view_copy)
 	} else {
-		collections.map_alloc_set(&c.views, strings.clone_or_empty(heap, sid), strings.clone_or_empty(heap, raw_view))
+		sid_copy, _ := strings.clone(sid, heap)
+		_ = collections.set(&c.views, sid_copy, view_copy)
 	}
-	if collections.map_alloc_has(&c.revisions, sid) {
-		collections.map_alloc_set(&c.revisions, sid, rev)
+	if collections.has(&c.revisions, sid) {
+		_ = collections.set(&c.revisions, sid, rev)
 	} else {
-		collections.map_alloc_set(&c.revisions, strings.clone_or_empty(heap, sid), rev)
+		sid_copy, _ := strings.clone(sid, heap)
+		_ = collections.set(&c.revisions, sid_copy, rev)
 	}
 }
 
 conn_rebuild_model_locked :: proc(c: ^Conn) {
-	m := model_from_rex(collections.array_alloc_slice(&c.sessions), &c.views, &c.live, c.label)
+	m := model_from_rex(collections.to_slice(&c.sessions), &c.views, &c.live, c.label)
 	if m == nil { return }
 	c.serial += 1
 	m.serial = c.serial
@@ -781,7 +794,7 @@ model_take :: proc(app: ^App) {
 host_take :: proc(app: ^App, h: ^Host) {
 	c := h.conn
 	if c == nil { return }
-	sync.atomic_store(&c.wake_owed, false)
+	c.wake_owed.store(false, .Release)
 	sync.mutex_lock(&c.lock)
 	if c.model != nil && c.model.serial != h.model_serial {
 		old := h.model
@@ -801,21 +814,21 @@ host_take :: proc(app: ^App, h: ^Host) {
 	}
 	events: []string
 	if c.events.count > 0 {
-		events = slice.clone_or_nil(context.temp_allocator, collections.array_alloc_slice(&c.events))
-		collections.array_alloc_clear(&c.events)
+		events, _ = slice.clone(collections.to_slice(&c.events), context.temp_allocator)
+		collections.clear(&c.events)
 	}
 	// Reap detached panes whose stream threads have finished
 	for i := c.graveyard.count - 1; i >= 0; i -= 1 {
-		if sync.atomic_load(&c.graveyard.data[i].holds) == 0 {
+		if c.graveyard.data[i].holds.load(.Acquire) == 0 {
 			pane_view_free(c.graveyard.data[i])
-			collections.array_alloc_unordered_remove(&c.graveyard, i)
+			_ = collections.unordered_remove(&c.graveyard, i)
 		}
 	}
 	sync.mutex_unlock(&c.lock)
 	heap := os.heap_allocator()
 	for e in events {
 		event_take(app, e, c)
-		memory.allocator_free_string(heap, e)
+		memory.free(e, heap)
 	}
 }
 
@@ -837,18 +850,18 @@ model_reconcile :: proc(app: ^App) {
 		// Selected session is not yet attached: attach it now.
 		need_attach := false
 		sync.mutex_lock(&app.conn.lock)
-		need_attach = !collections.map_alloc_has(&app.conn.attached_sids, s.rex_id)
+		need_attach = !collections.has(&app.conn.attached_sids, s.rex_id)
 		sync.mutex_unlock(&app.conn.lock)
 		if need_attach { conn_attach_session(app.conn, s.rex_id) }
 	}
 	t := shown_tab(app)
-	wanted := collections.map_alloc_make(context.temp_allocator, u32, bool, 8)
+	wanted := collections.map_make(u32, bool, 8, context.temp_allocator)
 	if t != nil {
-		ids := collections.array_alloc_make(context.temp_allocator, u32, 0)
+		ids := collections.array_make(u32, 0, context.temp_allocator)
 		node_panes_m(t.layout, &ids)
 		sync.mutex_lock(&app.conn.lock)
-		for id in collections.array_alloc_slice(&ids) {
-			collections.map_alloc_set(&wanted, id, true)
+		for id in collections.to_slice(&ids) {
+			_ = collections.set(&wanted, id, true)
 			if p := tab_pane(t, id); p != nil {
 				sz := Pane_Size{cols = u16(max(p.cols, 2)), rows = u16(max(p.rows, 2))}
 				pv := pane_view_attach(app.conn, id, p.rex_id, p.session_id, sz)
@@ -856,27 +869,27 @@ model_reconcile :: proc(app: ^App) {
 			}
 		}
 		// Keep panes of the shown session attached so tab switches are instant; detach panes that no longer exist.
-		live := collections.map_alloc_make(context.temp_allocator, u32, bool, 16)
+		live := collections.map_make(u32, bool, 16, context.temp_allocator)
 		if s != nil {
 			for &tab in s.tabs {
-				for &p in tab.panes { collections.map_alloc_set(&live, p.id, true) }
+				for &p in tab.panes { _ = collections.set(&live, p.id, true) }
 			}
 		}
-		stale := collections.array_alloc_make(context.temp_allocator, ^Pane_View, 0)
+		stale := collections.array_make(^Pane_View, 0, context.temp_allocator)
 		for entry in app.conn.panes.entries {
 			if entry.state != .Occupied { continue }
-			if !collections.map_alloc_get_or_zero(&live, entry.key) {
-				collections.array_alloc_append(&stale, entry.value)
+			if !collections.has(&live, entry.key) {
+				_ = collections.append(&stale, entry.value)
 			}
 		}
-		for pv in collections.array_alloc_slice(&stale) { pane_view_detach(app.conn, pv) }
+		for pv in collections.to_slice(&stale) { pane_view_detach(app.conn, pv) }
 		sync.mutex_unlock(&app.conn.lock)
 		// (every tab's label and icon says what its panes run: each pane of the session is asked once)
 		if s != nil {
 			for &tab in s.tabs { for &p in tab.panes { pane_live_probe(app.conn, p.session_id, p.rex_id) } }
 		}
-		if !collections.map_alloc_get_or_zero(&wanted, app.focus) {
-			app.focus = collections.map_alloc_get_or_zero(&wanted, t.active) ? t.active : (ids.count > 0 ? ids.data[0] : 0)
+		if !collections.has(&wanted, app.focus) {
+			app.focus = collections.has(&wanted, t.active) ? t.active : (ids.count > 0 ? ids.data[0] : 0)
 		}
 	}
 }

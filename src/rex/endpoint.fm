@@ -22,15 +22,15 @@ endpoint_url :: proc(endpoint, path: string, allocator: Allocator = context.temp
 	case strings.has_prefix(e, "ws://"), strings.has_prefix(e, "wss://"):
 		base = e
 	case strings.has_prefix(e, "http://"):
-		base, _ = strings.concatenate(context.temp_allocator, []string{"ws://", e[len("http://"):]})
+		base, _ = strings.concatenate([]string{"ws://", e[len("http://"):]}, context.temp_allocator)
 	case strings.has_prefix(e, "https://"):
-		base, _ = strings.concatenate(context.temp_allocator, []string{"wss://", e[len("https://"):]})
+		base, _ = strings.concatenate([]string{"wss://", e[len("https://"):]}, context.temp_allocator)
 	case has_port(e):
-		base, _ = strings.concatenate(context.temp_allocator, []string{"ws://", e})
+		base, _ = strings.concatenate([]string{"ws://", e}, context.temp_allocator)
 	case:
-		base, _ = strings.concatenate(context.temp_allocator, []string{"wss://", e})
+		base, _ = strings.concatenate([]string{"wss://", e}, context.temp_allocator)
 	}
-	res, _ := strings.concatenate(allocator, []string{strings.trim_right(base, "/"), path})
+	res, _ := strings.concatenate([]string{strings.trim_right(base, "/"), path}, allocator)
 	return res
 }
 
@@ -55,8 +55,8 @@ ws_connect_endpoint :: proc(endpoint, path, subprotocol: string, autostart: bool
 	}
 	headers := [1]http.Header{{"Sec-WebSocket-Protocol", subprotocol}}
 	s, err := http.ws_connect(url, {headers = headers[:], connect_timeout = 5 * time.Second, timeout = 10 * time.Second, max_bytes = 32 << 20})
-	if err != .None { return nil, fmt.printf_alloc(context.temp_allocator, "cannot reach %s: %s", fmt.value(url), fmt.value(http.error_text(err))) }
-	ws = memory.allocator_new(os.heap_allocator(), WS)
+	if err != .None { return nil, fmt.temp("cannot reach {}: {}", url, http.error_text(err)) }
+	ws, _ = memory.new(WS, os.heap_allocator())
 	ws.net = s
 	return ws, ""
 }

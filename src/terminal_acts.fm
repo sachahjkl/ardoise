@@ -29,17 +29,18 @@ pane_view_of :: proc(app: ^App, id: u32) -> ^Pane_View {
 	if app.conn == nil || id == 0 { return nil }
 	sync.mutex_lock(&app.conn.lock)
 	defer sync.mutex_unlock(&app.conn.lock)
-	return collections.map_alloc_get_or_zero(&app.conn.panes, id)
+	pv, _ := collections.get(&app.conn.panes, id)
+	return pv
 }
 
 @(private = "file")
 focus_post :: proc(app: ^App, session_rex_id, block_rex_id: string) {
 	Made :: struct { app: ^App, sid, bid: u32 }
-	m := memory.allocator_new(os.heap_allocator(), Made)
+	m, _ := memory.new(Made, os.heap_allocator())
 	m^ = {app, rex_id_u32(session_rex_id), rex_id_u32(block_rex_id)}
 	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
 		m := (^Made)(data)
-		defer memory.allocator_free_ptr(os.heap_allocator(), m)
+		defer memory.free(m, os.heap_allocator())
 		if m.bid != 0 { m.app.focus_asked = m.bid }
 		if m.sid != 0 { m.app.session = m.sid }
 	}, m)
@@ -49,16 +50,17 @@ focus_post :: proc(app: ^App, session_rex_id, block_rex_id: string) {
 refused_post :: proc(app: ^App, em: string) {
 	Refused :: struct { app: ^App, msg: string }
 	heap := os.heap_allocator()
-	r := memory.allocator_new(heap, Refused)
-	r^ = {app, strings.clone_or_empty(heap, em)}
+	r, _ := memory.new(Refused, heap)
+	msg, _ := strings.clone(em, heap)
+	r^ = {app, msg}
 	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
 		r := (^Refused)(data)
 		defer {
 			h := os.heap_allocator()
-			memory.allocator_free_string(h, r.msg)
-			memory.allocator_free_ptr(h, r)
+			memory.free(r.msg, h)
+			memory.free(r, h)
 		}
-		say(r.app, i18n.tr("The server refused: %s"), fmt.value(r.msg))
+		say(r.app, i18n.tr("The server refused: {}"), r.msg)
 	}, r)
 }
 
@@ -68,19 +70,19 @@ refused_reply :: proc(user: rawptr, _res, ec, em: string) {
 }
 
 session_new :: proc(app: ^App, name: string) {
-	lbl := name != "" ? fmt.printf_alloc(context.temp_allocator, `"label":%s,`, fmt.value(json_quoted(name))) : ""
-	payload := fmt.printf_alloc(context.temp_allocator,
-		`{%s"initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`, fmt.value(lbl))
+	lbl := name != "" ? fmt.temp(`"label":{},`, json_quoted(name)) : ""
+	payload := fmt.temp(
+		`{{{}"initial_windows":[{{"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}]}}`, lbl)
 	conn_call_safe(app.conn, "session.create", payload, proc(user: rawptr, res, ec, em: string) {
 		app := (^App)(user)
 		if ec != "" { refused_post(app, em != "" ? em : ec); return }
-		v, err := json.parse_value(context.temp_allocator, transmute([]u8)res)
+		v, err := json.parse(res, allocator = context.temp_allocator)
 		if err.kind != .None { return }
 		sid := json_text(v, "session_id")
 		bid := ""
-		if wins, ok := json_field(v, "initial_windows").(json.Array); ok && wins.count > 0 {
-			if bids, bok := json_field(wins.data[0], "block_ids").(json.Array); bok && bids.count > 0 {
-				if bs, sok := bids.data[0].(json.String); sok { bid = bs }
+		if wins, ok := json.as_array(json_field(v, "initial_windows")); ok && len(wins) > 0 {
+			if bids, bok := json.as_array(json_field(wins[0], "block_ids")); bok && len(bids) > 0 {
+				if bs, sok := bids[0].(json.String); sok { bid = bs }
 			}
 		}
 		if sid != "" {
@@ -104,23 +106,23 @@ session_show :: proc(app: ^App, id: u32) {
 session_kill :: proc(app: ^App) {
 	s := shown_session(app)
 	if s == nil { return }
-	conn_call(app.conn, "session.destroy", fmt.printf_alloc(context.temp_allocator,
-		`{"session_id":%s}`, fmt.value(json_quoted(s.rex_id))), refused_reply, app)
+	conn_call(app.conn, "session.destroy", fmt.temp(
+		`{{"session_id":{}}}`, json_quoted(s.rex_id)), refused_reply, app)
 }
 
 tab_new :: proc(app: ^App) {
 	s := shown_session(app)
 	if s == nil { session_new(app, ""); return }
-	payload := fmt.printf_alloc(context.temp_allocator,
-		`{"session_id":%s,"focus":true,"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}`,
-		fmt.value(json_quoted(s.rex_id)))
+	payload := fmt.temp(
+		`{{"session_id":{},"focus":true,"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}`,
+		json_quoted(s.rex_id))
 	conn_call_safe(app.conn, "session.new_window", payload, proc(user: rawptr, res, ec, em: string) {
 		app := (^App)(user)
 		if ec != "" { refused_post(app, em != "" ? em : ec); return }
-		v, err := json.parse_value(context.temp_allocator, transmute([]u8)res)
+		v, err := json.parse(res, allocator = context.temp_allocator)
 		if err.kind != .None { return }
-		if bids, ok := json_field(v, "block_ids").(json.Array); ok && bids.count > 0 {
-			if bs, sok := bids.data[0].(json.String); sok { focus_post(app, "", bs) }
+		if bids, ok := json.as_array(json_field(v, "block_ids")); ok && len(bids) > 0 {
+			if bs, sok := bids[0].(json.String); sok { focus_post(app, "", bs) }
 		}
 	}, app)
 }
@@ -129,15 +131,15 @@ tab_close :: proc(app: ^App) {
 	s := shown_session(app)
 	t := shown_tab(app)
 	if s == nil || t == nil { return }
-	conn_call(app.conn, "session.close_window", fmt.printf_alloc(context.temp_allocator,
-		`{"session_id":%s,"window_id":%s}`, fmt.value(json_quoted(s.rex_id)), fmt.value(json_quoted(t.rex_id))), refused_reply, app)
+	conn_call(app.conn, "session.close_window", fmt.temp(
+		`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
 }
 
 tab_close_id :: proc(app: ^App, tab_rex_id: string) {
 	s := shown_session(app)
 	if s == nil || tab_rex_id == "" { return }
-	conn_call(app.conn, "session.close_window", fmt.printf_alloc(context.temp_allocator,
-		`{"session_id":%s,"window_id":%s}`, fmt.value(json_quoted(s.rex_id)), fmt.value(json_quoted(tab_rex_id))), refused_reply, app)
+	conn_call(app.conn, "session.close_window", fmt.temp(
+		`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(tab_rex_id)), refused_reply, app)
 }
 
 tab_select :: proc(app: ^App, tab: u32) {
@@ -147,8 +149,8 @@ tab_select :: proc(app: ^App, tab: u32) {
 	if t == nil { return }
 	s.active = tab
 	app.focus = t.active
-	conn_call(app.conn, "session.focus_window", fmt.printf_alloc(context.temp_allocator,
-		`{"session_id":%s,"window_id":%s}`, fmt.value(json_quoted(s.rex_id)), fmt.value(json_quoted(t.rex_id))), refused_reply, app)
+	conn_call(app.conn, "session.focus_window", fmt.temp(
+		`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
 }
 
 tab_step :: proc(app: ^App, by: int) {
@@ -164,17 +166,17 @@ pane_split :: proc(app: ^App, axis: string) {
 	pv := focused_pane(app)
 	if s == nil || pv == nil { return }
 	dir := axis == "down" ? "vertical" : "horizontal"
-	payload := fmt.printf_alloc(context.temp_allocator,
-		`{"session_id":%s,"anchor_id":%s,"direction":%s,"side":"after","focus":true,"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}`,
-		fmt.value(json_quoted(s.rex_id)), fmt.value(json_quoted(pv.rex_id)), fmt.value(json_quoted(dir)),
+	payload := fmt.temp(
+		`{{"session_id":{},"anchor_id":{},"direction":{},"side":"after","focus":true,"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}`,
+		json_quoted(s.rex_id), json_quoted(pv.rex_id), json_quoted(dir),
 	)
 	conn_call_safe(app.conn, "session.new_split", payload, proc(user: rawptr, res, ec, em: string) {
 		app := (^App)(user)
 		if ec != "" { refused_post(app, em != "" ? em : ec); return }
-		v, err := json.parse_value(context.temp_allocator, transmute([]u8)res)
+		v, err := json.parse(res, allocator = context.temp_allocator)
 		if err.kind != .None { return }
-		if bids, ok := json_field(v, "block_ids").(json.Array); ok && bids.count > 0 {
-			if bs, sok := bids.data[0].(json.String); sok { focus_post(app, "", bs) }
+		if bids, ok := json.as_array(json_field(v, "block_ids")); ok && len(bids) > 0 {
+			if bs, sok := bids[0].(json.String); sok { focus_post(app, "", bs) }
 		}
 	}, app)
 }
@@ -183,16 +185,16 @@ pane_close :: proc(app: ^App) {
 	s := shown_session(app)
 	pv := focused_pane(app)
 	if s == nil || pv == nil { return }
-	conn_call(app.conn, "block.close", fmt.printf_alloc(context.temp_allocator,
-		`{"session_id":%s,"block_id":%s}`, fmt.value(json_quoted(s.rex_id)), fmt.value(json_quoted(pv.rex_id))), refused_reply, app)
+	conn_call(app.conn, "block.close", fmt.temp(
+		`{{"session_id":{},"block_id":{}}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
 }
 
 pane_clear :: proc(app: ^App) {
 	s := shown_session(app)
 	pv := focused_pane(app)
 	if s == nil || pv == nil { return }
-	conn_call(app.conn, "com.superlogical.terminal.clear", fmt.printf_alloc(context.temp_allocator,
-		`{"session_id":%s,"block_id":%s}`, fmt.value(json_quoted(s.rex_id)), fmt.value(json_quoted(pv.rex_id))), refused_reply, app)
+	conn_call(app.conn, "com.superlogical.terminal.clear", fmt.temp(
+		`{{"session_id":{},"block_id":{}}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
 }
 
 pane_focus :: proc(app: ^App, id: u32) {
@@ -201,8 +203,8 @@ pane_focus :: proc(app: ^App, id: u32) {
 	s := shown_session(app)
 	pv := pane_view_of(app, id)
 	if s == nil || pv == nil { return }
-	conn_call(app.conn, "session.focus_block", fmt.printf_alloc(context.temp_allocator,
-		`{"session_id":%s,"block_id":%s}`, fmt.value(json_quoted(s.rex_id)), fmt.value(json_quoted(pv.rex_id))), refused_reply, app)
+	conn_call(app.conn, "session.focus_block", fmt.temp(
+		`{{"session_id":{},"block_id":{}}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
 }
 
 focus_move :: proc(app: ^App, dir: [2]int) {
@@ -213,9 +215,9 @@ focus_move :: proc(app: ^App, dir: [2]int) {
 	ca := (a.min + a.max) * 0.5
 	best: u32
 	best_d := f32(1e9)
-	ids := collections.array_alloc_make(context.temp_allocator, u32, 0)
+	ids := collections.array_make(u32, 0, context.temp_allocator)
 	node_panes_m(t.layout, &ids)
-	for id in collections.array_alloc_slice(&ids) {
+	for id in collections.to_slice(&ids) {
 		pv := pane_view_of(app, id)
 		if pv == nil || pv == from { continue }
 		b := pv.view.rect
@@ -296,14 +298,14 @@ dialogs_follow :: proc(app: ^App) {
 		switch app.rename {
 		case .Session:
 			if s != nil {
-				conn_call(app.conn, "session.set_label", fmt.printf_alloc(context.temp_allocator,
-					`{"session_id":%s,"label":%s}`, fmt.value(json_quoted(s.rex_id)), fmt.value(json_quoted(name))), refused_reply, app)
+				conn_call(app.conn, "session.set_label", fmt.temp(
+					`{{"session_id":{},"label":{}}}`, json_quoted(s.rex_id), json_quoted(name)), refused_reply, app)
 			}
 		case .Tab:
 			if s != nil {
 				if t := shown_tab(app); t != nil {
-					conn_call(app.conn, "session.set_window_label", fmt.printf_alloc(context.temp_allocator,
-						`{"session_id":%s,"window_id":%s,"label":%s}`, fmt.value(json_quoted(s.rex_id)), fmt.value(json_quoted(t.rex_id)), fmt.value(json_quoted(name))), refused_reply, app)
+					conn_call(app.conn, "session.set_window_label", fmt.temp(
+						`{{"session_id":{},"window_id":{},"label":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id), json_quoted(name)), refused_reply, app)
 				}
 			}
 		}
@@ -321,27 +323,27 @@ dialogs_follow :: proc(app: ^App) {
 
 link_ask :: proc(app: ^App, uri: string) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, app.link_asked)
-	app.link_asked = strings.clone_or_empty(heap, uri)
+	memory.free(app.link_asked, heap)
+	app.link_asked, _ = strings.clone(uri, heap)
 	ui.confirm_open(LINK_CONFIRM, {title = i18n.tr("Open this link?"), note = i18n.tr("It is not a web page: a program of this computer opens it."), lines = {uri}, act = i18n.tr("Open"), act_intent = .Primary})
 }
 
 json_quoted :: proc(s: string) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
-	strings.allocator_builder_append_byte(&b, '"')
+	b := strings.builder_make(allocator = context.temp_allocator)
+	_ = strings.builder_write_byte(&b, '"')
 	for i := 0; i < len(s); i += 1 {
 		c := s[i]
 		switch c {
-		case '"':  strings.allocator_builder_append_string(&b, `\"`)
-		case '\\': strings.allocator_builder_append_string(&b, `\\`)
+		case '"':  _, _ = strings.builder_write_string(&b, `\"`)
+		case '\\': _, _ = strings.builder_write_string(&b, `\\`)
 		case:
-			if c < 0x20 { fmt.printf_builder(&b, `\u%04x`, fmt.value(c)) } else { strings.allocator_builder_append_byte(&b, c) }
+			if c < 0x20 { _, _ = fmt.write(&b, `\u{:04x}`, int(c)) } else { _ = strings.builder_write_byte(&b, c) }
 		}
 	}
-	strings.allocator_builder_append_byte(&b, '"')
-	return strings.allocator_builder_to_string(&b)
+	_ = strings.builder_write_byte(&b, '"')
+	return strings.to_string(&b)
 }
 
 host_settle :: proc(app: ^App) { ui.wake_within(&app.main.state, 0) }
 
-fmt_heap :: proc(format: string, args: ..fmt.Value) -> string { return fmt.printf_alloc(os.heap_allocator(), format, ..args) }
+fmt_heap :: proc(format: string, args: ..any) -> string { return fmt.to_string(format, ..args, allocator = os.heap_allocator()) }

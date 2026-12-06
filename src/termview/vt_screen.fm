@@ -10,7 +10,6 @@
 
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 #import "std:strings"
 #import "std:sync"
 time :: #import "std:temporal"
@@ -47,10 +46,10 @@ Screen :: struct {
 	on_write:   proc(user: rawptr, bytes: string),                       // typed, pasted, the mouse: for the program
 	on_resize:  proc(user: rawptr, cols, rows: int, cell: [2]int),       // the grid laid out at another size
 	// shared with the writing thread
-	fed:        u64,     // (atomic) bytes written in since the start
-	changed:    bool,    // (atomic) written since the last picture: the interface has something to draw
-	held:       bool,    // (atomic) the program holds its output (mode 2026)
-	held_tick:  time.Tick,
+	fed:        Atomic(u64),    // bytes written in since the start
+	changed:    Atomic(bool),   // written since the last picture: the interface has something to draw
+	held:       Atomic(bool),   // the program holds its output (mode 2026)
+	held_tick:  time.Monotonic_Instant,
 	cols, rows: int,
 	cell:       [2]int,
 }
@@ -80,7 +79,7 @@ screen_init :: proc(s: ^Screen, cols, rows: int, scrollback: int = 10_000) -> bo
 	_ = vt.render_state_set(s.state, vt.RENDER_STATE_OPT_OVERSCAN, &over)
 	track := true
 	_ = vt.mouse_encoder_set(s.mouse_enc, vt.MOUSE_ENCODER_OPT_TRACK_LAST_CELL, &track)
-	s.utf = collections.array_alloc_make(context.allocator, u8, 64)
+	s.utf = collections.array_make(u8, 64, context.allocator)
 	// (the render hold is the screen's own; the owner's effects come with screen_effects)
 	s.owner = {screen = s}
 	s.effects = owner_wrap(&s.owner)
@@ -111,7 +110,7 @@ screen_destroy :: proc(s: ^Screen) {
 	vt.render_state_image_iterator_free(s.images_it)
 	vt.render_state_free(s.state)
 	vt.terminal_free(s.term)
-	collections.array_alloc_destroy(&s.utf)
+	collections.destroy(&s.utf)
 	s.term = nil
 }
 
@@ -125,8 +124,8 @@ screen_feed :: proc(s: ^Screen, data: []u8) {
 		sync.mutex_unlock(&s.lock)
 		rest = rest[n:]
 	}
-	sync.atomic_add(&s.fed, u64(len(data)))
-	sync.atomic_store(&s.changed, true)
+	_ = s.fed.add(u64(len(data)), .Relaxed)
+	s.changed.store(true, .Release)
 }
 
 // The screen replaced by a snapshot (the writing thread, in the order of its stream): `native`, libghostty-vt's own
@@ -141,7 +140,7 @@ screen_load :: proc(s: ^Screen, data: []u8, native: bool, cols, rows: int) -> bo
 		vt.terminal_vt_write(s.term, raw_data(data), uint(len(data)))
 		sync.mutex_unlock(&s.lock)
 		s.cols, s.rows = cols, rows
-		sync.atomic_store(&s.changed, true)
+		s.changed.store(true, .Release)
 		return true
 	}
 	dec: vt.Snapshot_Decoder
@@ -175,7 +174,7 @@ screen_load :: proc(s: ^Screen, data: []u8, native: bool, cols, rows: int) -> bo
 	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap)
 	vt.effects_install(s.term, &s.effects)
 	s.cols, s.rows = cols, rows
-	sync.atomic_store(&s.changed, true)
+	s.changed.store(true, .Release)
 	return true
 }
 
@@ -185,7 +184,7 @@ screen_resize :: proc(s: ^Screen, cols, rows: int, cell: [2]int) {
 	_ = vt.terminal_resize(s.term, u16(cols), u16(rows), u32(cell.x), u32(cell.y))
 	sync.mutex_unlock(&s.lock)
 	s.cols, s.rows, s.cell = cols, rows, cell
-	sync.atomic_store(&s.changed, true)
+	s.changed.store(true, .Release)
 }
 
 // The palette and the default colours the program's cells take (0xRRGGBB), the theme's.
@@ -201,7 +200,7 @@ screen_colors :: proc(s: ^Screen, background, foreground, cursor: u32, palette: 
 		for x, i in palette { p[i] = vt.rgb_of(x) }
 		_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_COLOR_PALETTE, &p)
 	}
-	sync.atomic_store(&s.changed, true)
+	s.changed.store(true, .Release)
 }
 
 // The rows shown moved to the previous (`by` < 0) or next prompt the shell marked (OSC 133).
@@ -211,11 +210,11 @@ screen_prompt_jump :: proc(s: ^Screen, by: int) {
 	sync.mutex_lock(&s.lock)
 	_ = vt.terminal_scroll_viewport(s.term, how)
 	sync.mutex_unlock(&s.lock)
-	sync.atomic_store(&s.changed, true)
+	s.changed.store(true, .Release)
 }
 
 // Whether something was written since the last picture (and the picture to take is not held).
-screen_changed :: proc(s: ^Screen) -> bool { return sync.atomic_load(&s.changed) }
+screen_changed :: proc(s: ^Screen) -> bool { return s.changed.load(.Acquire) }
 
 // The text of the screen and its scrollback, as the program wrote it.
 screen_text :: proc(s: ^Screen, allocator: Allocator = context.allocator) -> string {
@@ -264,8 +263,8 @@ owner_wrap :: proc(o: ^Owner_Effects) -> vt.Effects {
 	e.render_hold = proc(u: rawptr, held: bool) {
 		o := (^Owner_Effects)(u)
 		s := o.screen
-		if held { s.held_tick = os.tick_now() }
-		sync.atomic_store(&s.held, held)
+		if held { s.held_tick = time.monotonic_now() }
+		s.held.store(held, .Release)
 		if o.inner.render_hold != nil { o.inner.render_hold(o.inner.user, held) }
 	}
 	return e
@@ -281,11 +280,11 @@ color_of :: proc(c: vt.Color_Rgb) -> Color { return draw.hex(u32(c.r) << 24 | u3
 vt_picture :: proc(data: rawptr) -> (p: Picture, ok: bool) {
 	s := (^Screen)(data)
 	if s.term == nil { return }
-	if sync.atomic_load(&s.held) && time.duration_milliseconds(os.tick_since(s.held_tick)) < HOLD_MOST_MS {
+	if s.held.load(.Acquire) && time.duration_milliseconds(time.monotonic_since(s.held_tick)) < HOLD_MOST_MS {
 		p.held = true
 		return p, true
 	}
-	sync.atomic_store(&s.changed, false)
+	s.changed.store(false, .Release)
 	sync.mutex_lock(&s.lock)
 	r := vt.render_state_begin_update(s.state, s.term)
 	sync.mutex_unlock(&s.lock)
@@ -383,7 +382,7 @@ vt_rows :: proc(data: rawptr, sink: ^Sink) {
 				buf := vt.Buffer{ptr = raw_data(s.utf.data), cap = uint(len(s.utf.data))}
 				r := vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &buf)
 				if r == vt.OUT_OF_SPACE {
-					_ = collections.array_alloc_reserve(&s.utf, int(buf.len))
+					_ = collections.reserve(&s.utf, int(buf.len))
 					buf = vt.Buffer{ptr = raw_data(s.utf.data), cap = uint(len(s.utf.data))}
 					r = vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &buf)
 				}
@@ -640,9 +639,9 @@ vt_selection_text :: proc(data: rawptr, allocator: Allocator) -> string {
 // (under the lock)
 @(private)
 format_text :: proc(s: ^Screen, allocator: Allocator) -> string {
-	out := collections.array_alloc_make(allocator, u8, 64)
-	if vt.formatter_format(s.formatter, vt.writer_of(&out)) != vt.SUCCESS { collections.array_alloc_destroy(&out); return "" }
-	return string(collections.array_alloc_slice(&out))
+	out := collections.array_make(u8, 64, allocator)
+	if vt.formatter_format(s.formatter, vt.writer_of(&out)) != vt.SUCCESS { collections.destroy(&out); return "" }
+	return string(collections.to_slice(&out))
 }
 
 @(private)
@@ -655,10 +654,11 @@ vt_link_at :: proc(data: rawptr, cell: [2]int, allocator: Allocator) -> string {
 	need: uint
 	_ = vt.grid_ref_hyperlink_uri(&ref, nil, 0, &need)
 	if need == 0 { return "" }
-	buf := memory.allocator_make_slice(allocator, u8, int(need))
+	buf, _ := memory.make_slice(u8, int(need), allocator)
 	got: uint
 	if vt.grid_ref_hyperlink_uri(&ref, raw_data(buf), need, &got) != vt.SUCCESS { return "" }
-	return strings.clone_or_empty(allocator, string(buf[:got]))
+	res, _ := strings.clone(string(buf[:got]), allocator)
+	return res
 }
 
 // The placements of the picture last taken (the render state's own, read without the lock), and the pixels of the
@@ -666,7 +666,7 @@ vt_link_at :: proc(data: rawptr, cell: [2]int, allocator: Allocator) -> string {
 @(private)
 vt_images :: proc(data: rawptr, v: ^View, places: ^collections.Array(Image_Place), pixels: ^collections.Array(Image_Pixels)) {
 	s := (^Screen)(data)
-	collections.array_alloc_clear(places)
+	collections.clear(places)
 	if vt.render_state_get(s.state, vt.RENDER_STATE_DATA_IMAGE_ITERATOR, &s.images_it) != vt.SUCCESS { return }
 	// (the terminal's cell, in which the library measures; the view's own, in which it draws)
 	sx := s.cell.x > 0 ? v.metrics.cell_w / f32(s.cell.x) : 1
@@ -698,13 +698,13 @@ vt_images :: proc(data: rawptr, v: ^View, places: ^collections.Array(Image_Place
 		key := u64(id) << 32 | (generation & 0xffff_ffff)
 		x := f32(col) * v.metrics.cell_w + f32(ox) * sx
 		y := f32(row) * v.metrics.cell_h + f32(oy) * sy
-		_ = collections.array_alloc_append(places, Image_Place{
+		_ = collections.append(places, Image_Place{
 			key = key, layer = Image_Layer(clamp(int(layer), 0, 2)), z = z,
 			dst = {{x, y}, {x + f32(w) * sx, y + f32(h) * sy}},
 			src = {{f32(srcx), f32(srcy)}, {f32(srcx + srcw), f32(srcy + srch)}},
 		})
 		if has_image(v, key) { continue }
-		if p, ok := image_pixels(s, id, key, pixels.allocator); ok { _ = collections.array_alloc_append(pixels, p) }
+		if p, ok := image_pixels(s, id, key, pixels.allocator); ok { _ = collections.append(pixels, p) }
 	}
 }
 
@@ -726,7 +726,7 @@ image_pixels :: proc(s: ^Screen, id: u32, key: u64, allocator: Allocator) -> (p:
 	if vt.kitty_graphics_image_get(img, vt.KITTY_GRAPHICS_IMAGE_DATA_PIXELS, &data) != vt.SUCCESS || w == 0 || h == 0 { return }
 	n := int(w * h)
 	src := data.ptr[:data.len]
-	rgba := memory.allocator_make_slice(allocator, u8, n * 4)
+	rgba, _ := memory.make_slice(u8, n * 4, allocator)
 	switch format {
 	case vt.KITTY_IMAGE_FORMAT_RGBA:
 		copy(rgba, src)
@@ -737,7 +737,7 @@ image_pixels :: proc(s: ^Screen, id: u32, key: u64, allocator: Allocator) -> (p:
 	case vt.KITTY_IMAGE_FORMAT_GRAY_ALPHA:
 		for i in 0 ..< min(n, len(src) / 2) { rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3] = src[i * 2], src[i * 2], src[i * 2], src[i * 2 + 1] }
 	case:
-		memory.allocator_free_slice(allocator, rgba)
+		memory.free(rgba, allocator)
 		return
 	}
 	return {key = key, width = int(w), height = int(h), rgba = rgba}, true

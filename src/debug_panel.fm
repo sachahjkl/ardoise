@@ -4,7 +4,6 @@
 // shown, the panes and their streams. It reads only what the interface's thread holds already: no system call.
 
 #import "std:collections"
-#import "std:reflect"
 #import "std:sync"
 debug :: #import "trame:debug"
 
@@ -13,32 +12,26 @@ debug_panel_register :: proc(app: ^App) {
 }
 
 @(private = "file")
-watch_val :: proc(label: string, v: $T) {
-	val := v
-	debug.watch(label, reflect.Any{data = &val, id = typeid_of(T)})
-}
-
-@(private = "file")
 debug_panel :: proc(app: ^App) {
 	c := app.conn
 	if c == nil { return }
 	if debug.section("Server") {
-		watch_val("state", sync.atomic_load(&c.state))
-		watch_val("models", app.model_serial)
-		watch_val("session shown", app.session)
-		watch_val("pane with the keyboard", app.focus)
+		debug.watch("state", c.state.load(.Acquire))
+		debug.watch("models", app.model_serial)
+		debug.watch("session shown", app.session)
+		debug.watch("pane with the keyboard", app.focus)
 	}
 	if debug.section("Panes") {
 		sync.mutex_lock(&c.lock)
 		defer sync.mutex_unlock(&c.lock)
-		watch_val("attached", c.panes.count)
-		watch_val("waiting to be freed", c.graveyard.count)
-		if pv := collections.map_alloc_get_or_zero(&c.panes, app.focus); pv != nil {
-			watch_val("bytes", sync.atomic_load(&pv.offset))
-			watch_val("size", [2]int{sync.atomic_load(&pv.size_cols), sync.atomic_load(&pv.size_rows)})
-			watch_val("rows built", pv.view.rows_built)
-			watch_val("rows recorded", pv.view.rows_recorded)
-			watch_val("pictures taken", pv.view.refreshes)
+		debug.watch("attached", c.panes.count)
+		debug.watch("waiting to be freed", c.graveyard.count)
+		if pv, has := collections.get(&c.panes, app.focus); has && pv != nil {
+			debug.watch("bytes", pv.offset.load(.Acquire))
+			debug.watch("size", [2]int{pv.size_cols.load(.Acquire), pv.size_rows.load(.Acquire)})
+			debug.watch("rows built", pv.view.rows_built)
+			debug.watch("rows recorded", pv.view.rows_recorded)
+			debug.watch("pictures taken", pv.view.refreshes)
 		}
 	}
 }

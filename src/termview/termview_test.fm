@@ -39,8 +39,8 @@ styles_reach_the_rows :: proc(t: ^testing.T) {
 	if r == nil || r.runs.count != 3 { return }
 	testing.expect(t, r.runs.data[0].bold && !r.runs.data[0].italic)
 	testing.expect(t, r.runs.data[1].italic)
-	kinds := collections.array_alloc_make(context.temp_allocator, Mark_Kind, 4)
-	for m in collections.array_alloc_slice(&r.marks) { _ = collections.array_alloc_append(&kinds, m.kind) }
+	kinds := collections.array_make(Mark_Kind, 4, context.temp_allocator)
+	for m in collections.to_slice(&r.marks) { _ = collections.append(&kinds, m.kind) }
 	testing.expect(t, kinds.count == 2 && kinds.data[0] == .Curly && kinds.data[1] == .Double, "expected curly and double underline")
 	testing.expect_value(t, r.marks.data[1].color, Color{1, 0, 0, 1})
 	// a wide grapheme takes two columns: the next one starts after them
@@ -76,16 +76,16 @@ a_flood_costs_one_read_per_picture :: proc(t: ^testing.T) {
 	v: View
 	screen_view(&s, &v, 120, 40)
 	defer { destroy(&v); screen_destroy(&s) }
-	line := strings.repeat("x", 119, context.temp_allocator)
-	line_crlf, _ := strings.concatenate(context.temp_allocator, []string{line, "\r\n"})
-	block := strings.repeat(line_crlf, 512, context.temp_allocator)   // (64 KiB)
+	line, _ := strings.repeat("x", 119, context.temp_allocator)
+	line_crlf, _ := strings.concatenate([]string{line, "\r\n"}, context.temp_allocator)
+	block, _ := strings.repeat(line_crlf, 512, context.temp_allocator)   // (64 KiB)
 	_ = refresh(&v)
 	built, pictures := v.rows_built, v.refreshes
 	for _ in 0 ..< 1600 { feed(&s, block) }
 	testing.expect(t, screen_changed(&s))
 	_ = refresh(&v)
 	testing.expect_value(t, v.refreshes, pictures + 1)
-	testing.expectf(t, v.rows_built - built <= 41, "%d rows built for one picture", fmt.value(v.rows_built - built))
+	testing.expectf(t, v.rows_built - built <= 41, "{} rows built for one picture", v.rows_built - built)
 	testing.expect(t, !screen_changed(&s))
 }
 
@@ -95,7 +95,7 @@ fine_scroll_moves_in_pixels :: proc(t: ^testing.T) {
 	v: View
 	screen_view(&s, &v, 20, 5)
 	defer { destroy(&v); screen_destroy(&s) }
-	for i in 0 ..< 30 { feed(&s, fmt.printf_alloc(context.temp_allocator, "line %d\r\n", fmt.value(i))) }
+	for i in 0 ..< 30 { feed(&s, fmt.temp("line {}\r\n", i)) }
 	_ = refresh(&v)
 	bar0, _ := scrollbar(&v)
 	scroll_pixels(&v, -5)   // (five pixels up: the rows move down, the row above shows its last five)
@@ -161,8 +161,8 @@ keys_follow_the_kitty_protocol :: proc(t: ^testing.T) {
 @(test)
 an_echo_records_one_picture :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
 	Grid :: struct { s: Screen, v: View }
-	g := memory.allocator_new(context.allocator, Grid)   // (the session's draws hold its address)
-	defer memory.allocator_free_ptr(context.allocator, g)
+	g, _ := memory.new(Grid, context.allocator)   // (the session's draws hold its address)
+	defer memory.free(g, context.allocator)
 	testing.expect(t, screen_init(&g.s, 80, 10))
 	defer screen_destroy(&g.s)
 	init(&g.v, screen_source(&g.s), 80, 10)
@@ -188,13 +188,13 @@ an_echo_records_one_picture :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^t
 @(test)
 a_grid_built_again_keeps_its_scrollback_position :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
 	Grid :: struct { s: Screen, v: View, hidden: bool }
-	g := memory.allocator_new(context.allocator, Grid)   // (the session's draws hold its address)
-	defer memory.allocator_free_ptr(context.allocator, g)
+	g, _ := memory.new(Grid, context.allocator)   // (the session's draws hold its address)
+	defer memory.free(g, context.allocator)
 	testing.expect(t, screen_init(&g.s, 80, 10))
 	defer screen_destroy(&g.s)
 	init(&g.v, screen_source(&g.s), 80, 10)
 	defer destroy(&g.v)
-	for i in 0 ..< 200 { feed(&g.s, fmt.printf_alloc(context.temp_allocator, "line %d\r\n", fmt.value(i))) }
+	for i in 0 ..< 200 { feed(&g.s, fmt.temp("line {}\r\n", i)) }
 	s := session.start(t, {size = {800, 300}, user = g, build = proc(s: ^session.Session) {
 		g := (^Grid)(s.user)
 		if g.hidden { return }

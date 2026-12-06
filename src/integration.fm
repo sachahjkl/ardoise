@@ -12,7 +12,6 @@
 // On Windows a copy that is not installed offers the install at its start; on Linux Nix installs it, or
 // `ardoise --install`. One ardoise runs per person: a second start hands its file to the first (app_message).
 
-fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -61,7 +60,7 @@ ardoise_parts :: proc(o: ^desktop.Integration_Options) {
 }
 
 @(private = "file")
-env_lookup :: proc(name: string) -> string { return os.get_env(context.temp_allocator, name) }
+env_lookup :: proc(name: string) -> string { return os.get_env(name, context.temp_allocator) }
 
 ////////////////////////////////
 // The install (prefs_page.Install: the offer, the dialog, the settings' Installation page)
@@ -115,22 +114,23 @@ app_running :: proc() -> bool { return instance.running({name = app_instance_nam
 app_quit :: proc() -> bool { return instance.quit({name = app_instance_name()}) }
 
 app_message_make :: proc(token, path: string, setup_asked: bool) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(allocator = context.temp_allocator)
 	if token != "" {
-		strings.allocator_builder_append_string(&b, APP_MESSAGE_TOKEN)
-		strings.allocator_builder_append_string(&b, token)
-		strings.allocator_builder_append_byte(&b, '\n')
+		_, _ = strings.builder_write_string(&b, APP_MESSAGE_TOKEN)
+		_, _ = strings.builder_write_string(&b, token)
+		_ = strings.builder_write_byte(&b, '\n')
 	}
 	if setup_asked {
-		strings.allocator_builder_append_string(&b, APP_MESSAGE_SETUP)
-		strings.allocator_builder_append_byte(&b, '\n')
+		_, _ = strings.builder_write_string(&b, APP_MESSAGE_SETUP)
+		_ = strings.builder_write_byte(&b, '\n')
 	}
-	strings.allocator_builder_append_string(&b, path)
-	return strings.allocator_builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, path)
+	return strings.to_string(&b)
 }
 
 app_message_read :: proc(text: string) -> (token, path: string, setup_asked: bool) {
-	for line in strings.split_lines_alloc(context.temp_allocator, text) {
+	lines, _ := strings.split_lines(text, context.temp_allocator)
+	for line in lines {
 		switch {
 		case strings.has_prefix(line, APP_MESSAGE_TOKEN): token = line[len(APP_MESSAGE_TOKEN):]
 		case line == APP_MESSAGE_SETUP:                   setup_asked = true
@@ -151,8 +151,9 @@ app_message :: proc(user: rawptr, message: []u8) {
 		return
 	}
 	heap := os.heap_allocator()
-	m := memory.allocator_new(heap, App_Message)
-	m^ = {app = app, text = strings.clone_or_empty(heap, string(message))}
+	m, _ := memory.new(App_Message, heap)
+	text, _ := strings.clone(string(message), heap)
+	m^ = {app = app, text = text}
 	if !ui.post(&app.main.state, app_message_open, m) { app_message_free(m) }
 }
 
@@ -165,8 +166,8 @@ App_Message :: struct {
 @(private = "file")
 app_message_free :: proc(m: ^App_Message) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, m.text)
-	memory.allocator_free_ptr(heap, m)
+	memory.free(m.text, heap)
+	memory.free(m, heap)
 }
 
 // A second start: a new tab here (or the other computer it names, attached), the window in front.
@@ -176,7 +177,7 @@ app_message_open :: proc(data: rawptr, _: u64) {
 	defer app_message_free(m)
 	app := m.app
 	token, path, setup_asked := app_message_read(m.text)
-	if path == "" { tab_new(app) } else { say(app, "%s", fmt.value(path)) }
+	if path == "" { tab_new(app) } else { say(app, "{}", path) }
 	if setup_asked { prefs_page.install_open(&app.install) }
 	platform.raise_window_token(app.main.win, token)
 	host.host_settle(&app.main)

@@ -111,7 +111,7 @@ build_title :: proc(app: ^App, em: f32) {
 		// the session: left click switches sessions, right click renames/creates/ends sessions
 		// (with the sidebar, the session shown is its selected row: the title bar does not say it again)
 		if !app.settings.sidebar || app.settings_open {
-			name := s != nil ? fmt.printf_alloc(context.temp_allocator, "%s ▾", fmt.value(s.name)) : APP_TITLE
+			name := s != nil ? fmt.temp("{} ▾", s.name) : APP_TITLE
 			ui.next({width = ui.text_size(), height = ui.px(em * TOOL_EM), radius = em * 0.4})
 			sig_sess := ui.button("###session", text = name, icon = lucide.LAYERS_2, o = {tip = ui.command_tip(ACTIONS[.Sessions]), icon_font = ui.lucide_icons()})
 			if sig_sess.clicked { action_run(app, .Sessions) }
@@ -119,11 +119,11 @@ build_title :: proc(app: ^App, em: f32) {
 			ui.space(ui.CONTROL_GAP)
 		}
 		if s != nil && !app.settings_open {
-			labels := memory.allocator_make_slice(context.temp_allocator, string, len(s.tabs))
-			icons := memory.allocator_make_slice(context.temp_allocator, string, len(s.tabs))
+			labels, _ := memory.make_slice(string, len(s.tabs), context.temp_allocator)
+			icons, _ := memory.make_slice(string, len(s.tabs), context.temp_allocator)
 			selected := 0
 			for &t, i in s.tabs {
-				labels[i] = fmt.printf_alloc(context.temp_allocator, "%s###tab%d", fmt.value(tab_label(&t)), fmt.value(t.id))
+				labels[i] = fmt.temp("{}###tab{}", tab_label(&t), t.id)
 				icons[i] = tab_icon(&t)
 				if t.id == s.active { selected = i }
 			}
@@ -222,39 +222,39 @@ node_build :: proc(app: ^App, n: ^Node_M, t: ^Tab_M, path: string) {
 	// (the room the split had in the last frame; a split new in this frame has none yet: its parent's, which it fills)
 	up := ui.parent_box().rect
 	ui.next({width = ui.fill(), height = ui.fill(), axis = across ? .X : .Y})
-	b := ui.build_box({}, fmt.printf_alloc(context.temp_allocator, "###split_%d_%s", fmt.value(t.id), fmt.value(path)))
+	b := ui.build_box({}, fmt.temp("###split_{}_{}", t.id, path))
 	// (the parent's scope is the if's: the children are built inside it)
 	if ui.parent(b) {
 		r := b.rect.max.x - b.rect.min.x > 1 ? b.rect : up
 		room := across ? r.max.x - r.min.x : r.max.y - r.min.y
 		key := split_key(t.id, path)
 		ratio := n.ratio
-		if held_r, held := collections.map_alloc_get(&app.ratios, key); held { ratio = held_r }
+		if held_r, held := collections.get(&app.ratios, key); held { ratio = held_r }
 		first := math.round(max(room, 1) * ratio)
 		if across { ui.next({width = ui.px(first), height = ui.fill()}) } else { ui.next({width = ui.fill(), height = ui.px(first)}) }
-		a := ui.build_box({.Clip}, fmt.printf_alloc(context.temp_allocator, "###split_a_%d_%s", fmt.value(t.id), fmt.value(path)))
-		if ui.parent(a) { node_build(app, n.a, t, fmt.printf_alloc(context.temp_allocator, "%sa", fmt.value(path))) }
+		a := ui.build_box({.Clip}, fmt.temp("###split_a_{}_{}", t.id, path))
+		if ui.parent(a) { node_build(app, n.a, t, fmt.temp("{}a", path)) }
 		size := ratio
-		res := ui.splitter(fmt.printf_alloc(context.temp_allocator, "###handle_%d_%s", fmt.value(t.id), fmt.value(path)), across ? .X : .Y, &size, 0.1, 0.9, {unit = max(room, 1), default_size = 0.5, flush = true})
-		if res.changed { collections.map_alloc_set(&app.ratios, key, size) }
+		res := ui.splitter(fmt.temp("###handle_{}_{}", t.id, path), across ? .X : .Y, &size, 0.1, 0.9, {unit = max(room, 1), default_size = 0.5, flush = true})
+		if res.changed { _ = collections.set(&app.ratios, key, size) }
 		if res.finished {
 			if s := shown_session(app); s != nil {
 				before_p := tab_pane(t, node_first_pane(n.a))
 				after_p := tab_pane(t, node_first_pane(n.b))
 				if before_p != nil && after_p != nil {
 					dir := across ? "horizontal" : "vertical"
-					conn_call(app.conn, "session.resize_pane", fmt.printf_alloc(context.temp_allocator,
-						`{"session_id":%s,"direction":%s,"before_block_id":%s,"after_block_id":%s,"ratio":%.4f}`,
-						fmt.value(json_quoted(s.rex_id)), fmt.value(json_quoted(dir)),
-						fmt.value(json_quoted(before_p.rex_id)), fmt.value(json_quoted(after_p.rex_id)), fmt.value(size)))
+					conn_call(app.conn, "session.resize_pane", fmt.temp(
+						`{{"session_id":{},"direction":{},"before_block_id":{},"after_block_id":{},"ratio":{:.4f}}}`,
+						json_quoted(s.rex_id), json_quoted(dir),
+						json_quoted(before_p.rex_id), json_quoted(after_p.rex_id), size))
 				}
 			}
 			n.ratio = size
-			collections.map_alloc_delete_key(&app.ratios, key)
+			_ = collections.remove(&app.ratios, key)
 		}
 		ui.next({width = ui.fill(), height = ui.fill()})
-		bb := ui.build_box({.Clip}, fmt.printf_alloc(context.temp_allocator, "###split_b_%d_%s", fmt.value(t.id), fmt.value(path)))
-		if ui.parent(bb) { node_build(app, n.b, t, fmt.printf_alloc(context.temp_allocator, "%sb", fmt.value(path))) }
+		bb := ui.build_box({.Clip}, fmt.temp("###split_b_{}_{}", t.id, path))
+		if ui.parent(bb) { node_build(app, n.b, t, fmt.temp("{}b", path)) }
 	}
 }
 
@@ -271,16 +271,16 @@ pane_build :: proc(app: ^App, id: u32) {
 	pv := pane_view_of(app, id)
 	if pv == nil {
 		ui.next({width = ui.fill(), height = ui.fill(), bg = color_of(app.colors.background)})
-		ui.build_box({.Draw_Background}, fmt.printf_alloc(context.temp_allocator, "###pane_wait_%d", fmt.value(id)))
+		ui.build_box({.Draw_Background}, fmt.temp("###pane_wait_{}", id))
 		return
 	}
-	pv.view.fixed = {sync.atomic_load(&pv.size_cols), sync.atomic_load(&pv.size_rows)}
+	pv.view.fixed = {pv.size_cols.load(.Acquire), pv.size_rows.load(.Acquire)}
 	style := term_style(app)
 	if app.settings.dim && id != app.focus { style.dim = 0.32 }
 	take := id == app.focus && app.focus_built != id
-	_, _ = termview.build(&pv.view, style, take_focus = take, zoom_key = fmt.printf_alloc(context.temp_allocator, "pane%d", fmt.value(id)))
+	_, _ = termview.build(&pv.view, style, take_focus = take, zoom_key = fmt.temp("pane{}", id))
 	if id == app.focus { app.focus_built = id }
-	if sync.atomic_load(&pv.loaded) && !app.glyphs_seen {
+	if pv.loaded.load(.Acquire) && !app.glyphs_seen {
 		app.glyphs_seen = true
 		trace_mark(.First_Glyphs)
 	}
@@ -322,8 +322,8 @@ colors_follow :: proc(app: ^App) {
 	for entry in c.panes.entries {
 		if entry.state != .Occupied { continue }
 		pv := entry.value
-		payload := fmt.printf_alloc(context.temp_allocator, `{"session_id":%s,"block_id":%s,"args":%s}`,
-			fmt.value(json_quoted(pv.session_rex_id)), fmt.value(json_quoted(pv.rex_id)), fmt.value(term_colors_rex_json(&app.colors)))
+		payload := fmt.temp(`{{"session_id":{},"block_id":{},"args":{}}}`,
+			json_quoted(pv.session_rex_id), json_quoted(pv.rex_id), term_colors_rex_json(&app.colors))
 		conn_call(c, "com.superlogical.terminal.set_theme", payload)
 	}
 	sync.mutex_unlock(&c.lock)
@@ -379,11 +379,11 @@ title_follow :: proc(app: ^App) {
 	title := APP_TITLE
 	if t := shown_tab(app); t != nil {
 		s := shown_session(app)
-		title = fmt.printf_alloc(context.temp_allocator, "%s — %s", fmt.value(tab_label(t)), fmt.value(s.name))
+		title = fmt.temp("{} — {}", tab_label(t), s.name)
 	}
 	if title != app.title_said {
-		memory.allocator_free_string(os.heap_allocator(), app.title_said)
-		app.title_said = fmt_heap("%s", fmt.value(title))
+		memory.free(app.title_said, os.heap_allocator())
+		app.title_said = fmt_heap("{}", title)
 		platform.set_title(app.main.win, title)
 	}
 }
@@ -396,7 +396,7 @@ status_words :: proc(app: ^App) -> string {
 	if app.status != "" && ui.now_ms() < app.status_until { return app.status }
 	c := app.conn
 	if c == nil { return "" }
-	switch sync.atomic_load(&c.state) {
+	switch c.state.load(.Acquire) {
 	case .Ready:      return ""
 	case .Connecting:
 		if ui.now_ms() < CONNECTING_SAY_MS { ui.wake_within(&app.main.state, int(CONNECTING_SAY_MS)); return "" }
@@ -405,7 +405,7 @@ status_words :: proc(app: ^App) -> string {
 	case .Refused:
 		sync.mutex_lock(&c.lock)
 		defer sync.mutex_unlock(&c.lock)
-		return fmt.printf_alloc(context.temp_allocator, "%s", fmt.value(c.why))
+		return fmt.temp("{}", c.why)
 	}
 	return ""
 }
@@ -423,7 +423,7 @@ build_status :: proc(app: ^App, em: f32, msg: string) {
 		if ui.style({font_size = em * 0.88}) {
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), flags = {.Selectable}})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###status", fmt.value(msg)))
+				ui.label(fmt.temp("{}###status", msg))
 			}
 		}
 		ui.space(ui.SPACE_3)

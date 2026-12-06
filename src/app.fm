@@ -6,7 +6,6 @@
 // it is shown. Whatever else waits on the system is a task.
 
 #import "std:collections"
-fmt :: #import "std:format"
 #import "std:log"
 #import "std:memory"
 #import "std:os"
@@ -110,20 +109,20 @@ app_open :: proc(o: App_Options) -> ^App {
 	ctx := context
 	ctx.allocator = heap
 	context = ctx
-	app := memory.allocator_new(heap, App)
+	app, _ := memory.new(App, heap)
 	app.headless = o.headless
-	app.opened = collections.array_alloc_make(heap, string, 0)
+	app.opened = collections.array_make(string, 0, heap)
 	app.hosts = hosts_make(o.conn)
 	app.host = app.hosts.local
 	app.conn = o.conn
-	app.exe = strings.clone_or_empty(heap, process.executable_path())
+	app.exe, _ = strings.clone(process.executable_path(), heap)
 	crash_bar.init(&app.crash_bar, o.last_crash)
 	rest, problems := prefs_open(&app.prefs, o.pref_args, read_file = !o.headless)
-	for p in collections.array_alloc_slice(&problems) {
-		log.warn(fmt.printf_alloc(context.temp_allocator, "ardoise: %s", fmt.value(p)))
+	for p in collections.to_slice(&problems) {
+		log.warnf("ardoise: {}", p)
 	}
-	collections.array_alloc_destroy(&rest)
-	collections.array_alloc_destroy(&problems)
+	collections.destroy(&rest)
+	collections.destroy(&problems)
 	app.settings = prefs_read(&app.prefs)
 	if !o.headless {
 		prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES[:])
@@ -174,7 +173,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	}
 	palette_init(app)
 	debug_panel_register(app)
-	app.ratios = collections.map_alloc_make(heap, u32, f32, 8)
+	app.ratios = collections.map_make(u32, f32, 8, heap)
 	// the connection wakes this window from its threads
 	if c := app.conn; c != nil {
 		sync.mutex_lock(&c.lock)
@@ -230,24 +229,24 @@ app_close :: proc(app: ^App) {
 	app_free(app)
 	if launch != "" {
 		if !setup.launch(launch, nil) {
-			log.error(fmt.printf_alloc(context.temp_allocator, "ardoise: %s does not start", fmt.value(launch)))
+			log.errorf("ardoise: {} does not start", launch)
 		}
-		memory.allocator_free_string(heap, launch)
+		memory.free(launch, heap)
 	}
 }
 
 @(private = "file")
 app_free :: proc(app: ^App) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, app.status)
-	memory.allocator_free_string(heap, app.exe)
-	memory.allocator_free_string(heap, app.link_asked)
-	memory.allocator_free_string(heap, app.title_said)
+	memory.free(app.status, heap)
+	memory.free(app.exe, heap)
+	memory.free(app.link_asked, heap)
+	memory.free(app.title_said, heap)
 	ui.line_edit_destroy(&app.rename_field)
 	ui.line_edit_destroy(&app.host_field)
-	for o in collections.array_alloc_slice(&app.opened) { memory.allocator_free_string(heap, o) }
-	collections.array_alloc_destroy(&app.opened)
-	collections.map_alloc_destroy(&app.ratios)
+	for o in collections.to_slice(&app.opened) { memory.free(o, heap) }
+	collections.destroy(&app.opened)
+	collections.destroy(&app.ratios)
 	ui.zoom_memory_destroy(&app.zooms)
 	if app.hosts != nil { hosts_free(app.hosts) }
 	ui.palette_destroy(&app.palette)
@@ -261,15 +260,15 @@ app_free :: proc(app: ^App) {
 	if !app.headless { config.user_writer_stop(&app.prefs_writer, &app.prefs) }
 	prefs_page.placement_keeper_destroy(&app.placement)
 	config.prefs_destroy(&app.prefs)
-	memory.allocator_free_string(heap, app.prefs_path)
-	memory.allocator_free_ptr(heap, app)
+	memory.free(app.prefs_path, heap)
+	memory.free(app, heap)
 }
 
 @(private = "file")
 app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	app := (^App)(h.user)
 	choice := prefs_page.appearance_choice(app.settings.look)
-	if ui.theme_show(&app.shared.theme, collections.array_alloc_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) {
+	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !app.theme_shown.light)
 		h.background = ui.theme_lookup(&app.shared.theme, nil, "background")
 	}
@@ -280,8 +279,8 @@ announce_mode :: proc(app: ^App) -> ui.Announce_Mode { return app.headless ? .Wi
 
 app_title_follow :: proc(app: ^App) { platform.set_integrated_title(app.main.win, !app.settings.system_title) }
 
-say :: proc(app: ^App, format: string, args: ..fmt.Value) {
-	memory.allocator_free_string(os.heap_allocator(), app.status)
+say :: proc(app: ^App, format: string, args: ..any) {
+	memory.free(app.status, os.heap_allocator())
 	app.status = fmt_heap(format, ..args)
 	app.status_until = ui.now_ms() + STATUS_SHOWN_MS
 	ui.wake_within(&app.main.state, STATUS_SHOWN_MS + 1)

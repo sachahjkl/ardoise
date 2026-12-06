@@ -7,7 +7,6 @@
 #import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
-#import "std:os"
 cli :: #import "trame:cli"
 toolbox :: #import "trame:toolbox"
 
@@ -25,31 +24,31 @@ BENCHES := [6]Bench{
 }
 
 run_bench :: proc(args: []string) -> cli.Exit {
-	if len(args) == 0 { _ = os.write_standard_error("bench: start|drain|latency|flood|scroll|resize|all\n"); return .Usage }
-	chosen := collections.array_alloc_make(context.temp_allocator, Bench, 8)
+	if len(args) == 0 { fmt.eprintln("bench: start|drain|latency|flood|scroll|resize|all"); return .Usage }
+	chosen := collections.array_make(Bench, 8, context.temp_allocator)
 	for a in args {
 		found := false
 		for b in BENCHES {
-			if a == "all" || a == b.name { collections.array_alloc_append(&chosen, b); found = true }
+			if a == "all" || a == b.name { _ = collections.append(&chosen, b); found = true }
 		}
-		if !found { _ = os.write_standard_error(fmt.printf_alloc(context.allocator, "bench: what is %s?\n", fmt.value(a))); return .Usage }
+		if !found { fmt.eprintln("bench: what is {}?", a); return .Usage }
 	}
 	o := build_options()
 	if !toolbox.build_native(o.project, release = true) { return .Failed }
 	cols := toolbox.project_collections(o.project)
 	gt := toolbox.toolkit_dir(o.project)
-	for b in collections.array_alloc_slice(&chosen) {
-		_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "bench %s\n", fmt.value(b.name)))
-		exe := fmt.printf_alloc(context.temp_allocator, "build/bench_%s%s", fmt.value(b.name), fmt.value(toolbox.EXE_SUFFIX))
-		defs := collections.array_alloc_make(context.temp_allocator, string, 8)
-		collections.array_alloc_append_slice(&defs, toolbox.project_defines(o.project, target.OS, linked = false))
-		collections.array_alloc_append(&defs, fmt.printf_alloc(context.temp_allocator, "%s=true", fmt.value(b.define)))
+	for b in collections.to_slice(&chosen) {
+		fmt.println("bench {}", b.name)
+		exe := fmt.temp("build/bench_{}{}", b.name, toolbox.EXE_SUFFIX)
+		defs := collections.array_make(string, 8, context.temp_allocator)
+		_ = collections.append_slice(&defs, toolbox.project_defines(o.project, target.OS, linked = false))
+		_ = collections.append(&defs, fmt.temp("{}=true", b.define))
 		opts := toolbox.Formula_Build_Options{
 			pkg             = b.pkg,
 			out             = exe,
 			root            = gt,
 			collections     = cols,
-			defines         = collections.array_alloc_slice(&defs),
+			defines         = collections.to_slice(&defs),
 			release         = true,
 			test            = true,
 			link_native     = true,
@@ -57,7 +56,7 @@ run_bench :: proc(args: []string) -> cli.Exit {
 			link_fontconfig = target.OS == .Linux,
 		}
 		if !toolbox.formula_build_exe(opts, {echo = true}) || !toolbox.run({exe}, {echo = true}) {
-			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "bench %s: failed\n", fmt.value(b.name)))
+			fmt.eprintln("bench {}: failed", b.name)
 			return .Failed
 		}
 	}

@@ -9,7 +9,6 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 time :: #import "std:temporal"
 #import "std:testing"
 thread :: #import "std:threads"
@@ -36,48 +35,48 @@ Test_Rex :: struct {
 // `tcp_port`: it also listens on 127.0.0.1 there, for anyone (a host on the network); `name`: its folder's.
 test_rex_start :: proc(t: ^testing.T, tcp_port: int = 0, name: string = "ardoise-rex", loc := #caller_location) -> ^Test_Rex {
 	heap := os.heap_allocator()
-	tr := memory.allocator_new(heap, Test_Rex)
+	tr, _ := memory.new(Test_Rex, heap)
 	#if target.OS != .Linux { return tr }
 	dir := testkit.temp_folder(t, name)
-	tr.sock = fmt.printf_alloc(heap, "%s/rex.sock", fmt.value(dir))
-	ep := fmt.printf_alloc(context.temp_allocator, "unix://%s", fmt.value(tr.sock))
-	cfg := fmt.printf_alloc(context.temp_allocator, "%s/init.lua", fmt.value(dir))
+	tr.sock = fmt.to_string("{}/rex.sock", dir, allocator = heap)
+	ep := fmt.temp("unix://{}", tr.sock)
+	cfg := fmt.temp("{}/init.lua", dir)
 	// (the shells start with the test's own home and a plain sh: nothing of the person's profile, its prompt or its
 	// keyboard protocol changes what a test types and reads)
-	env := collections.array_alloc_make(context.temp_allocator, string, 0)
+	env := collections.array_make(string, 0, context.temp_allocator)
 	all, _ := os.environ_list(context.temp_allocator)
 	for kv in all {
 		if strings.has_prefix(kv, "HOME=") || strings.has_prefix(kv, "XDG_CONFIG_HOME=") || strings.has_prefix(kv, "SHELL=") || strings.has_prefix(kv, "REX_") { continue }
-		collections.array_alloc_append(&env, kv)
+		_ = collections.append(&env, kv)
 	}
-	collections.array_alloc_append(&env, fmt.printf_alloc(context.temp_allocator, "HOME=%s", fmt.value(dir)))
-	collections.array_alloc_append(&env, fmt.printf_alloc(context.temp_allocator, "XDG_CONFIG_HOME=%s/config", fmt.value(dir)))
-	collections.array_alloc_append(&env, "SHELL=/bin/sh")
-	command := collections.array_alloc_make(context.temp_allocator, string, 0)
+	_ = collections.append(&env, fmt.temp("HOME={}", dir))
+	_ = collections.append(&env, fmt.temp("XDG_CONFIG_HOME={}/config", dir))
+	_ = collections.append(&env, "SHELL=/bin/sh")
+	command := collections.array_make(string, 0, context.temp_allocator)
 	for arg in ([]string{"rex", "server", "run", "--listen", ep, "--state-dir", dir, "--config", cfg, "--restore=false"}) {
-		collections.array_alloc_append(&command, arg)
+		_ = collections.append(&command, arg)
 	}
 	if tcp_port != 0 {
-		collections.array_alloc_append(&command, "--extra-listen")
-		collections.array_alloc_append(&command, fmt.printf_alloc(context.temp_allocator, "http://127.0.0.1:%d", fmt.value(tcp_port)))
-		collections.array_alloc_append(&command, "--allow-anonymous")
+		_ = collections.append(&command, "--extra-listen")
+		_ = collections.append(&command, fmt.temp("http://127.0.0.1:{}", tcp_port))
+		_ = collections.append(&command, "--allow-anonymous")
 	}
-	p, err := process.start({command = collections.array_alloc_slice(&command), env = collections.array_alloc_slice(&env)})
+	p, err := process.start({command = collections.to_slice(&command), env = collections.to_slice(&env)})
 	if err != .None { return tr }
 	tr.child = p
 	tr.has = true
-	began := os.tick_now()
-	for os.tick_since(began) < 8 * time.SECOND {
-		if os.path_exists(tr.sock) {
+	began := time.monotonic_now()
+	for time.monotonic_since(began) < 8 * time.Second {
+		if os.exists(tr.sock) {
 			if c, why := rex.control_connect(tr.sock, "probe", "0.2.0", {}, autostart = false); why == "" {
 				rex.control_destroy(c)
 				return tr
 			}
 		}
-		thread.sleep_milliseconds(15)
+		thread.sleep(15 * time.Millisecond)
 	}
-	_ = os.process_kill(tr.child)
-	_, _ = os.process_wait(tr.child)
+	_ = os.process_kill(&tr.child)
+	_, _ = os.process_wait(&tr.child)
 	tr.has = false
 	testing.fail_now(t, "rex is installed but its test server did not answer", loc)
 	return tr
@@ -87,23 +86,23 @@ test_rex_stop :: proc(tr: ^Test_Rex) {
 	if tr == nil { return }
 	if tr.has {
 		if c, why := rex.control_connect(tr.sock, "stop", "0.2.0", {}, autostart = false); why == "" {
-			_, _, _ = rex.control_call_wait(c, "server.stop", "{}", timeout = 2 * time.SECOND, allocator = context.temp_allocator)
+			_, _, _ = rex.control_call_wait(c, "server.stop", "{}", timeout = 2 * time.Second, allocator = context.temp_allocator)
 			rex.control_destroy(c)
 		}
-		_ = os.process_kill(tr.child)
-		_, _ = os.process_wait(tr.child)
+		_ = os.process_kill(&tr.child)
+		_, _ = os.process_wait(&tr.child)
 	}
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, tr.sock)
-	memory.allocator_free_ptr(heap, tr)
+	memory.free(tr.sock, heap)
+	memory.free(tr, heap)
 }
 
 test_prefs :: proc(prefs: []string) -> []string {
-	out := collections.array_alloc_make(context.temp_allocator, string, len(prefs) + 2)
-	collections.array_alloc_append(&out, "--pref")
-	collections.array_alloc_append(&out, "appearance.mode=dark")
-	collections.array_alloc_append_slice(&out, prefs)
-	return collections.array_alloc_slice(&out)
+	out := collections.array_make(string, len(prefs) + 2, context.temp_allocator)
+	_ = collections.append(&out, "--pref")
+	_ = collections.append(&out, "appearance.mode=dark")
+	_ = collections.append_slice(&out, prefs)
+	return collections.to_slice(&out)
 }
 
 // Opens a headless Ardoise window against an isolated Rex server (when available). If `rex` is unavailable, returns
@@ -123,13 +122,13 @@ start_live :: proc(t: ^testing.T, size: [2]int = {1000, 640}, prefs: []string = 
 		return nil, nil, false
 	}
 	Closing :: struct { app: ^App, tr: ^Test_Rex }
-	cl := memory.allocator_new(heap, Closing)
+	cl, _ := memory.new(Closing, heap)
 	cl^ = {app, tr}
 	testing.cleanup(t, proc(p: rawptr) {
 		cl := (^Closing)(p)
 		app_close(cl.app)
 		test_rex_stop(cl.tr)
-		memory.allocator_free_ptr(os.heap_allocator(), cl)
+		memory.free(cl, os.heap_allocator())
 	}, cl)
 	s = session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = heap,
 		frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) }}, loc)
@@ -155,13 +154,13 @@ start :: proc(t: ^testing.T, size: [2]int = {1000, 640}, prefs: []string = nil, 
 
 pane_says :: proc(s: ^session.Session, app: ^App, what: string) -> bool {
 	pv := focused_pane(app)
-	if pv == nil || !sync.atomic_load(&pv.loaded) { return false }
+	if pv == nil || !pv.loaded.load(.Acquire) { return false }
 	return strings.contains(termview.screen_text(&pv.screen, context.temp_allocator), what)
 }
 
 shell_ready :: proc(s: ^session.Session, app: ^App) -> bool {
 	pv := focused_pane(app)
-	return pv != nil && sync.atomic_load(&pv.loaded)
+	return pv != nil && pv.loaded.load(.Acquire)
 }
 
 // Ctrl+K opens the generalized palette (empty query, showing all commands & sessions), NOT locked to "@" sessions.
@@ -299,17 +298,17 @@ the_interface_never_waits :: proc(t: ^testing.T) {
 a_host_of_the_list_shows_its_sessions :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
 	if !ok { return }
-	port := 20000 + (os.get_pid() + 7) % 20000
+	port := 20000 + (os.pid() + 7) % 20000
 	far := test_rex_start(t, port, "ardoise-rex-far")
 	defer test_rex_stop(far)
 	// (a session on the far server, made there by its own socket)
 	if c, why := rex.control_connect(far.sock, "setup", "0", {}, autostart = false); testing.expect(t, why == "", why) {
 		_, ec, em := rex.control_call_wait(c, "session.create", `{"label":"far-session","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`, allocator = context.temp_allocator)
-		testing.expectf(t, ec == "", "session.create: %s", fmt.value(em))
+		testing.expectf(t, ec == "", "session.create: {}", em)
 		rex.control_destroy(c)
 	}
 	session.wait_until(s, app, shell_ready, "the local shell")
-	testing.expect(t, host_add(app, fmt.printf_alloc(context.temp_allocator, "far 127.0.0.1:%d", fmt.value(port))), "the host is asked")
+	testing.expect(t, host_add(app, fmt.temp("far 127.0.0.1:{}", port)), "the host is asked")
 	Far :: proc(app: ^App) -> ^Host {
 		for h in hosts_shown(app.hosts) { if h.label == "far" { return h } }
 		return nil
@@ -350,8 +349,8 @@ the_shells_face_keeps_the_grid :: proc(t: ^testing.T) {
 		cell := font.text_width(&app.shared.fonts, face, 14, "M")
 		for text in ([]string{"i", " ", "l", "opencod", "Desktop  ", "m.,;:|"}) {
 			w := font.text_width(&app.shared.fonts, face, 14, text)
-			testing.expectf(t, abs(w - cell * f32(len(text))) < 0.5, "%q is %.2f wide, %d cells of %.2f",
-				fmt.value(text), fmt.value(w), fmt.value(len(text)), fmt.value(cell))
+			testing.expectf(t, abs(w - cell * f32(len(text))) < 0.5, "{:q} is {:.2f} wide, {} cells of {:.2f}",
+				text, w, len(text), cell)
 		}
 	}
 }
@@ -367,7 +366,7 @@ tabs_have_a_menu_and_close_on_a_middle_click :: proc(t: ^testing.T) {
 	first := shown_tab(app).id
 	session.key(s, .T, {.Ctrl, .Shift})
 	session.wait_until_with(s, app, two, "a second tab")
-	session.click(s, fmt.printf_alloc(context.temp_allocator, "tab%d", fmt.value(first)), .Right)
+	session.click(s, fmt.temp("tab{}", first), .Right)
 	session.wait_box(s, "mi_3_Close the other tabs")
 	session.click(s, "mi_3_Close the other tabs")
 	session.wait_until_with(s, app, one, "the other tab closed")
@@ -376,7 +375,7 @@ tabs_have_a_menu_and_close_on_a_middle_click :: proc(t: ^testing.T) {
 	session.wait_until_with(s, app, two, "a second tab again")
 	second: u32
 	for tab in shown_session(app).tabs { if tab.id != first { second = tab.id } }
-	session.click(s, fmt.printf_alloc(context.temp_allocator, "tab%d", fmt.value(second)), .Middle)
+	session.click(s, fmt.temp("tab{}", second), .Middle)
 	session.wait_until_with(s, app, one, "the middle click closed the tab")
 	testing.expect_value(t, shown_session(app).tabs[0].id, first)
 }
@@ -391,22 +390,22 @@ another_client_opens_a_url_here :: proc(t: ^testing.T) {
 	other, why := rex.control_connect(conn_endpoint(app.conn), "rex", "0", {}, autostart = false)
 	if !testing.expect(t, why == "", why) { return }
 	defer rex.control_destroy(other)
-	Answer :: struct { done: bool, code: string }
+	Answer :: struct { done: Atomic(bool), code: string }
 	heap := os.heap_allocator()
-	answer := memory.allocator_new(heap, Answer)
-	defer memory.allocator_free_ptr(heap, answer)
-	rex.control_call(other, "client.perform", fmt.printf_alloc(context.temp_allocator,
-		`{"client_id":%q,"action":"client.url.open","args":{"url":"https://example.com/sign-in"},"origin":"cli"}`,
-		fmt.value(app.conn.ctrl.client_id)),
+	answer, _ := memory.new(Answer, heap)
+	defer memory.free(answer, heap)
+	rex.control_call(other, "client.perform", fmt.temp(
+		`{{"client_id":{:q},"action":"client.url.open","args":{{"url":"https://example.com/sign-in"}},"origin":"cli"}}`,
+		app.conn.ctrl.client_id),
 		proc(user: rawptr, _res, ec, _em: string) {
 			a := (^Answer)(user)
 			a.code = ec != "" ? "failed" : "ok"
-			sync.atomic_store(&a.done, true)
+			a.done.store(true, .Release)
 		}, answer)
-	session.wait_until_with(s, answer, proc(s: ^session.Session, a: ^Answer) -> bool { return sync.atomic_load(&a.done) }, "the call's answer")
+	session.wait_until_with(s, answer, proc(s: ^session.Session, a: ^Answer) -> bool { return a.done.load(.Acquire) }, "the call's answer")
 	testing.expect_value(t, answer.code, "ok")
 	opened := false
-	for o in collections.array_alloc_slice(&app.opened) { if o == "Url:https://example.com/sign-in" { opened = true } }
+	for o in collections.to_slice(&app.opened) { if o == "Url:https://example.com/sign-in" { opened = true } }
 	testing.expect(t, opened, "the page opens")
 }
 
@@ -428,10 +427,10 @@ a_session_asked_offline_is_made_once :: proc(t: ^testing.T) {
 		res, _, _ := rex.control_call_wait(probe, "session.list", "{}", allocator = context.temp_allocator)
 		count = strings.count(res, "asked-offline")
 		if count > 0 { break }
-		thread.sleep_milliseconds(10)
+		thread.sleep(10 * time.Millisecond)
 	}
 	// (every retry answered: a second session, if any, is made by now)
-	for tries := 0; tries < 400 && conn_retries_pending(c) > 0; tries += 1 { thread.sleep_milliseconds(10) }
+	for tries := 0; tries < 400 && conn_retries_pending(c) > 0; tries += 1 { thread.sleep(10 * time.Millisecond) }
 	res, _, _ := rex.control_call_wait(probe, "session.list", "{}", allocator = context.temp_allocator)
 	testing.expect_value(t, strings.count(res, "asked-offline"), 1)
 }

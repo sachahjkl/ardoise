@@ -41,14 +41,14 @@ Stream :: struct {
 	nonce_prefix:    string,   // "\x1b_rex1;<nonce>;" (heap)
 	reconnect_token: [16]u8,
 	bytes_consumed:  u64,      // exact byte count of binary stream payloads processed (for RESUME)
-	stopping:        bool,     // (atomic)
+	stopping:        Atomic(bool),
 }
 
 // Decodes a 22-char unpadded base64url Rex ticket into 16 raw bytes.
 @(private)
 decode_ticket :: proc(b64url: string) -> (out: [16]u8, ok: bool) {
 	buf: [32]u8
-	written, err := base.base64url_decode_bytes(buf[:], transmute([]u8)b64url)
+	written, err := base.base64url_decode_into(buf[:], b64url)
 	if err != .None || len(written) != 16 { return {}, false }
 	copy(out[:], written)
 	return out, true
@@ -76,26 +76,26 @@ stream_open :: proc(endpoint, ticket_b64: string, hooks: Stream_Hooks) -> (st: ^
 	if wdata[0] == 0x82 {
 		reason := wdata[1]
 		ws_destroy(ws)
-		return nil, fmt.printf_alloc(context.temp_allocator, "Rex data handshake rejected (0x%02x)", fmt.value(int(reason)))
+		return nil, fmt.temp("Rex data handshake rejected (0x{:02x})", int(reason))
 	}
 	if wdata[0] != 0x81 || len(wdata) != 32 {
 		ws_destroy(ws)
 		return nil, "unexpected Rex data WELCOME"
 	}
 	heap := os.heap_allocator()
-	st = memory.allocator_new(heap, Stream)
+	st, _ = memory.new(Stream, heap)
 	st.ws = ws
 	st.hooks = hooks
 	copy(st.reconnect_token[:], wdata[1:17])
 	st.nonce = get_u64_le(wdata[24:32])
-	st.nonce_prefix = fmt.printf_alloc(heap, "\x1b_rex1;%d;", fmt.value(st.nonce))
+	st.nonce_prefix = fmt.to_string("\x1b_rex1;{};", st.nonce, allocator = heap)
 	st.reader = thread.create_and_start_with_poly_data(st, stream_reader, context)
 	return st, ""
 }
 
 stream_close :: proc(st: ^Stream) {
 	if st == nil { return }
-	sync.atomic_store(&st.stopping, true)
+	st.stopping.store(true, .Release)
 	ws_send_close(st.ws, 1000)
 	ws_close(st.ws)
 	if st.reader != nil {
@@ -104,56 +104,56 @@ stream_close :: proc(st: ^Stream) {
 	}
 	ws_destroy(st.ws)
 	heap := os.heap_allocator()
-	memory.allocator_free_slice(heap, transmute([]u8)st.nonce_prefix)
-	memory.allocator_free_ptr(heap, st)
+	memory.free(st.nonce_prefix, heap)
+	memory.free(st, heap)
 }
 
 @(private = "file")
 stream_reader :: proc(st: ^Stream) {
 	heap := os.heap_allocator()
 	scratch := memory.growing_arena_make(heap)
-	defer memory.growing_arena_destroy(&scratch)
-	context = Context{allocator = heap, temp_allocator = memory.growing_arena_allocator(&scratch)}
+	defer memory.destroy(&scratch)
+	context = Context{allocator = heap, temp_allocator = memory.allocator(&scratch)}
 
-	pending := collections.array_alloc_make(heap, u8, 8192)
-	defer collections.array_alloc_destroy(&pending)
+	pending := collections.array_make(u8, 8192, heap)
+	defer collections.destroy(&pending)
 	got_snapshot := false
 	prefix := transmute([]u8)st.nonce_prefix
 	apc_end := [2]u8{0x1b, '\\'}
 	clean := false
 	defer if st.hooks.closed != nil { st.hooks.closed(st.hooks.user, clean) }
 
-	for !sync.atomic_load(&st.stopping) {
+	for !st.stopping.load(.Acquire) {
 		op, chunk, ok := ws_recv(st.ws, context.temp_allocator)
 		if !ok {
-			clean = sync.atomic_load(&st.stopping)
+			clean = st.stopping.load(.Acquire)
 			return
 		}
 		if op != .Binary || len(chunk) == 0 {
-			memory.growing_arena_clear(&scratch)
+			memory.clear(&scratch)
 			continue
 		}
 		st.bytes_consumed += u64(len(chunk))
-		_ = collections.array_alloc_append_slice(&pending, chunk)
+		_ = collections.append_slice(&pending, chunk)
 
 		if !got_snapshot {
 			// Initial binary stream starts with Ghostty snapshot ("GHOSTSNP"...) terminated by the first rex1;<nonce>; APC.
-			idx := bytes_index(collections.array_alloc_slice(&pending), prefix)
+			idx := bytes_index(collections.to_slice(&pending), prefix)
 			if idx < 0 {
-				memory.growing_arena_clear(&scratch)
+				memory.clear(&scratch)
 				continue
 			}
 			// Wait for the APC terminator (ESC \)
 			st_end := bytes_index(pending.data[idx + len(prefix) : pending.count], apc_end[:])
 			if st_end < 0 {
-				memory.growing_arena_clear(&scratch)
+				memory.clear(&scratch)
 				continue
 			}
 			snap := pending.data[:idx]
 			apc_json := pending.data[idx + len(prefix) : idx + len(prefix) + st_end]
 			after := idx + len(prefix) + st_end + 2
 			cols, rows, cw, ch := 80, 24, 0, 0
-			if v, err := json.parse_value(context.temp_allocator, apc_json); err.kind == .None {
+			if v, err := json.parse(apc_json, allocator = context.temp_allocator); err.kind == .None {
 				if jstr(v, "type") == "resize" {
 					cols = int(jint(v, "cols", 80))
 					rows = int(jint(v, "rows", 24))
@@ -170,10 +170,10 @@ stream_reader :: proc(st: ^Stream) {
 
 		// Drain raw PTY output, intercepting any nonce-verified ESC _ rex1;<nonce>;<json> ESC \ control sequences.
 		for pending.count > 0 {
-			idx := bytes_index(collections.array_alloc_slice(&pending), prefix)
+			idx := bytes_index(collections.to_slice(&pending), prefix)
 			if idx < 0 {
 				// Keep a trailing tail that could be a partial prefix match (up to len(prefix) - 1 bytes).
-				keep := partial_prefix_tail(collections.array_alloc_slice(&pending), prefix)
+				keep := partial_prefix_tail(collections.to_slice(&pending), prefix)
 				emit := pending.count - keep
 				if emit > 0 && st.hooks.output != nil { st.hooks.output(st.hooks.user, pending.data[:emit]) }
 				if keep > 0 && emit > 0 { copy(pending.data[:keep], pending.data[emit : pending.count]) }
@@ -196,14 +196,14 @@ stream_reader :: proc(st: ^Stream) {
 			if rem > 0 { copy(pending.data[:rem], pending.data[after : pending.count]) }
 			pending.count = rem
 		}
-		memory.growing_arena_clear(&scratch)
+		memory.clear(&scratch)
 	}
 	clean = true
 }
 
 @(private = "file")
 handle_rex_apc :: proc(st: ^Stream, raw: []u8) {
-	v, err := json.parse_value(context.temp_allocator, raw)
+	v, err := json.parse(raw, allocator = context.temp_allocator)
 	if err.kind != .None { return }
 	switch jstr(v, "type") {
 	case "resize":

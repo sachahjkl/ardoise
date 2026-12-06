@@ -17,7 +17,7 @@ save :: proc(s: ^session.Session, name: string) {
 	session.advance(s, 600)
 	session.save_png(s, name)
 	from := session.out_path(s, name)
-	_ = os.copy_file_paths(fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(SHOTS), fmt.value(name)), from)
+	_ = os.copy_file(from, fmt.temp("{}/{}", SHOTS, name))
 }
 
 // What the shots' shells print: colours, styles, a link, a tree of commits; a build's progress in the other pane.
@@ -27,7 +27,7 @@ DEMO_RIGHT :: `printf '\033]9;4;1;62\007\033]7501;state=working:id=build:app=mak
 @(test)
 shots :: proc(t: ^testing.T) {
 	#if SHOTS == "" { return }
-	_ = os.make_directory_all_err(SHOTS)
+	_ = os.make_directory_all(SHOTS)
 	for light in ([]bool{false, true}) {
 		prefs := light ? []string{"--pref", "appearance.mode=light"} : nil
 		s, app := start(t, {1280, 760}, prefs)

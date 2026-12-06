@@ -9,8 +9,8 @@ fmt :: #import "std:format"
 every_preference_is_documented :: proc(t: ^testing.T) {
 	doc :: #load("../docs/configuration.md", string)
 	for d in PREF_DEFS {
-		testing.expectf(t, strings.contains(doc, fmt.printf_alloc(context.temp_allocator, "| `%s` |", fmt.value(d.name))),
-			"docs/configuration.md has no line for %s", fmt.value(d.name))
+		testing.expectf(t, strings.contains(doc, fmt.temp("| `{}` |", d.name)),
+			"docs/configuration.md has no line for {}", d.name)
 	}
 }
 
@@ -19,6 +19,6 @@ every_preference_is_documented :: proc(t: ^testing.T) {
 every_action_is_defined :: proc(t: ^testing.T) {
 	actions_init()
 	for a in Action {
-		testing.expectf(t, ACTIONS[a].id != "", "ACTIONS[%d] has no id", fmt.value(int(a)))
+		testing.expectf(t, ACTIONS[a].id != "", "ACTIONS[{}] has no id", int(a))
 	}
 }

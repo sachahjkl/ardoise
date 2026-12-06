@@ -45,7 +45,7 @@ TERMINAL_PALETTE_LIGHT := [16]u32{
 
 themes :: proc() -> []ui.Theme_Def {
 	if len(themes_cache) == 0 {
-		themes_cache = memory.allocator_make_slice(os.heap_allocator(), ui.Theme_Def, len(ui.THEMES) + 2)
+		themes_cache, _ = memory.make_slice(ui.Theme_Def, len(ui.THEMES) + 2, os.heap_allocator())
 		themes_cache[0] = THEME_TERMINAL
 		themes_cache[1] = THEME_ARDOISE
 		copy(themes_cache[2:], ui.THEMES[:])
@@ -101,26 +101,26 @@ term_colors :: proc(shown: ^ui.Theme_Shown) -> (t: Term_Colors) {
 
 // The theme.set request's parameters.
 term_colors_json :: proc(t: ^Term_Colors) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
-	fmt.printf_builder(&b, `{"background":%d,"foreground":%d,"cursor":%d,"dark":%v,"palette":[`,
-		fmt.value(t.background), fmt.value(t.foreground), fmt.value(t.cursor), fmt.value(t.dark))
+	b := strings.builder_make(allocator = context.temp_allocator)
+	_, _ = fmt.write(&b, `{{"background":{},"foreground":{},"cursor":{},"dark":{},"palette":[`,
+		t.background, t.foreground, t.cursor, t.dark)
 	for x, i in t.palette {
-		if i > 0 { strings.allocator_builder_append_byte(&b, ',') }
-		fmt.printf_builder(&b, "%d", fmt.value(x))
+		if i > 0 { _ = strings.builder_write_byte(&b, ',') }
+		_, _ = fmt.write(&b, "{}", x)
 	}
-	strings.allocator_builder_append_string(&b, "]}")
-	return strings.allocator_builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "]}")
+	return strings.to_string(&b)
 }
 
 // Rex com.superlogical.terminal.set_theme args JSON: hex strings ("#RRGGBB") + scheme.
 term_colors_rex_json :: proc(c: ^Term_Colors) -> string {
-	b := strings.allocator_builder_make(context.temp_allocator)
-	fmt.printf_builder(&b, `{"foreground":"#%06x","background":"#%06x","cursor":"#%06x","scheme":"%s","palette":[`,
-		fmt.value(c.foreground), fmt.value(c.background), fmt.value(c.cursor), fmt.value(c.dark ? "dark" : "light"))
+	b := strings.builder_make(allocator = context.temp_allocator)
+	_, _ = fmt.write(&b, `{{"foreground":"#{:06x}","background":"#{:06x}","cursor":"#{:06x}","scheme":"{}","palette":[`,
+		c.foreground, c.background, c.cursor, c.dark ? "dark" : "light")
 	for p, i in c.palette {
-		if i > 0 { strings.allocator_builder_append_byte(&b, ',') }
-		fmt.printf_builder(&b, `"%d=%06x"`, fmt.value(i), fmt.value(p))
+		if i > 0 { _ = strings.builder_write_byte(&b, ',') }
+		_, _ = fmt.write(&b, `"{}={:06x}"`, i, p)
 	}
-	strings.allocator_builder_append_string(&b, "]}")
-	return strings.allocator_builder_to_string(&b)
+	_, _ = strings.builder_write_string(&b, "]}")
+	return strings.to_string(&b)
 }

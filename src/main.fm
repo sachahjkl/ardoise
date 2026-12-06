@@ -22,7 +22,8 @@ VT_COMMIT   :: "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec"
 
 main :: proc() {
 	trace_mark(.Process)
-	cli.exit(run(os.args[1:]))
+	args, _ := os.command_line_arguments(context.temp_allocator)
+	cli.exit(run(len(args) > 1 ? args[1:] : nil))
 }
 
 USAGE :: `ardoise: a native terminal client for Rex
@@ -37,22 +38,21 @@ USAGE :: `ardoise: a native terminal client for Rex
 
 run :: proc(given: []string) -> cli.Exit {
 	cmd, given_args := setup.command_of(given)
-	args := collections.array_alloc_slice(&given_args)
+	args := collections.to_slice(&given_args)
 	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
 	setup_asked := cmd == .Setup
 	if len(args) > 0 {
 		switch args[0] {
 		case "version", "--version":
-			line := fmt.printf_alloc(context.temp_allocator, "%s %s\n", fmt.value(APP_NAME), fmt.value(APP_VERSION))
-			_ = os.write_standard_output(line)
+			fmt.println("{} {}", APP_NAME, APP_VERSION)
 			return .Done
 		case "help", "-h", "--help":
-			_ = os.write_standard_output(USAGE)
+			fmt.print("{}", USAGE)
 			return .Done
 		}
 	}
 	remote := ""
-	prefs := collections.array_alloc_make(context.temp_allocator, string, 0)
+	prefs := collections.array_make(string, 0, context.temp_allocator)
 	for i := 0; i < len(args); i += 1 {
 		a := args[i]
 		switch {
@@ -63,12 +63,12 @@ run :: proc(given: []string) -> cli.Exit {
 			remote = args[i]
 		case a == "--pref" && i + 1 < len(args):
 			i += 1
-			collections.array_alloc_append(&prefs, "--pref")
-			collections.array_alloc_append(&prefs, args[i])
+			_ = collections.append(&prefs, "--pref")
+			_ = collections.append(&prefs, args[i])
 		case strings.has_prefix(a, "--pref="):
-			collections.array_alloc_append(&prefs, a)
+			_ = collections.append(&prefs, a)
 		case:
-			_ = os.write_standard_error(USAGE)
+			fmt.eprint("{}", USAGE)
 			return .Usage
 		}
 	}
@@ -95,11 +95,11 @@ run :: proc(given: []string) -> cli.Exit {
 	context = ctx
 	defer host.program_end(&p)
 
-	app := app_open({conn = conn, pref_args = collections.array_alloc_slice(&prefs), last_crash = p.last_crash})
+	app := app_open({conn = conn, pref_args = collections.to_slice(&prefs), last_crash = p.last_crash})
 	if app == nil {
 		if outcome == .First { instance.owner_stop(&owner) }
 		conn_stop(conn)
-		_ = os.write_standard_error("ardoise: no window could be opened\n")
+		fmt.eprintln("ardoise: no window could be opened")
 		return .Failed
 	}
 	trace_mark(.Window)

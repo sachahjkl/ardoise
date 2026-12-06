@@ -80,8 +80,8 @@ commands :: proc() -> []toolbox.Command {
 	b := toolbox.build_commands(build_options())
 	r := release.commands({project = p, dist = "build/dist", files = RELEASE_FILES[:], check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = ardoise_update.PRODUCT})
 	l := toolbox.licence_commands(LICENCE_TOOL)
-	list := collections.array_alloc_make(context.temp_allocator, toolbox.Command, 16)
-	collections.array_alloc_append_slice(&list, []toolbox.Command{
+	list := collections.array_make(toolbox.Command, 16, context.temp_allocator)
+	_ = collections.append_slice(&list, []toolbox.Command{
 		b[0], b[1], b[2],
 		toolbox.Command{name = "vt", usage = "[--check] [--headers folder]: src/vt/vt_gen.fm, all of libghostty-vt's C API, from its headers", run = run_vt},
 		toolbox.Command{name = "shots", usage = "[--out folder]: the pictures of the README and the site, the program's own frames, headless", run = run_shots},
@@ -95,7 +95,7 @@ commands :: proc() -> []toolbox.Command {
 		site_command(),
 		l[0], l[1],
 	})
-	return collections.array_alloc_slice(&list)
+	return collections.to_slice(&list)
 }
 
 main :: proc() {

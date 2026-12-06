@@ -20,7 +20,7 @@ png_decode :: proc "c" (userdata: rawptr, allocator: ^Allocator, data: [^]u8, da
 	_ = userdata
 	context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
 	rgba, w, h, ok := png.decode(data[:data_len], context.allocator)
-	defer if rgba != nil { memory.allocator_free_slice(context.allocator, rgba) }
+	defer if rgba != nil { memory.free(rgba, context.allocator) }
 	if !ok || w <= 0 || h <= 0 { return false }
 	n := uint(w * h * 4)
 	buf := alloc(allocator, n)

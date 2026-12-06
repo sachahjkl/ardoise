@@ -5,7 +5,6 @@
 // model and its connection's state, read atomically.
 
 fmt :: #import "std:format"
-#import "std:sync"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 #import "trame:ui"
@@ -44,7 +43,7 @@ sidebar_build :: proc(app: ^App, em: f32) {
 // A host: its state as its icon, its address and what went wrong in its tip. A click makes a session there.
 @(private = "file")
 host_row :: proc(app: ^App, h: ^Host) {
-	state := h.conn != nil ? sync.atomic_load(&h.conn.state) : Conn_State.Lost
+	state := h.conn != nil ? h.conn.state.load(.Acquire) : Conn_State.Lost
 	icon := h == app.hosts.local ? lucide.LAPTOP : lucide.SERVER
 	tip: string
 	switch state {
@@ -53,8 +52,8 @@ host_row :: proc(app: ^App, h: ^Host) {
 	case .Lost:       icon, tip = lucide.SERVER_OFF, conn_why(h.conn, i18n.tr("Not reachable: trying again"))
 	case .Refused:    icon, tip = lucide.SERVER_CRASH, conn_why(h.conn, i18n.tr("Refused"))
 	}
-	if len(h.endpoints) > 0 { tip = fmt.printf_alloc(context.temp_allocator, "%s · %s", fmt.value(h.endpoints[0]), fmt.value(tip)) }
-	sig := ui.button(fmt.printf_alloc(context.temp_allocator, "###host_%p", fmt.value(h)), text = h.label, icon = icon,
+	if len(h.endpoints) > 0 { tip = fmt.temp("{} · {}", h.endpoints[0], tip) }
+	sig := ui.button(fmt.temp("###host_{:x}", uintptr(h)), text = h.label, icon = icon,
 		o = {face = .Ghost, left = true, width = ui.fill(), tip = tip, icon_font = ui.lucide_icons(), lit = app.menu_host == h && ui.menu_is_open(HOST_MENU)})
 	if sig.clicked && state == .Ready { host_new_session(app, h) }
 	if sig.right_clicked {
@@ -70,7 +69,7 @@ session_row :: proc(app: ^App, h: ^Host, s: ^Session_M, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOOL_EM))})
 	if ui.row(.Center) {
 		ui.space(ui.SPACE_4)
-		sig := ui.button(fmt.printf_alloc(context.temp_allocator, "###sess_%p_%d", fmt.value(h), fmt.value(s.id)), text = s.name, icon = lucide.LAYERS_2,
+		sig := ui.button(fmt.temp("###sess_{:x}_{}", uintptr(h), s.id), text = s.name, icon = lucide.LAYERS_2,
 			o = {face = .Row, left = true, width = ui.fill(), selected = shown, icon_font = ui.lucide_icons()})
 		if sig.clicked { host_show(app, h, s.id) }
 		// (its menu acts on the session shown: it is shown first)
@@ -85,7 +84,7 @@ session_row :: proc(app: ^App, h: ^Host, s: ^Session_M, em: f32) {
 host_menu_build :: proc(app: ^App, em: f32) {
 	if ui.menu(HOST_MENU, em * MENU_WIDTH_EM) {
 		h := app.menu_host
-		ready := h != nil && h.conn != nil && sync.atomic_load(&h.conn.state) == .Ready
+		ready := h != nil && h.conn != nil && h.conn.state.load(.Acquire) == .Ready
 		if ui.menu_item(i18n.tr("New session here"), "", disabled = !ready, icon = lucide.FOLDER_PLUS).clicked { host_new_session(app, h) }
 		if h != nil && h != app.hosts.local {
 			ui.menu_separator()

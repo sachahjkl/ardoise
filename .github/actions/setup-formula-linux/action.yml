@@ -16,13 +16,13 @@ runs:
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/formula-dist
-        key: formula-linux-x64-bookworm-5b567ecec213f4582a1eaebfd552761418c60bf8
+        key: formula-linux-x64-bookworm-79e228473a47acbecb8d0288d69f8728541feb7d
 
     - name: Bootstrap Formula from pinned commit (on cache miss)
       if: steps.cache-formula.outputs.cache-hit != 'true'
       shell: bash
       env:
-        FORMULA_REV: 5b567ecec213f4582a1eaebfd552761418c60bf8
+        FORMULA_REV: 79e228473a47acbecb8d0288d69f8728541feb7d
       run: |
         set -euo pipefail
         tarball="$RUNNER_TEMP/formula-$FORMULA_REV.tar.gz"
@@ -36,7 +36,9 @@ runs:
         src="$src_root/formula-$FORMULA_REV"
         cd "$src"
         mkdir -p build/stage0 build/stage1
-        clang -std=c11 -fno-builtin -Wall -Wextra -Werror -Ibootstrap -O2 bootstrap/formula.c -o build/stage0/formula -lm -lpthread
+        clang -std=c11 -ffreestanding -fno-builtin -nostdinc -fno-stack-protector -fno-pic -fno-pie -Wall -Wextra -Werror -O2 -Ibootstrap -c -o build/stage0/formula.o bootstrap/formula.c
+        clang -c -o build/stage0/system_linux.o bootstrap/system_linux.s
+        ld.lld -static -nostdlib -e _start -o build/stage0/formula build/stage0/formula.o build/stage0/system_linux.o
         ./build/stage0/formula --define TARGET_OS=Linux --out build/stage1 build src/build.fm
         FORMULA_ROOT="$src" ./build/stage1/stage1 build --release src/driver -o "$dist/bin/formula"
         cp -r library "$dist/share/formula/library"

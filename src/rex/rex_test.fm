@@ -29,7 +29,7 @@ rex_protocol_helpers :: proc(t: ^testing.T) {
 @(test)
 rex_event_envelope_unwraps_server_and_session_events :: proc(t: ^testing.T) {
 	srv_raw := `{"type":"event","seq":1,"payload":{"type":"session_created","payload":{"session":{"session_id":"session:1","label":"work"}}}}`
-	v1, err1 := json.parse_value(context.temp_allocator, transmute([]u8)srv_raw)
+	v1, err1 := json.parse(srv_raw, allocator = context.temp_allocator)
 	testing.expect(t, err1.kind == .None)
 	name1, sid1, pl1 := parse_event_envelope(v1)
 	testing.expect_value(t, name1, "session_created")
@@ -37,7 +37,7 @@ rex_event_envelope_unwraps_server_and_session_events :: proc(t: ^testing.T) {
 	testing.expect_value(t, jstr(jfield(pl1, "session"), "session_id"), "session:1")
 
 	ses_raw := `{"type":"event","seq":2,"payload":{"type":"session_event","payload":{"session_id":"session:42","event":{"type":"session_view_changed","payload":{"revision":7}}}}}`
-	v2, err2 := json.parse_value(context.temp_allocator, transmute([]u8)ses_raw)
+	v2, err2 := json.parse(ses_raw, allocator = context.temp_allocator)
 	testing.expect(t, err2.kind == .None)
 	name2, sid2, pl2 := parse_event_envelope(v2)
 	testing.expect_value(t, name2, "session_view_changed")

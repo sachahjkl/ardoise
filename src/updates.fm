@@ -7,7 +7,6 @@
 // Windows): a build, or a copy run where it was unpacked, is updated when the settings' Check now asks. A copy from the
 // Nix store is left to Nix (the Updater says so).
 
-fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -28,7 +27,7 @@ app_updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates)
 	if changed {
 		host.host_settle(&app.main)
-		if words, _ := update.notice(st); words != "" { say(app, "%s", fmt.value(words)) }
+		if words, _ := update.notice(st); words != "" { say(app, "{}", words) }
 	}
 }
 
@@ -36,7 +35,7 @@ app_updates_follow :: proc(app: ^App) {
 // start: the new program is in its place.
 app_restart :: proc(app: ^App) {
 	alloc := os.heap_allocator()   // (app_close frees it)
-	memory.allocator_free_string(alloc, app.launch_after)
-	app.launch_after = strings.clone_or_empty(alloc, app.exe)
+	memory.free(app.launch_after, alloc)
+	app.launch_after, _ = strings.clone(app.exe, alloc)
 	app.quit = true
 }

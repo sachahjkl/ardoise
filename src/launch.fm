@@ -44,10 +44,12 @@ LAUNCH_KIND_NAMES := [Launch_Kind]string{
 launch :: proc(app: ^App, kind: Launch_Kind, path: string, id: string = "") {
 	alloc := os.heap_allocator()
 	if app.headless {
-		collections.array_alloc_append(&app.opened, fmt.printf_alloc(alloc, "%s:%s", fmt.value(LAUNCH_KIND_NAMES[kind]), fmt.value(path)))
+		_ = collections.append(&app.opened, fmt.to_string("{}:{}", LAUNCH_KIND_NAMES[kind], path, allocator = alloc))
 	}
-	l := memory.allocator_new(alloc, Launch)
-	l^ = {app = app, kind = kind, path = strings.clone_or_empty(alloc, path), id = strings.clone_or_empty(alloc, id), headless = app.headless}
+	l, _ := memory.new(Launch, alloc)
+	path_copy, _ := strings.clone(path, alloc)
+	id_copy, _ := strings.clone(id, alloc)
+	l^ = {app = app, kind = kind, path = path_copy, id = id_copy, headless = app.headless}
 	if !tasks.add(&app.pool, launch_run, l) { launch_free(l) }
 }
 
@@ -72,8 +74,8 @@ launch_failed :: proc(data: rawptr, _: u64) {
 	defer launch_free(l)
 	app := l.app
 	switch l.kind {
-	case .Url:        say(app, i18n.tr("Nothing opens %s"), fmt.value(l.path))
-	case .Folder:     say(app, i18n.tr("No file manager opens %s"), fmt.value(l.path))
+	case .Url:        say(app, i18n.tr("Nothing opens {}"), l.path)
+	case .Folder:     say(app, i18n.tr("No file manager opens {}"), l.path)
 	case .New_Window: say(app, i18n.tr("No window could be started"))
 	case .Notify:
 	}
@@ -83,7 +85,7 @@ launch_failed :: proc(data: rawptr, _: u64) {
 @(private = "file")
 launch_free :: proc(l: ^Launch) {
 	alloc := os.heap_allocator()
-	memory.allocator_free_string(alloc, l.path)
-	memory.allocator_free_string(alloc, l.id)
-	memory.allocator_free_ptr(alloc, l)
+	memory.free(l.path, alloc)
+	memory.free(l.id, alloc)
+	memory.free(l, alloc)
 }

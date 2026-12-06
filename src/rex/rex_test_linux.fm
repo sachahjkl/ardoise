@@ -18,40 +18,40 @@ process :: #import "trame:process"
 // when rex is not installed (a CI runner); a rex that is there and does not answer fails the test.
 @(private = "file")
 own_server :: proc(t: ^testing.T, tcp_port: int = 0) -> (sock, dir: string, child: os.Process, ok: bool) {
-	tmp := os.get_env(context.temp_allocator, "TMPDIR")
-	dir = fmt.printf_alloc(context.temp_allocator, "%s/ardoise-rex-test-%d-%d", fmt.value(tmp != "" ? tmp : "/tmp"), fmt.value(os.get_pid()), fmt.value(tcp_port))
+	tmp := os.get_env("TMPDIR", context.temp_allocator)
+	dir = fmt.temp("{}/ardoise-rex-test-{}-{}", tmp != "" ? tmp : "/tmp", os.pid(), tcp_port)
 	_ = fsx.remove_tree(dir)
-	if os.make_directory_all_err(dir) != .None { return }
-	sock = fmt.printf_alloc(context.temp_allocator, "%s/rex.sock", fmt.value(dir))
-	env := collections.array_alloc_make(context.temp_allocator, string, 64)
+	if os.make_directory_all(dir) != .None { return }
+	sock = fmt.temp("{}/rex.sock", dir)
+	env := collections.array_make(string, 64, context.temp_allocator)
 	all, _ := os.environ_list(context.temp_allocator)
 	for kv in all {
 		if strings.has_prefix(kv, "HOME=") || strings.has_prefix(kv, "XDG_CONFIG_HOME=") || strings.has_prefix(kv, "SHELL=") || strings.has_prefix(kv, "REX_") { continue }
-		_ = collections.array_alloc_append(&env, kv)
+		_ = collections.append(&env, kv)
 	}
-	_ = collections.array_alloc_append_slice(&env, []string{
-		fmt.printf_alloc(context.temp_allocator, "HOME=%s", fmt.value(dir)),
-		fmt.printf_alloc(context.temp_allocator, "XDG_CONFIG_HOME=%s/config", fmt.value(dir)),
+	_ = collections.append_slice(&env, []string{
+		fmt.temp("HOME={}", dir),
+		fmt.temp("XDG_CONFIG_HOME={}/config", dir),
 		"SHELL=/bin/sh",
 	})
-	command := collections.array_alloc_make(context.temp_allocator, string, 16)
-	_ = collections.array_alloc_append_slice(&command, []string{
-		"rex", "server", "run", "--listen", fmt.printf_alloc(context.temp_allocator, "unix://%s", fmt.value(sock)), "--state-dir", dir,
-		"--config", fmt.printf_alloc(context.temp_allocator, "%s/init.lua", fmt.value(dir)), "--restore=false",
+	command := collections.array_make(string, 16, context.temp_allocator)
+	_ = collections.append_slice(&command, []string{
+		"rex", "server", "run", "--listen", fmt.temp("unix://{}", sock), "--state-dir", dir,
+		"--config", fmt.temp("{}/init.lua", dir), "--restore=false",
 	})
 	if tcp_port != 0 {
-		_ = collections.array_alloc_append_slice(&command, []string{"--extra-listen", fmt.printf_alloc(context.temp_allocator, "http://127.0.0.1:%d", fmt.value(tcp_port)), "--allow-anonymous"})
+		_ = collections.append_slice(&command, []string{"--extra-listen", fmt.temp("http://127.0.0.1:{}", tcp_port), "--allow-anonymous"})
 	}
-	p, err := process.start({command = collections.array_alloc_slice(&command), env = collections.array_alloc_slice(&env)})
+	p, err := process.start({command = collections.to_slice(&command), env = collections.to_slice(&env)})
 	if err != .None { return }
 	child = p
-	began := os.tick_now()
-	for os.tick_since(began) < 8 * time.Second {
-		if os.path_exists(sock) { ok = true; return }
-		thread.sleep_milliseconds(15)
+	began := time.monotonic_now()
+	for time.monotonic_since(began) < 8 * time.Second {
+		if os.exists(sock) { ok = true; return }
+		thread.sleep(15 * time.Millisecond)
 	}
-	_ = os.process_kill(child)
-	_, _ = os.process_wait(child)
+	_ = os.process_kill(&child)
+	_, _ = os.process_wait(&child)
 	testing.fail_now(t, "rex is installed but its test server did not start")
 	return
 }
@@ -62,8 +62,8 @@ live_rex_session_and_terminal_stream :: proc(t: ^testing.T) {
 	sock, dir, child, has := own_server(t)
 	if !has { return }
 	defer {
-		_ = os.process_kill(child)
-		_, _ = os.process_wait(child)
+		_ = os.process_kill(&child)
+		_, _ = os.process_wait(&child)
 		_ = fsx.remove_tree(dir)
 	}
 	session_and_stream(t, sock)
@@ -72,20 +72,20 @@ live_rex_session_and_terminal_stream :: proc(t: ^testing.T) {
 // The same over TCP (a host on the network: host:port is ws://, through trame:http).
 @(test)
 live_rex_over_tcp :: proc(t: ^testing.T) {
-	port := 20000 + os.get_pid() % 20000
+	port := 20000 + os.pid() % 20000
 	_, dir, child, has := own_server(t, port)
 	if !has { return }
 	defer {
-		_ = os.process_kill(child)
-		_, _ = os.process_wait(child)
+		_ = os.process_kill(&child)
+		_, _ = os.process_wait(&child)
 		_ = fsx.remove_tree(dir)
 	}
-	endpoint := fmt.printf_alloc(context.temp_allocator, "127.0.0.1:%d", fmt.value(port))
+	endpoint := fmt.temp("127.0.0.1:{}", port)
 	// (the TCP listener comes up beside the socket: a few tries)
-	began := os.tick_now()
-	for os.tick_since(began) < 5 * time.Second {
+	began := time.monotonic_now()
+	for time.monotonic_since(began) < 5 * time.Second {
 		if c, why := control_connect(endpoint, "probe", "0", {}, autostart = false); why == "" { control_destroy(c); break }
-		thread.sleep_milliseconds(20)
+		thread.sleep(20 * time.Millisecond)
 	}
 	session_and_stream(t, endpoint)
 }
@@ -93,34 +93,34 @@ live_rex_over_tcp :: proc(t: ^testing.T) {
 @(private = "file")
 session_and_stream :: proc(t: ^testing.T, sock: string) {
 	c, why := control_connect(sock, "ardoise-test", "0.2.0", {}, autostart = false)
-	if !testing.expectf(t, why == "", "control_connect failed: %s", fmt.value(why)) { return }
+	if !testing.expectf(t, why == "", "control_connect failed: {}", why) { return }
 	defer control_destroy(c)
 
 	// 1. Create a temporary session with one shell block
 	res, ec, em := control_call_wait(c, "session.create", `{"label":"ardoise-unit-test","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`, allocator = context.temp_allocator)
-	if !testing.expectf(t, ec == "", "session.create failed: %s (%s)", fmt.value(ec), fmt.value(em)) { return }
-	cv, cerr := json.parse_value(context.temp_allocator, transmute([]u8)res)
+	if !testing.expectf(t, ec == "", "session.create failed: {} ({})", ec, em) { return }
+	cv, cerr := json.parse(res, allocator = context.temp_allocator)
 	if !testing.expect(t, cerr.kind == .None, "parse create response") { return }
-	sid := strings.clone_or_empty(context.temp_allocator, jstr(cv, "session_id"))
-	defer { _, _, _ = control_call_wait(c, "session.destroy", fmt.printf_alloc(context.temp_allocator, `{"session_id":%s}`, fmt.value(json_quote(sid))), allocator = context.temp_allocator) }
+	sid, _ := strings.clone(jstr(cv, "session_id"), context.temp_allocator)
+	defer { _, _, _ = control_call_wait(c, "session.destroy", fmt.temp(`{{"session_id":{}}}`, json_quote(sid)), allocator = context.temp_allocator) }
 
-	wins, _ := jfield(cv, "initial_windows").(json.Array)
-	if !testing.expect(t, wins.count == 1, "one initial window") { return }
-	bids, _ := jfield(wins.data[0], "block_ids").(json.Array)
-	if !testing.expect(t, bids.count == 1, "one initial block") { return }
-	bid := strings.clone_or_empty(context.temp_allocator, bids.data[0].(json.String))
+	wins, _ := json.as_array(jfield(cv, "initial_windows"))
+	if !testing.expect(t, len(wins) == 1, "one initial window") { return }
+	bids, _ := json.as_array(jfield(wins[0], "block_ids"))
+	if !testing.expect(t, len(bids) == 1, "one initial block") { return }
+	bid, _ := strings.clone(bids[0].(json.String), context.temp_allocator)
 
 	// 2. Attach + rename the session + request terminal data ticket
-	_, aec, aem := control_call_wait(c, "session.attach", fmt.printf_alloc(context.temp_allocator, `{"session_id":%s}`, fmt.value(json_quote(sid))), allocator = context.temp_allocator)
-	if !testing.expectf(t, aec == "", "session.attach failed: %s (%s)", fmt.value(aec), fmt.value(aem)) { return }
+	_, aec, aem := control_call_wait(c, "session.attach", fmt.temp(`{{"session_id":{}}}`, json_quote(sid)), allocator = context.temp_allocator)
+	if !testing.expectf(t, aec == "", "session.attach failed: {} ({})", aec, aem) { return }
 
-	_, rec, rem := control_call_wait(c, "session.set_label", fmt.printf_alloc(context.temp_allocator, `{"session_id":%s,"label":"ardoise-renamed"}`, fmt.value(json_quote(sid))), allocator = context.temp_allocator)
-	testing.expectf(t, rec == "", "session.set_label failed: %s (%s)", fmt.value(rec), fmt.value(rem))
+	_, rec, rem := control_call_wait(c, "session.set_label", fmt.temp(`{{"session_id":{},"label":"ardoise-renamed"}}`, json_quote(sid)), allocator = context.temp_allocator)
+	testing.expectf(t, rec == "", "session.set_label failed: {} ({})", rec, rem)
 
-	dres, dec, dem := control_call_wait(c, "data.connect", fmt.printf_alloc(context.temp_allocator, `{"session_id":%s,"block_id":%s,"data_ref_id":"terminal","subprotocol":"rex.data.terminal.v1"}`, fmt.value(json_quote(sid)), fmt.value(json_quote(bid))), allocator = context.temp_allocator)
-	if !testing.expectf(t, dec == "", "data.connect failed: %s (%s)", fmt.value(dec), fmt.value(dem)) { return }
-	dv, _ := json.parse_value(context.temp_allocator, transmute([]u8)dres)
-	ticket := strings.clone_or_empty(context.temp_allocator, jstr(dv, "ticket"))
+	dres, dec, dem := control_call_wait(c, "data.connect", fmt.temp(`{{"session_id":{},"block_id":{},"data_ref_id":"terminal","subprotocol":"rex.data.terminal.v1"}}`, json_quote(sid), json_quote(bid)), allocator = context.temp_allocator)
+	if !testing.expectf(t, dec == "", "data.connect failed: {} ({})", dec, dem) { return }
+	dv, _ := json.parse(dres, allocator = context.temp_allocator)
+	ticket, _ := strings.clone(jstr(dv, "ticket"), context.temp_allocator)
 
 	// 4. Open rex.data.terminal.v1 stream, receive GHOSTSNP snapshot + initial resize, then write a command and observe echo
 	Sink :: struct {
@@ -131,9 +131,9 @@ session_and_stream :: proc(t: ^testing.T, sock: string) {
 		out:      collections.Array(u8),
 	}
 	heap := os.heap_allocator()
-	sink := memory.allocator_new(heap, Sink)
-	sink.out = collections.array_alloc_make(heap, u8, 256)
-	defer { collections.array_alloc_destroy(&sink.out); memory.allocator_free_ptr(heap, sink) }
+	sink, _ := memory.new(Sink, heap)
+	sink.out = collections.array_make(u8, 256, heap)
+	defer { collections.destroy(&sink.out); memory.free(sink, heap) }
 
 	st, swhy := stream_open(sock, ticket, {
 		user = sink,
@@ -149,37 +149,37 @@ session_and_stream :: proc(t: ^testing.T, sock: string) {
 		output = proc(u: rawptr, data: []u8) {
 			sk := (^Sink)(u)
 			sync.mutex_lock(&sk.lock)
-			_ = collections.array_alloc_append_slice(&sk.out, data)
+			_ = collections.append_slice(&sk.out, data)
 			sync.mutex_unlock(&sk.lock)
 		},
 	})
-	if !testing.expectf(t, swhy == "", "stream_open failed: %s", fmt.value(swhy)) { return }
+	if !testing.expectf(t, swhy == "", "stream_open failed: {}", swhy) { return }
 	defer stream_close(st)
 
-	began := os.tick_now()
-	for os.tick_since(began) < 5 * time.Second {
+	began := time.monotonic_now()
+	for time.monotonic_since(began) < 5 * time.Second {
 		sync.mutex_lock(&sink.lock)
 		ok := sink.got_snap
 		sync.mutex_unlock(&sink.lock)
 		if ok { break }
-		thread.sleep_milliseconds(5)
+		thread.sleep(5 * time.Millisecond)
 	}
 	testing.expect(t, sink.got_snap, "received initial GHOSTSNP snapshot")
 	testing.expect_value(t, string(sink.snap_hdr[:]), "GHOSTSNP")
 	testing.expect(t, sink.cols > 0, "received initial resize cols")
 
 	// Write echo command through Rex control API
-	_, wec, wem := control_call_wait(c, "com.superlogical.terminal.write", fmt.printf_alloc(context.temp_allocator, `{"session_id":%s,"block_id":%s,"args":{"data":"echo REX_OK_42\n"}}`, fmt.value(json_quote(sid)), fmt.value(json_quote(bid))), allocator = context.temp_allocator)
-	testing.expectf(t, wec == "", "terminal.write failed: %s (%s)", fmt.value(wec), fmt.value(wem))
+	_, wec, wem := control_call_wait(c, "com.superlogical.terminal.write", fmt.temp(`{{"session_id":{},"block_id":{},"args":{{"data":"echo REX_OK_42\n"}}}}`, json_quote(sid), json_quote(bid)), allocator = context.temp_allocator)
+	testing.expectf(t, wec == "", "terminal.write failed: {} ({})", wec, wem)
 
 	got_echo := false
-	began = os.tick_now()
-	for os.tick_since(began) < 5 * time.Second {
+	began = time.monotonic_now()
+	for time.monotonic_since(began) < 5 * time.Second {
 		sync.mutex_lock(&sink.lock)
-		got_echo = strings.contains(string(collections.array_alloc_slice(&sink.out)), "REX_OK_42")
+		got_echo = strings.contains(string(collections.to_slice(&sink.out)), "REX_OK_42")
 		sync.mutex_unlock(&sink.lock)
 		if got_echo { break }
-		thread.sleep_milliseconds(10)
+		thread.sleep(10 * time.Millisecond)
 	}
 	testing.expect(t, got_echo, "received echoed output over rex.data.terminal.v1")
 }

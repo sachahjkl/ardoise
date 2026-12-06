@@ -5,7 +5,6 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 win :: #import "std:sys/windows"
 
 kernel32 :: #foreign "system:Kernel32.lib"
@@ -24,18 +23,18 @@ Pipe_Transport :: struct {
 	h:        win.HANDLE,
 	read_ev:  win.HANDLE,
 	write_ev: win.HANDLE,
-	closed:   bool,
+	closed:   Atomic(bool),
 }
 
 @(private = "file")
 pipe_transport :: proc(h: win.HANDLE) -> ^Transport {
-	t := memory.allocator_new(os.heap_allocator(), Pipe_Transport)
+	t, _ := memory.new(Pipe_Transport, os.heap_allocator())
 	t.h = h
 	t.read_ev = win.CreateEventW(nil, win.TRUE, win.FALSE, nil)
 	t.write_ev = win.CreateEventW(nil, win.TRUE, win.FALSE, nil)
 	t.read = proc(tr: ^Transport, buf: []u8) -> (int, bool) {
 		p := (^Pipe_Transport)(tr)
-		if sync.atomic_load(&p.closed) { return 0, false }
+		if p.closed.load(.Acquire) { return 0, false }
 		got: win.DWORD
 		ov := win.OVERLAPPED{hEvent = p.read_ev}
 		if win.ReadFile(p.h, raw_data(buf), win.DWORD(len(buf)), &got, &ov) == win.FALSE {
@@ -48,7 +47,7 @@ pipe_transport :: proc(h: win.HANDLE) -> ^Transport {
 		p := (^Pipe_Transport)(tr)
 		rest := data
 		for len(rest) > 0 {
-			if sync.atomic_load(&p.closed) { return false }
+			if p.closed.load(.Acquire) { return false }
 			put: win.DWORD
 			ov := win.OVERLAPPED{hEvent = p.write_ev}
 			if win.WriteFile(p.h, raw_data(rest), win.DWORD(min(len(rest), 1 << 20)), &put, &ov) == win.FALSE {
@@ -62,7 +61,7 @@ pipe_transport :: proc(h: win.HANDLE) -> ^Transport {
 	}
 	t.close = proc(tr: ^Transport) {
 		p := (^Pipe_Transport)(tr)
-		if sync.atomic_exchange(&p.closed, true) { return }
+		if p.closed.exchange(true, .Acq_Rel) { return }
 		_ = CancelIoEx(p.h, nil)
 	}
 	t.free = proc(tr: ^Transport) {
@@ -70,15 +69,19 @@ pipe_transport :: proc(h: win.HANDLE) -> ^Transport {
 		if p.read_ev != nil { _ = win.CloseHandle(p.read_ev) }
 		if p.write_ev != nil { _ = win.CloseHandle(p.write_ev) }
 		_ = win.CloseHandle(p.h)
-		memory.allocator_free_ptr(os.heap_allocator(), p)
+		memory.free(p, os.heap_allocator())
 	}
 	return t
 }
 
 resolve_local_socket :: proc(explicit: string = "", allocator: Allocator = context.temp_allocator) -> (path: string, personal: bool) {
-	raw := explicit != "" ? explicit : os.get_env(context.temp_allocator, "REX_SERVER")
-	if raw != "" { return strings.clone_or_empty(allocator, raw), false }
-	return strings.clone_or_empty(allocator, `\\.\pipe\rex`), true
+	raw := explicit != "" ? explicit : os.get_env("REX_SERVER", context.temp_allocator)
+	if raw != "" {
+		res, _ := strings.clone(raw, allocator)
+		return res, false
+	}
+	res, _ := strings.clone(`\\.\pipe\rex`, allocator)
+	return res, true
 }
 
 dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Transport, why: string) {
@@ -87,7 +90,7 @@ dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Tr
 	wpath := win.utf8_to_wstring(path, context.temp_allocator)
 	h := win.CreateFileW(win.LPCWSTR(wpath), win.GENERIC_READ | win.GENERIC_WRITE, 0, nil, win.OPEN_EXISTING, win.FILE_FLAG_OVERLAPPED, nil)
 	if h == win.INVALID_HANDLE_VALUE {
-		return nil, fmt.printf_alloc(context.temp_allocator, "cannot reach Rex server at %s", fmt.value(path))
+		return nil, fmt.temp("cannot reach Rex server at {}", path)
 	}
 	return pipe_transport(h), ""
 }

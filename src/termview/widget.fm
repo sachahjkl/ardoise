@@ -200,18 +200,18 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	images_forget(v, dc)
 	draw.pop_clip(dc)
 	// (what no row showed goes: rows scrolled away, rows written over)
-	gone := collections.array_alloc_make(context.temp_allocator, u64, 16)
+	gone := collections.array_make(u64, 16, context.temp_allocator)
 	for entry in v.pictures.entries {
 		if entry.state != .Occupied { continue }
-		if entry.value.used != v.draws { _ = collections.array_alloc_append(&gone, entry.key) }
+		if entry.value.used != v.draws { _ = collections.append(&gone, entry.key) }
 	}
-	for key in collections.array_alloc_slice(&gone) {
-		kept, _ := collections.map_alloc_get(&v.pictures, key)
+	for key in collections.to_slice(&gone) {
+		kept, _ := collections.get(&v.pictures, key)
 		pic := kept.pic
-		_ = collections.map_alloc_delete_key(&v.pictures, key)
+		_ = collections.remove(&v.pictures, key)
 		if v.spare.count < v.lines.count {
 			draw.picture_release(pic)
-			_ = collections.array_alloc_append(&v.spare, pic)
+			_ = collections.append(&v.spare, pic)
 		} else {
 			picture_free(v, pic)
 		}
@@ -229,7 +229,7 @@ link_draw :: proc(v: ^View, dc: ^draw.Context, left, top: f32) {
 	m := &v.metrics
 	for y in 0 ..< v.lines.count {
 		r := &v.lines.data[y]
-		for l in collections.array_alloc_slice(&r.links) {
+		for l in collections.to_slice(&r.links) {
 			if l.id != v.hover_link { continue }
 			lo := top + f32(y) * m.cell_h + m.underline_at
 			draw.rect(dc, {{left + f32(l.from) * m.cell_w, lo}, {left + f32(l.to) * m.cell_w, lo + m.thickness}}, v.style.link)
@@ -247,13 +247,18 @@ Row_Picture :: struct {
 // the same line again), else recorded now.
 @(private)
 row_picture :: proc(v: ^View, dc: ^draw.Context, r: ^Row, key: u64, frac: [2]f32) -> ^draw.Picture {
-	if kept, ok := collections.map_alloc_get_ptr(&v.pictures, key); ok {
+	if kept := collections.get_ptr(&v.pictures, key); kept != nil {
 		kept.used = v.draws
 		return kept.pic
 	}
-	pic := v.spare.count > 0 ? collections.array_alloc_pop_or_zero(&v.spare) : memory.allocator_new(v.lines.allocator, draw.Picture)
+	pic: ^draw.Picture
+	if v.spare.count > 0 {
+		pic, _ = collections.pop(&v.spare)
+	} else {
+		pic, _ = memory.new(draw.Picture, v.lines.allocator)
+	}
 	row_record(v, dc, pic, r, frac)
-	_ = collections.map_alloc_set(&v.pictures, key, Row_Picture{pic, v.draws})
+	_ = collections.set(&v.pictures, key, Row_Picture{pic, v.draws})
 	return pic
 }
 
@@ -300,11 +305,11 @@ row_paint :: proc(v: ^View, dc: ^draw.Context, r: ^Row, pos: [2]f32) {
 	st, m := &v.style, &v.metrics
 	at :: proc(origin: f32, col: u16, w: f32) -> f32 { return origin + f32(col) * w }
 	top := pos.y
-	for f in collections.array_alloc_slice(&r.fills) {
+	for f in collections.to_slice(&r.fills) {
 		draw.rect(dc, {{at(pos.x, f.from, m.cell_w), top}, {at(pos.x, f.to, m.cell_w), top + m.cell_h}}, f.selected ? st.selection : f.color)
 	}
 	t := m.thickness
-	for k in collections.array_alloc_slice(&r.marks) {
+	for k in collections.to_slice(&r.marks) {
 		x0, x1 := at(pos.x, k.from, m.cell_w), at(pos.x, k.to, m.cell_w)
 		lo := top + m.underline_at
 		switch k.kind {
@@ -320,18 +325,18 @@ row_paint :: proc(v: ^View, dc: ^draw.Context, r: ^Row, pos: [2]f32) {
 		case .Curly:
 			// (a wave of one period per cell, its height the underline's room)
 			amp := max(t, math.floor((m.cell_h - m.underline_at) * 0.35))
-			points := collections.array_alloc_make(context.temp_allocator, [2]f32, max(int(x1 - x0) / 2 + 2, 4))
+			points := collections.array_make([2]f32, max(int(x1 - x0) / 2 + 2, 4), context.temp_allocator)
 			for x := x0; x <= x1; x += max(1, m.cell_w / 8) {
-				_ = collections.array_alloc_append(&points, [2]f32{x, lo + amp * 0.5 + amp * 0.5 * math.sin(f32(2 * math.PI) * (x - x0) / m.cell_w)})
+				_ = collections.append(&points, [2]f32{x, lo + amp * 0.5 + amp * 0.5 * math.sin(f32(2 * math.PI) * (x - x0) / m.cell_w)})
 			}
-			draw.polyline(dc, collections.array_alloc_slice(&points), t, k.color)
+			draw.polyline(dc, collections.to_slice(&points), t, k.color)
 		case .Strike:   y := top + m.cell_h * 0.55; draw.rect(dc, {{x0, y}, {x1, y + t}}, k.color)
 		case .Overline: draw.rect(dc, {{x0, top}, {x1, top + t}}, k.color)
 		}
 	}
 	// (each letter a cell wide: at the face's own advance a run fell behind the grid, and the next run, at its cell,
 	// left a gap after every change of colour)
-	for run in collections.array_alloc_slice(&r.runs) {
+	for run in collections.to_slice(&r.runs) {
 		text := string(r.text.data[run.from:run.to])
 		face := face_of(st, run.bold, run.italic)
 		x := at(pos.x, run.col, m.cell_w)
@@ -347,7 +352,7 @@ row_paint :: proc(v: ^View, dc: ^draw.Context, r: ^Row, pos: [2]f32) {
 @(private)
 picture_free :: proc(v: ^View, pic: ^draw.Picture) {
 	draw.picture_destroy(pic)
-	memory.allocator_free_ptr(v.lines.allocator, pic)
+	memory.free(pic, v.lines.allocator)
 }
 
 // Solid with the keyboard (in the shape the program asked for), hollow without it; off for half a blink.

@@ -33,8 +33,8 @@ build_options :: proc() -> toolbox.Build_Options {
 // and then the binding is checked on machines that have them)
 @(private = "file")
 check_vt_binding :: proc(p: toolbox.Project) -> bool {
-	headers := fmt.printf_alloc(context.temp_allocator, "%s/build/vt/ghostty/include/ghostty/vt", fmt.value(toolbox.toolkit_dir(p)))
-	return !os.path_exists(headers) || vt_gen_run(headers, true)
+	headers := fmt.temp("{}/build/vt/ghostty/include/ghostty/vt", toolbox.toolkit_dir(p))
+	return !os.exists(headers) || vt_gen_run(headers, true)
 }
 
 @(private = "file")
@@ -42,12 +42,12 @@ prepare_vt :: proc(p: toolbox.Project) -> bool {
 	// Windows: test executables live in build/ and need WARP 1.0.22 (Shader Model 6.9) beside them;
 	// trame fetch_d3d12 fetches it into <gt>/build/d3d10warp.dll (never shipped by package).
 	#if target.OS == .Windows {
-		_ = os.make_directory_all_err(toolbox.BUILD_DIR)
-		src := fmt.printf_alloc(context.temp_allocator, "%s/build/d3d10warp.dll", fmt.value(toolbox.toolkit_dir(p)))
+		_ = os.make_directory_all(toolbox.BUILD_DIR)
+		src := fmt.temp("{}/build/d3d10warp.dll", toolbox.toolkit_dir(p))
 		dst := "build/d3d10warp.dll"
-		if os.path_exists(src) && !os.path_exists(dst) {
-			if os.copy_file(dst, src) != .None {
-				_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "prepare: cannot copy %s to %s\n", fmt.value(src), fmt.value(dst)))
+		if os.exists(src) && !os.exists(dst) {
+			if os.copy_file(src, dst) != .None {
+				fmt.eprintln("prepare: cannot copy {} to {}", src, dst)
 				return false
 			}
 		}
@@ -58,18 +58,9 @@ prepare_vt :: proc(p: toolbox.Project) -> bool {
 }
 
 read_bytes :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
-	file, opened := os.file_open_handle(path, {.Read})
-	if !opened { return nil, false }
-	defer _ = os.file_close_handle(&file)
-	out := collections.array_alloc_make(allocator, u8, 4096)
-	chunk: [4096]u8
-	for {
-		n, read_ok := os.file_read_handle(&file, chunk[:])
-		if !read_ok { collections.array_alloc_destroy(&out); return nil, false }
-		if n == 0 { break }
-		if !collections.array_alloc_append_slice(&out, chunk[:n]) { collections.array_alloc_destroy(&out); return nil, false }
-	}
-	return collections.array_alloc_slice(&out), true
+	data, err := os.read_entire_file(path, allocator)
+	if err != .None { return nil, false }
+	return data, true
 }
 
 read_text :: proc(path: string) -> string {
@@ -79,18 +70,18 @@ read_text :: proc(path: string) -> string {
 
 // A folder, with its parents.
 make_folder :: proc(path: string) -> bool {
-	err := os.make_directory_all_err(path)
-	if err == .None || os.is_directory(path) { return true }
-	_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "cannot make the folder %s: %d\n", fmt.value(path), fmt.value(int(err))))
+	err := os.make_directory_all(path)
+	if err == .None || os.is_dir(path) { return true }
+	fmt.eprintln("cannot make the folder {}: {}", path, int(err))
 	return false
 }
 
 // Every file under `dir`.
 files_under :: proc(dir: string, out: ^collections.Array(string)) {
-	entries, err := os.read_directory_entries_err(context.temp_allocator, dir)
+	entries, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return }
 	for e in entries {
-		if e.type == .Directory { files_under(e.fullpath, out); continue }
-		collections.array_alloc_append(out, e.fullpath)
+		if e.is_dir { files_under(e.fullpath, out); continue }
+		_ = collections.append(out, e.fullpath)
 	}
 }

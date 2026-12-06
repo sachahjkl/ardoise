@@ -172,7 +172,7 @@ key_printable :: proc(k: platform.Key) -> bool {
 // event says the character. Ctrl and Alt together are AltGr on many keyboards: a character too.
 encode_key :: proc(v: ^View, k: Key_Input, any_key: bool = false) -> string {
 	if !any_key && !k.release && key_printable(k.key) && (k.mods & {.Ctrl, .Alt} == {} || k.mods & {.Ctrl, .Alt} == {.Ctrl, .Alt}) { return "" }
-	buf := memory.allocator_make_slice(context.temp_allocator, u8, KEY_BYTES)
+	buf, _ := memory.make_slice(u8, KEY_BYTES, context.temp_allocator)
 	n := 0
 	if v.source.encode_key != nil {
 		n = v.source.encode_key(v.source.data, k, buf)
@@ -194,18 +194,22 @@ xterm_key :: proc(k: Key_Input, app_cursor: bool, buf: []u8) -> string {
 	alt := .Alt in k.mods ? "\x1b" : ""
 	letter :: proc(final: u8, m: int, app_cursor: bool, buf: []u8) -> string {
 		ch := [1]u8{final}
-		if m > 1 { return fmt.printf_buffer(buf, "\x1b[1;%d%s", fmt.value(m), fmt.value(string(ch[:]))) }
-		return fmt.printf_buffer(buf, "%s%s", fmt.value(app_cursor ? "\x1bO" : "\x1b["), fmt.value(string(ch[:])))
+		if m > 1 { s, _ := fmt.to_buffer(buf, "\x1b[1;{}{}", m, string(ch[:])); return s }
+		s, _ := fmt.to_buffer(buf, "{}{}", app_cursor ? "\x1bO" : "\x1b[", string(ch[:]))
+		return s
 	}
 	tilde :: proc(n, m: int, buf: []u8) -> string {
-		if m > 1 { return fmt.printf_buffer(buf, "\x1b[%d;%d~", fmt.value(n), fmt.value(m)) }
-		return fmt.printf_buffer(buf, "\x1b[%d~", fmt.value(n))
+		if m > 1 { s, _ := fmt.to_buffer(buf, "\x1b[{};{}~", n, m); return s }
+		s, _ := fmt.to_buffer(buf, "\x1b[{}~", n)
+		return s
 	}
 	#partial switch k.key {
-	case .Return:    return fmt.printf_buffer(buf, "%s\r", fmt.value(alt))
-	case .Backspace: return fmt.printf_buffer(buf, "%s%s", fmt.value(alt), fmt.value(.Ctrl in k.mods ? "\x08" : "\x7f"))
-	case .Tab:       return .Shift in k.mods ? fmt.printf_buffer(buf, "\x1b[Z") : fmt.printf_buffer(buf, "%s\t", fmt.value(alt))
-	case .Escape:    return fmt.printf_buffer(buf, "%s\x1b", fmt.value(alt))
+	case .Return:    s, _ := fmt.to_buffer(buf, "{}\r", alt); return s
+	case .Backspace: s, _ := fmt.to_buffer(buf, "{}{}", alt, .Ctrl in k.mods ? "\x08" : "\x7f"); return s
+	case .Tab:
+		if .Shift in k.mods { s, _ := fmt.to_buffer(buf, "\x1b[Z"); return s }
+		s, _ := fmt.to_buffer(buf, "{}\t", alt); return s
+	case .Escape:    s, _ := fmt.to_buffer(buf, "{}\x1b", alt); return s
 	case .Up:        return letter('A', m, app_cursor, buf)
 	case .Down:      return letter('B', m, app_cursor, buf)
 	case .Right:     return letter('C', m, app_cursor, buf)
@@ -214,8 +218,8 @@ xterm_key :: proc(k: Key_Input, app_cursor: bool, buf: []u8) -> string {
 	case .End:       return letter('F', m, app_cursor, buf)
 	case .F1 ..= .F4:
 		ch := [1]u8{u8('P' + int(k.key) - int(platform.Key.F1))}
-		if m > 1 { return fmt.printf_buffer(buf, "\x1b[1;%d%s", fmt.value(m), fmt.value(string(ch[:]))) }
-		return fmt.printf_buffer(buf, "\x1bO%s", fmt.value(string(ch[:])))
+		if m > 1 { s, _ := fmt.to_buffer(buf, "\x1b[1;{}{}", m, string(ch[:])); return s }
+		s, _ := fmt.to_buffer(buf, "\x1bO{}", string(ch[:])); return s
 	case .F5 ..= .F12:
 		NUMBERS := [8]int{15, 17, 18, 19, 20, 21, 23, 24}
 		return tilde(NUMBERS[int(k.key) - int(platform.Key.F5)], m, buf)
@@ -227,21 +231,21 @@ xterm_key :: proc(k: Key_Input, app_cursor: bool, buf: []u8) -> string {
 		c := u8('a' + int(k.key) - int(platform.Key.A))
 		if .Ctrl in k.mods {
 			ch := [1]u8{c - 'a' + 1}
-			return fmt.printf_buffer(buf, "%s%s", fmt.value(alt), fmt.value(string(ch[:])))
+			s, _ := fmt.to_buffer(buf, "{}{}", alt, string(ch[:])); return s
 		}
 		if .Shift in k.mods { c -= 'a' - 'A' }
 		ch := [1]u8{c}
-		return fmt.printf_buffer(buf, "%s%s", fmt.value(alt), fmt.value(string(ch[:])))
+		s, _ := fmt.to_buffer(buf, "{}{}", alt, string(ch[:])); return s
 	case .N0 ..= .N9:
 		if .Ctrl in k.mods { return "" }
 		ch := [1]u8{u8('0' + int(k.key) - int(platform.Key.N0))}
-		return fmt.printf_buffer(buf, "%s%s", fmt.value(alt), fmt.value(string(ch[:])))
+		s, _ := fmt.to_buffer(buf, "{}{}", alt, string(ch[:])); return s
 	case .Space:
 		if .Ctrl in k.mods {
 			ch := [1]u8{0}
-			return fmt.printf_buffer(buf, "%s%s", fmt.value(alt), fmt.value(string(ch[:])))
+			s, _ := fmt.to_buffer(buf, "{}{}", alt, string(ch[:])); return s
 		}
-		return fmt.printf_buffer(buf, "%s ", fmt.value(alt))
+		s, _ := fmt.to_buffer(buf, "{} ", alt); return s
 	}
 	return ""
 }
@@ -249,9 +253,9 @@ xterm_key :: proc(k: Key_Input, app_cursor: bool, buf: []u8) -> string {
 // What is pasted, as the program asked for it. Without the brackets, a line break in a paste runs what comes before it:
 // line ends are then returns, as typed.
 paste_text :: proc(v: ^View, s: string, allocator: Allocator = context.temp_allocator) -> string {
-	if .Bracketed_Paste in modes(v) { return fmt.printf_alloc(allocator, "\x1b[200~%s\x1b[201~", fmt.value(s)) }
-	flat, _ := strings.replace_all(allocator, s, "\r\n", "\r")
-	flat, _ = strings.replace_all(allocator, flat, "\n", "\r")
+	if .Bracketed_Paste in modes(v) { return fmt.to_string("\x1b[200~{}\x1b[201~", s, allocator = allocator) }
+	flat, _ := strings.replace_all(s, "\r\n", "\r", allocator)
+	flat, _ = strings.replace_all(flat, "\n", "\r", allocator)
 	return flat
 }
 
@@ -366,7 +370,7 @@ link_under :: proc(v: ^View, p: [2]f32) -> u32 {
 	c := cell_at(v, p)
 	r := row_shown(v, c.y)
 	if r == nil { return 0 }
-	for l in collections.array_alloc_slice(&r.links) { if c.x >= int(l.from) && c.x < int(l.to) { return l.id } }
+	for l in collections.to_slice(&r.links) { if c.x >= int(l.from) && c.x < int(l.to) { return l.id } }
 	return 0
 }
 

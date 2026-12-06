@@ -29,12 +29,13 @@ Pane_Live :: struct {
 
 @(private = "file")
 live_of_locked :: proc(c: ^Conn, block_rex_id: string) -> ^Pane_Live {
-	if l := collections.map_alloc_get_or_zero(&c.live, block_rex_id); l != nil { return l }
+	if l, has := collections.get(&c.live, block_rex_id); has && l != nil { return l }
 	heap := os.heap_allocator()
-	l := memory.allocator_new(heap, Pane_Live)
+	l, _ := memory.new(Pane_Live, heap)
 	l.progress = -1
 	l.exit_code = -1
-	collections.map_alloc_set(&c.live, strings.clone_or_empty(heap, block_rex_id), l)
+	key_copy, _ := strings.clone(block_rex_id, heap)
+	_ = collections.set(&c.live, key_copy, l)
 	return l
 }
 
@@ -42,21 +43,21 @@ pane_live_free :: proc(c: ^Conn) {
 	heap := os.heap_allocator()
 	for entry in c.live.entries {
 		if entry.state != .Occupied { continue }
-		memory.allocator_free_string(heap, entry.key)
+		memory.free(entry.key, heap)
 		l := entry.value
 		for s in ([]string{l.title, l.pwd, l.program, l.status, l.status_kind, l.status_message, l.status_title, l.status_app}) {
-			memory.allocator_free_string(heap, s)
+			memory.free(s, heap)
 		}
-		memory.allocator_free_ptr(heap, l)
+		memory.free(l, heap)
 	}
-	collections.map_alloc_destroy(&c.live)
+	collections.destroy(&c.live)
 }
 
 @(private = "file")
 set :: proc(field: ^string, value: string) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, field^)
-	field^ = strings.clone_or_empty(heap, value)
+	memory.free(field^, heap)
+	field^, _ = strings.clone(value, heap)
 }
 
 // The name a process goes by: the script an interpreter runs, else its first argument (-zsh: zsh), else its name.
@@ -102,13 +103,13 @@ pane_live_event :: proc(c: ^Conn, pl: json.Value) {
 		set(&l.pwd, pwd_path(json_text(p, "pwd")))
 	case "process_changed":
 		// (no ancestors: the foreground is the terminal's own program, the shell at its prompt)
-		anc, _ := json_field(p, "ancestors").(json.Array)
-		set(&l.program, anc.count > 0 ? program_name(json_field(p, "foreground")) : "")
+		anc, _ := json.as_array(json_field(p, "ancestors"))
+		set(&l.program, len(anc) > 0 ? program_name(json_field(p, "foreground")) : "")
 	case "program_status_changed":
 		if json_text(p, "id") == "" { status_set(l, json_field(p, "record")) }
 	case "program_status_removed":
-		ids, _ := json_field(p, "ids").(json.Array)
-		for id in json.array_slice(&ids) { if s, is := id.(json.String); is && s == "" { status_set(l, nil) } }
+		ids, _ := json.as_array(json_field(p, "ids"))
+		for id in ids { if s, is := id.(json.String); is && s == "" { status_set(l, nil) } }
 	case "progress_report":
 		switch json_text(p, "state") {
 		case "set":           l.progress, l.progress_error = int(json_int(p, "progress")), false
@@ -118,17 +119,17 @@ pane_live_event :: proc(c: ^Conn, pl: json.Value) {
 		}
 	case "bell":
 		l.bell = true
-		collections.array_alloc_append(&c.events, fmt.printf_alloc(heap, `{"event":"bell","pane":%d}`, fmt.value(pane)))
+		_ = collections.append(&c.events, fmt.to_string(`{{"event":"bell","pane":{}}}`, pane, allocator = heap))
 	case "child_exited":
 		l.exited, l.exit_code = true, int(json_int(p, "exit_code", -1))
-		collections.array_alloc_append(&c.events, fmt.printf_alloc(heap, `{"event":"exit","pane":%d,"code":%d}`, fmt.value(pane), fmt.value(l.exit_code)))
+		_ = collections.append(&c.events, fmt.to_string(`{{"event":"exit","pane":{},"code":{}}}`, pane, l.exit_code, allocator = heap))
 	case "desktop_notification":
-		collections.array_alloc_append(&c.events, fmt.printf_alloc(heap, `{"event":"notify","pane":%d,"title":%s,"body":%s}`,
-			fmt.value(pane), fmt.value(json_quoted(json_text(p, "title"))), fmt.value(json_quoted(json_text(p, "body")))))
+		_ = collections.append(&c.events, fmt.to_string(`{{"event":"notify","pane":{},"title":{},"body":{}}}`,
+			pane, json_quoted(json_text(p, "title")), json_quoted(json_text(p, "body")), allocator = heap))
 	case "clipboard_written":
 		if text := json_text(p, "text"); text != "" {
-			collections.array_alloc_append(&c.events, fmt.printf_alloc(heap, `{"event":"clipboard","pane":%d,"text":%s}`,
-				fmt.value(pane), fmt.value(json_quoted(text))))
+			_ = collections.append(&c.events, fmt.to_string(`{{"event":"clipboard","pane":{},"text":{}}}`,
+				pane, json_quoted(text), allocator = heap))
 		}
 	}
 	conn_rebuild_model_locked(c)
@@ -140,7 +141,7 @@ pane_live_event :: proc(c: ^Conn, pl: json.Value) {
 pane_live_typed :: proc(c: ^Conn, block_rex_id: string) {
 	sync.mutex_lock(&c.lock)
 	defer sync.mutex_unlock(&c.lock)
-	if l := collections.map_alloc_get_or_zero(&c.live, block_rex_id); l != nil && l.bell {
+	if l, has := collections.get(&c.live, block_rex_id); has && l != nil && l.bell {
 		l.bell = false
 		conn_rebuild_model_locked(c)
 	}
@@ -154,23 +155,24 @@ pane_live_probe :: proc(c: ^Conn, session_rex_id, block_rex_id: string) {
 	l.probed = true
 	sync.mutex_unlock(&c.lock)
 	if asked { return }
-	args := fmt.printf_alloc(context.temp_allocator, `{"session_id":%s,"block_id":%s,"args":{}}`,
-		fmt.value(json_quoted(session_rex_id)), fmt.value(json_quoted(block_rex_id)))
+	args := fmt.temp(`{{"session_id":{},"block_id":{},"args":{{}}}}`,
+		json_quoted(session_rex_id), json_quoted(block_rex_id))
 	Probe :: struct { c: ^Conn, block: string, method: string }
 	heap := os.heap_allocator()
 	for method in ([]string{"title", "process", "program_status", "pwd"}) {
-		pr := memory.allocator_new(heap, Probe)
-		pr^ = {c, strings.clone_or_empty(heap, block_rex_id), method}
-		conn_call(c, fmt.printf_alloc(context.temp_allocator, "com.superlogical.terminal.%s", fmt.value(method)), args, proc(user: rawptr, res, ec, _em: string) {
+		pr, _ := memory.new(Probe, heap)
+		block_copy, _ := strings.clone(block_rex_id, heap)
+		pr^ = {c, block_copy, method}
+		conn_call(c, fmt.temp("com.superlogical.terminal.{}", method), args, proc(user: rawptr, res, ec, _em: string) {
 			pr := (^Probe)(user)
 			c := pr.c
 			defer {
 				h := os.heap_allocator()
-				memory.allocator_free_string(h, pr.block)
-				memory.allocator_free_ptr(h, pr)
+				memory.free(pr.block, h)
+				memory.free(pr, h)
 			}
 			if ec != "" { return }
-			v, err := json.parse_value(context.temp_allocator, transmute([]u8)res)
+			v, err := json.parse(res, allocator = context.temp_allocator)
 			if err.kind != .None { return }
 			sync.mutex_lock(&c.lock)
 			l := live_of_locked(c, pr.block)
@@ -184,8 +186,8 @@ pane_live_probe :: proc(c: ^Conn, session_rex_id, block_rex_id: string) {
 				own := fg == nil || child == nil || json_int(fg, "pid") == json_int(child, "pid")
 				set(&l.program, own ? "" : program_name(fg))
 			case "program_status":
-				records, _ := json_field(v, "records").(json.Array)
-				for rec in json.array_slice(&records) { if json_text(rec, "id") == "" { status_set(l, rec) } }
+				records, _ := json.as_array(json_field(v, "records"))
+				for rec in records { if json_text(rec, "id") == "" { status_set(l, rec) } }
 			}
 			conn_rebuild_model_locked(c)
 			sync.mutex_unlock(&c.lock)
@@ -197,14 +199,14 @@ pane_live_probe :: proc(c: ^Conn, session_rex_id, block_rex_id: string) {
 // The live state of a pane into the model's copy of it (the model's allocator).
 pane_live_copy :: proc(alloc: Allocator, p: ^Pane_M, l: ^Pane_Live) {
 	if l == nil { return }
-	if l.title != "" { p.title = strings.clone_or_empty(alloc, l.title) }
-	p.pwd = strings.clone_or_empty(alloc, l.pwd)
-	p.program = strings.clone_or_empty(alloc, l.program)
-	p.status = strings.clone_or_empty(alloc, l.status)
-	p.status_kind = strings.clone_or_empty(alloc, l.status_kind)
-	p.status_message = strings.clone_or_empty(alloc, l.status_message)
-	p.status_title = strings.clone_or_empty(alloc, l.status_title)
-	p.status_app = strings.clone_or_empty(alloc, l.status_app)
+	if l.title != "" { p.title, _ = strings.clone(l.title, alloc) }
+	p.pwd, _ = strings.clone(l.pwd, alloc)
+	p.program, _ = strings.clone(l.program, alloc)
+	p.status, _ = strings.clone(l.status, alloc)
+	p.status_kind, _ = strings.clone(l.status_kind, alloc)
+	p.status_message, _ = strings.clone(l.status_message, alloc)
+	p.status_title, _ = strings.clone(l.status_title, alloc)
+	p.status_app, _ = strings.clone(l.status_app, alloc)
 	p.progress, p.progress_error = l.progress, l.progress_error
 	p.bell, p.exited = l.bell, l.exited
 	p.last_exit = l.exited ? l.exit_code : -1

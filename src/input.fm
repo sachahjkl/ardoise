@@ -18,7 +18,7 @@ termview :: #import "termview"
 
 app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	app := (^App)(h.user)
-	kept := collections.array_alloc_make(context.temp_allocator, platform.Event, len(events))
+	kept := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	st := &h.state
 	covered := app.settings_open || ui.palette_is_open(&app.palette) || st.modals_open.count > 0 || st.menus.count > 0
 	keyboard := covered ? nil : focused_pane(app)
@@ -58,9 +58,9 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			}
 		}
 		outcome(app, pv, out, e.pos)
-		if out == .Ignored { collections.array_alloc_append(&kept, e) }
+		if out == .Ignored { _ = collections.append(&kept, e) }
 	}
-	return collections.array_alloc_slice(&kept)
+	return collections.to_slice(&kept)
 }
 
 @(private = "file")
@@ -91,10 +91,10 @@ pane_at :: proc(app: ^App, p: [2]f32) -> ^Pane_View {
 	defer sync.mutex_unlock(&c.lock)
 	t := shown_tab(app)
 	if t == nil { return nil }
-	ids := collections.array_alloc_make(context.temp_allocator, u32, 0)
+	ids := collections.array_make(u32, 0, context.temp_allocator)
 	node_panes_m(t.layout, &ids)
-	for id in collections.array_alloc_slice(&ids) {
-		pv := collections.map_alloc_get_or_zero(&c.panes, id)
+	for id in collections.to_slice(&ids) {
+		pv, _ := collections.get(&c.panes, id)
 		if pv != nil && termview.contains(&pv.view, p) { return pv }
 	}
 	return nil
@@ -117,7 +117,7 @@ pane_pressed :: proc(app: ^App) -> ^Pane_View {
 // What the server says besides the model
 
 event_take :: proc(app: ^App, text: string, c: ^Conn) {
-	v, err := json.parse_value(context.temp_allocator, transmute([]u8)text)
+	v, err := json.parse(text, allocator = context.temp_allocator)
 	if err.kind != .None { return }
 	pane := u32(json_int(v, "pane"))
 	switch json_text(v, "event") {
@@ -140,7 +140,7 @@ event_take :: proc(app: ^App, text: string, c: ^Conn) {
 		}
 	case "exit":
 		code := json_int(v, "code")
-		if code != 0 { say(app, i18n.tr("A program ended with code %d"), fmt.value(code)) }
+		if code != 0 { say(app, i18n.tr("A program ended with code {}"), code) }
 	}
 }
 
@@ -151,15 +151,15 @@ perform :: proc(app: ^App, c: ^Conn, call_id, action, url: string) {
 	reply: string
 	switch {
 	case action != CLIENT_URL_OPEN:
-		msg := fmt.printf_alloc(context.temp_allocator, "Ardoise has no action %s", fmt.value(action))
-		reply = fmt.printf_alloc(context.temp_allocator, `{"call_id":%s,"error":{"code":"not_supported","message":%s}}`,
-			fmt.value(json_quoted(call_id)), fmt.value(json_quoted(msg)))
+		msg := fmt.temp("Ardoise has no action {}", action)
+		reply = fmt.temp(`{{"call_id":{},"error":{{"code":"not_supported","message":{}}}}}`,
+			json_quoted(call_id), json_quoted(msg))
 	case url == "":
-		reply = fmt.printf_alloc(context.temp_allocator, `{"call_id":%s,"error":{"code":"bad_request","message":"no url"}}`,
-			fmt.value(json_quoted(call_id)))
+		reply = fmt.temp(`{{"call_id":{},"error":{{"code":"bad_request","message":"no url"}}}}`,
+			json_quoted(call_id))
 	case:
 		if strings.has_prefix(url, "http://") || strings.has_prefix(url, "https://") { launch(app, .Url, url) } else { link_ask(app, url) }
-		reply = fmt.printf_alloc(context.temp_allocator, `{"call_id":%s,"result":null}`, fmt.value(json_quoted(call_id)))
+		reply = fmt.temp(`{{"call_id":{},"result":null}}`, json_quoted(call_id))
 	}
 	conn_call(c, "client.reply", reply)
 }

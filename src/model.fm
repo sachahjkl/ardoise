@@ -77,57 +77,57 @@ rex_id_u32 :: proc(s: string) -> u32 {
 // Builds a new Model from Rex's session list and per-session raw `session.view` JSON objects.
 model_from_rex :: proc(list: []Rex_Session_Entry, views: ^collections.Map(string, string), live: ^collections.Map(string, ^Pane_Live), host: string) -> ^Model {
 	heap := os.heap_allocator()
-	m := memory.allocator_new(heap, Model)
+	m, _ := memory.new(Model, heap)
 	m.arena = memory.growing_arena_make(heap)
-	alloc := memory.growing_arena_allocator(&m.arena)
-	out := memory.allocator_make_slice(alloc, Session_M, len(list))
+	alloc := memory.allocator(&m.arena)
+	out, _ := memory.make_slice(Session_M, len(list), alloc)
 	for entry, i in list {
 		s := &out[i]
-		s.rex_id = strings.clone_or_empty(alloc, entry.rex_id)
+		s.rex_id, _ = strings.clone(entry.rex_id, alloc)
 		s.id = rex_id_u32(entry.rex_id)
-		s.name = strings.clone_or_empty(alloc, entry.label)
-		s.host = strings.clone_or_empty(alloc, host)
-		if raw_view, has := collections.map_alloc_get(views, entry.rex_id); has && raw_view != "" {
-			if vv, err := json.parse_value(context.temp_allocator, transmute([]u8)raw_view); err.kind == .None {
-				if lbl := json_text(vv, "label"); lbl != "" { s.name = strings.clone_or_empty(alloc, lbl) }
+		s.name, _ = strings.clone(entry.label, alloc)
+		s.host, _ = strings.clone(host, alloc)
+		if raw_view, has := collections.get(views, entry.rex_id); has && raw_view != "" {
+			if vv, err := json.parse(raw_view, allocator = context.temp_allocator); err.kind == .None {
+				if lbl := json_text(vv, "label"); lbl != "" { s.name, _ = strings.clone(lbl, alloc) }
 				s.active = rex_id_u32(json_text(vv, "active_window_id"))
-				wins, _ := json_field(vv, "windows").(json.Array)
-				win_slice := json.array_slice(&wins)
-				s.tabs = memory.allocator_make_slice(alloc, Tab_M, len(win_slice))
+				win_slice, _ := json.as_array(json_field(vv, "windows"))
+				s.tabs, _ = memory.make_slice(Tab_M, len(win_slice), alloc)
 				for wv, wi in win_slice {
 					t := &s.tabs[wi]
 					w_rex := json_text(wv, "window_id")
-					t.rex_id = strings.clone_or_empty(alloc, w_rex)
+					t.rex_id, _ = strings.clone(w_rex, alloc)
 					t.id = rex_id_u32(w_rex)
-					t.title = strings.clone_or_empty(alloc, json_text(wv, "label"))
+					t.title, _ = strings.clone(json_text(wv, "label"), alloc)
 					t.active = rex_id_u32(json_text(wv, "focused_block_id"))
-					layers, _ := json_field(wv, "layers").(json.Array)
-					layer_slice := json.array_slice(&layers)
+					layer_slice, _ := json.as_array(json_field(wv, "layers"))
 					// Use the tiled layer (kind == "tiled", or first layer)
 					for lv in layer_slice {
 						kind := json_text(lv, "kind")
 						if kind != "tiled" && len(layer_slice) > 1 { continue }
 						t.layout = rex_node_parse(alloc, json_field(lv, "layout"))
-						blocks, _ := json_field(lv, "blocks").(json.Array)
-						block_slice := json.array_slice(&blocks)
-						panes := collections.array_alloc_make(alloc, Pane_M, len(block_slice))
+						block_slice, _ := json.as_array(json_field(lv, "blocks"))
+						panes := collections.array_make(Pane_M, len(block_slice), alloc)
 						for bv in block_slice {
 							bid := json_text(bv, "block_id")
 							if bid == "" { continue }
+							bid_copy, _ := strings.clone(bid, alloc)
+							title_copy, _ := strings.clone(json_text(bv, "label"), alloc)
 							p := Pane_M{
 								id         = rex_id_u32(bid),
-								rex_id     = strings.clone_or_empty(alloc, bid),
+								rex_id     = bid_copy,
 								session_id = s.rex_id,
-								title      = strings.clone_or_empty(alloc, json_text(bv, "label")),
+								title      = title_copy,
 								cols       = 80,
 								rows       = 24,
 								progress   = -1,
 								last_exit  = -1,
 							}
-							pane_live_copy(alloc, &p, collections.map_alloc_get_or_zero(live, bid))
-							collections.array_alloc_append(&panes, p)
+							lv_ptr, _ := collections.get(live, bid)
+							pane_live_copy(alloc, &p, lv_ptr)
+							_ = collections.append(&panes, p)
 						}
-						t.panes = collections.array_alloc_slice(&panes)
+						t.panes = collections.to_slice(&panes)
 						if t.active == 0 && len(t.panes) > 0 { t.active = t.panes[0].id }
 						break
 					}
@@ -143,10 +143,10 @@ model_from_rex :: proc(list: []Rex_Session_Entry, views: ^collections.Map(string
 @(private = "file")
 rex_node_parse :: proc(alloc: Allocator, v: json.Value) -> ^Node_M {
 	if v == nil { return nil }
-	n := memory.allocator_new(alloc, Node_M)
+	n, _ := memory.new(Node_M, alloc)
 	if sp := json_field(v, "split"); sp != nil {
 		dir := json_text(sp, "direction")
-		n.split_id = strings.clone_or_empty(alloc, json_text(sp, "split_id"))
+		n.split_id, _ = strings.clone(json_text(sp, "split_id"), alloc)
 		n.axis = dir == "vertical" ? .Down : .Right
 		n.ratio = clamp(f32(json_float(sp, "ratio", 0.5)), 0.05, 0.95)
 		n.a = rex_node_parse(alloc, json_field(sp, "before"))
@@ -161,8 +161,8 @@ rex_node_parse :: proc(alloc: Allocator, v: json.Value) -> ^Node_M {
 
 model_free :: proc(m: ^Model) {
 	if m == nil { return }
-	memory.growing_arena_destroy(&m.arena)
-	memory.allocator_free_ptr(os.heap_allocator(), m)
+	memory.destroy(&m.arena)
+	memory.free(m, os.heap_allocator())
 }
 
 model_session :: proc(m: ^Model, id: u32) -> ^Session_M {
@@ -192,7 +192,7 @@ tab_pane :: proc(t: ^Tab_M, id: u32) -> ^Pane_M {
 // The panes of a layout, left to right and top to bottom.
 node_panes_m :: proc(n: ^Node_M, out: ^collections.Array(u32)) {
 	if n == nil { return }
-	if n.a == nil { if n.pane != 0 { collections.array_alloc_append(out, n.pane) }; return }
+	if n.a == nil { if n.pane != 0 { _ = collections.append(out, n.pane) }; return }
 	node_panes_m(n.a, out)
 	node_panes_m(n.b, out)
 }

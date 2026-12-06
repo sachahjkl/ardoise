@@ -28,7 +28,7 @@ palette_sources_add :: proc(app: ^App) {
 }
 
 palette_open_on :: proc(app: ^App, prefix: ui.Palette_Prefix) {
-	ui.palette_open(&app.palette, fmt.printf_alloc(context.temp_allocator, "%c", fmt.value(rune(ui.palette_prefix_char(prefix)))))
+	ui.palette_open(&app.palette, fmt.temp("{}", rune(ui.palette_prefix_char(prefix))))
 }
 
 NEW_SESSION_ID :: "new:"
@@ -38,7 +38,7 @@ sessions_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pal
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
 	al := ui.palette_answer_allocator(&a)
-	items := collections.array_alloc_make(al, ui.Palette_Item, 0)
+	items := collections.array_make(ui.Palette_Item, 0, al)
 	query := strings.trim_space(q.query)
 	exact := false
 	for h in hosts_shown(app.hosts) {
@@ -50,37 +50,38 @@ sessions_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pal
 			detail: string
 			switch {
 			case tabs == 0:                detail = i18n.tr("Rex session")
-			case tabs == 1 && s.dir != "": detail = fmt.printf_alloc(context.temp_allocator, i18n.tr("1 tab · %s"), fmt.value(s.dir))
+			case tabs == 1 && s.dir != "": detail = fmt.temp(i18n.tr("1 tab · {}"), s.dir)
 			case tabs == 1:                detail = i18n.tr("1 tab")
-			case s.dir != "":              detail = fmt.printf_alloc(context.temp_allocator, i18n.tr("%d tabs · %s"), fmt.value(tabs), fmt.value(s.dir))
-			case:                          detail = fmt.printf_alloc(context.temp_allocator, i18n.tr("%d tabs"), fmt.value(tabs))
+			case s.dir != "":              detail = fmt.temp(i18n.tr("{} tabs · {}"), tabs, s.dir)
+			case:                          detail = fmt.temp(i18n.tr("{} tabs"), tabs)
 			}
 			// (another program's session, Tower's: its name says whose)
-			if s.group != "" { detail = fmt.printf_alloc(context.temp_allocator, "%s · %s", fmt.value(s.group), fmt.value(detail)) }
-			if h != app.hosts.local { detail = fmt.printf_alloc(context.temp_allocator, "%s · %s", fmt.value(h.label), fmt.value(detail)) }
-			collections.array_alloc_append(&items, ui.palette_item_clone({
-				id = fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(s.id)),
+			if s.group != "" { detail = fmt.temp("{} · {}", s.group, detail) }
+			if h != app.hosts.local { detail = fmt.temp("{} · {}", h.label, detail) }
+			_ = collections.append(&items, ui.palette_item_clone({
+				id = fmt.temp("{}", s.id),
 				title = s.name, detail = detail, icon = lucide.LAYERS_2,
-				act = fmt.printf_alloc(context.temp_allocator, "session:%d", fmt.value(s.id)),
+				act = fmt.temp("session:{}", s.id),
 			}, al))
 		}
 	}
 	// (a name typed that no session has: its session, made by Enter)
 	if query != "" && !exact {
-		collections.array_alloc_append(&items, ui.palette_item_clone({
-			id = strings.concatenate(context.temp_allocator, []string{NEW_SESSION_ID, query}) or_else "",
-			title = fmt.printf_alloc(context.temp_allocator, i18n.tr("New session “%s”"), fmt.value(query)),
+		new_id, _ := strings.concatenate([]string{NEW_SESSION_ID, query}, context.temp_allocator)
+		_ = collections.append(&items, ui.palette_item_clone({
+			id = new_id,
+			title = fmt.temp(i18n.tr("New session “{}”"), query),
 			icon = lucide.FOLDER_PLUS,
 		}, al))
 	}
-	a.items = collections.array_alloc_slice(&items)
+	a.items = collections.to_slice(&items)
 	ui.palette_answer(q, &a)
 }
 
 @(private = "file")
 sessions_mark :: proc(src: ^ui.Palette_Source, id: string) -> bool {
 	app := (^App)(src.user)
-	return id == fmt.printf_alloc(context.temp_allocator, "%d", fmt.value(app.session))
+	return id == fmt.temp("{}", app.session)
 }
 
 @(private = "file")
