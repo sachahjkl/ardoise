@@ -30,13 +30,17 @@ Pane_View :: struct {
 	stream:         ^rex.Stream, // guarded by stream_lock
 	stream_lock:    sync.Mutex,
 	attached:       bool,
-	owned:          bool,        // session.own_block sent
 	gone:           Atomic(bool), // detached: freed once no reader holds it (holds = 0)
-	holds:          Atomic(int),  // active stream/thread holds
+	holds:          Atomic(int),  // active stream/thread/RPC holds
 	offset:         Atomic(u64),  // bytes fed so far
 	loaded:         Atomic(bool), // initial snapshot loaded
 	size_cols, size_rows: Atomic(int), // current grid size
-	size_sent:      Pane_Size,   // last size requested from Rex
+	size_lock:      sync.Mutex,  // guards owned, size_want, size_sent, size_in_flight, size_pending
+	owned:          bool,        // session.own_block confirmed on the current control connection
+	size_want:      Pane_Size,   // latest grid size laid out by the UI
+	size_sent:      Pane_Size,   // latest grid size sent to Rex
+	size_in_flight: bool,        // own_block or terminal.resize RPC currently in flight
+	size_pending:   bool,        // size_want needs to be sent once current RPC finishes
 	revives:        int,         // streams reopened in a row, each less than REVIVE_WINDOW after the last (stream_lock)
 	revived_at:     time.Monotonic_Instant, // (stream_lock)
 }
@@ -46,10 +50,10 @@ Pane_View :: struct {
 @(private = "file") REVIVE_LIMIT  :: 5
 
 // (under the connection's lock) A pane's view, made and attached with `size` when it has none.
-pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string, size: Pane_Size) -> ^Pane_View {
-	if pv, has := collections.get(&c.panes, id); has && pv != nil { return pv }
+pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string, size: Pane_Size) -> (pv: ^Pane_View, created: bool) {
+	if existing, has := collections.get(&c.panes, id); has && existing != nil { return existing, false }
 	heap := os.heap_allocator()
-	pv, _ := memory.new(Pane_View, heap)
+	pv, _ = memory.new(Pane_View, heap)
 	pv.id = id
 	pv.rex_id, _ = strings.clone(block_rex_id, heap)
 	pv.session_rex_id, _ = strings.clone(session_rex_id, heap)
@@ -66,23 +70,30 @@ pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string
 	}
 	pv.screen.on_resize = proc(user: rawptr, cols, rows: int, cell: [2]int) {
 		pv := (^Pane_View)(user)
+		if cols <= 0 || rows <= 0 { return }
 		s := Pane_Size{cols = u16(cols), rows = u16(rows), cell_w = u16(cell.x), cell_h = u16(cell.y)}
-		if s == pv.size_sent { return }
-		pv.size_sent = s
-		// Optimistic local rewrap on the exact same frame so zooming/resizing has zero visual lag.
-		pv.size_cols.store(cols, .Release)
-		pv.size_rows.store(rows, .Release)
-		termview.screen_resize(&pv.screen, cols, rows, cell)
-		if !pv.owned {
-			pv.owned = true
-			conn_call(pv.conn, "session.own_block", fmt.temp(
-				`{{"session_id":{},"block_ids":[{}],"mode":"take"}}`,
-				json_quoted(pv.session_rex_id), json_quoted(pv.rex_id)))
+		sync.mutex_lock(&pv.size_lock)
+		same_remote := s == pv.size_sent && pv.owned && !pv.size_in_flight && !pv.size_pending
+		pv.size_want = s
+		start := false
+		if !same_remote {
+			pv.size_pending = true
+			if !pv.size_in_flight {
+				pv.size_in_flight = true
+				start = true
+			}
 		}
-		conn_size(pv.conn, pv.session_rex_id, pv.rex_id, s)
+		sync.mutex_unlock(&pv.size_lock)
+		// Optimistic local rewrap on the exact same frame so zooming/resizing has zero visual lag.
+		if pv.size_cols.load(.Acquire) != cols || pv.size_rows.load(.Acquire) != rows || pv.screen.cell != cell {
+			pv.size_cols.store(cols, .Release)
+			pv.size_rows.store(rows, .Release)
+			termview.screen_resize(&pv.screen, cols, rows, cell)
+		}
+		pv.view.fixed = {cols, rows}
+		if start { pane_size_pump(pv) }
 	}
 	termview.init(&pv.view, termview.screen_source(&pv.screen), cols, rows)
-	pv.size_sent = size
 	pv.attached = true
 	_ = collections.set(&c.panes, id, pv)
 
@@ -93,7 +104,82 @@ pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string
 		memory.free(k, heap)
 	}
 	pane_stream_start(c, pv, ticket)
-	return pv
+	return pv, true
+}
+
+// Sends one ownership claim or terminal.resize RPC at a time per pane, coalescing rapid intermediate sizes.
+// Caller must already hold pv.size_in_flight == true.
+@(private = "file")
+pane_size_pump :: proc(pv: ^Pane_View) {
+	sync.mutex_lock(&pv.size_lock)
+	if pv.gone.load(.Acquire) || !pv.size_pending {
+		pv.size_in_flight = false
+		sync.mutex_unlock(&pv.size_lock)
+		return
+	}
+	need_own := !pv.owned
+	s := pv.size_want
+	if s.cols == 0 || s.rows == 0 {
+		pv.size_pending = false
+		pv.size_in_flight = false
+		sync.mutex_unlock(&pv.size_lock)
+		return
+	}
+	if !need_own && s == pv.size_sent {
+		pv.size_pending = false
+		pv.size_in_flight = false
+		sync.mutex_unlock(&pv.size_lock)
+		return
+	}
+	if !need_own {
+		pv.size_pending = false
+		pv.size_sent = s
+	}
+	sync.mutex_unlock(&pv.size_lock)
+
+	_ = pv.holds.add(1, .Acq_Rel)
+	if need_own {
+		conn_call(pv.conn, "session.own_block", fmt.temp(
+			`{{"session_id":{},"block_ids":[{}],"mode":"take"}}`,
+			json_quoted(pv.session_rex_id), json_quoted(pv.rex_id)), proc(user: rawptr, _res, ec, _em: string) {
+			pv := (^Pane_View)(user)
+			defer pane_unhold(pv)
+			if ec != "" || pv.gone.load(.Acquire) {
+				sync.mutex_lock(&pv.size_lock)
+				pv.size_in_flight = false
+				sync.mutex_unlock(&pv.size_lock)
+				return
+			}
+			sync.mutex_lock(&pv.size_lock)
+			pv.owned = true
+			sync.mutex_unlock(&pv.size_lock)
+			pane_size_pump(pv)
+		}, pv)
+		return
+	}
+	payload: string
+	if s.cell_w > 0 && s.cell_h > 0 {
+		payload = fmt.temp(
+			`{{"session_id":{},"block_id":{},"args":{{"columns":{},"rows":{},"cell_width_px":{},"cell_height_px":{}}}}}`,
+			json_quoted(pv.session_rex_id), json_quoted(pv.rex_id), s.cols, s.rows, s.cell_w, s.cell_h)
+	} else {
+		payload = fmt.temp(
+			`{{"session_id":{},"block_id":{},"args":{{"columns":{},"rows":{}}}}}`,
+			json_quoted(pv.session_rex_id), json_quoted(pv.rex_id), s.cols, s.rows)
+	}
+	conn_call(pv.conn, "com.superlogical.terminal.resize", payload, proc(user: rawptr, _res, ec, _em: string) {
+		pv := (^Pane_View)(user)
+		defer pane_unhold(pv)
+		if ec != "" || pv.gone.load(.Acquire) {
+			sync.mutex_lock(&pv.size_lock)
+			pv.size_sent = {}
+			pv.size_pending = true
+			pv.size_in_flight = false
+			sync.mutex_unlock(&pv.size_lock)
+			return
+		}
+		pane_size_pump(pv)
+	}, pv)
 }
 
 // Opens the Rex terminal data stream on a lightweight background thread (never blocks the UI thread).
@@ -179,7 +265,29 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 					}
 				}
 			}
-			if cols > 0 && rows > 0 {
+			sync.mutex_lock(&pv.size_lock)
+			want := pv.size_want
+			has_want := want.cols > 0 && want.rows > 0
+			need_send := false
+			if has_want && (int(want.cols) != cols || int(want.rows) != rows) {
+				pv.size_pending = true
+				if !pv.size_in_flight {
+					pv.size_in_flight = true
+					need_send = true
+				}
+			}
+			sync.mutex_unlock(&pv.size_lock)
+			if has_want {
+				if int(want.cols) != cols || int(want.rows) != rows {
+					termview.screen_resize(&pv.screen, int(want.cols), int(want.rows), {int(want.cell_w), int(want.cell_h)})
+					pv.size_cols.store(int(want.cols), .Release)
+					pv.size_rows.store(int(want.rows), .Release)
+					if need_send { pane_size_pump(pv) }
+				} else {
+					pv.size_cols.store(cols, .Release)
+					pv.size_rows.store(rows, .Release)
+				}
+			} else if cols > 0 && rows > 0 {
 				pv.size_cols.store(cols, .Release)
 				pv.size_rows.store(rows, .Release)
 			}
@@ -198,6 +306,12 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 		resize = proc(user: rawptr, cols, rows, cw, ch: int) {
 			pv := (^Pane_View)(user)
 			if pv.gone.load(.Acquire) || cols <= 0 || rows <= 0 { return }
+			sync.mutex_lock(&pv.size_lock)
+			busy := pv.size_in_flight || pv.size_pending
+			want := pv.size_want
+			sync.mutex_unlock(&pv.size_lock)
+			// While a newer local resize is in flight, ignore stale intermediate server resize APCs so the pane does not jump backward.
+			if busy && want.cols > 0 && (cols != int(want.cols) || rows != int(want.rows)) { return }
 			if pv.size_cols.load(.Acquire) != cols || pv.size_rows.load(.Acquire) != rows {
 				termview.screen_resize(&pv.screen, cols, rows, {cw, ch})
 				pv.size_cols.store(cols, .Release)
@@ -257,6 +371,20 @@ pane_stream_revive :: proc(c: ^Conn, pv: ^Pane_View) {
 	}
 	if give_up { return }
 	pv.offset.store(0, .Release)
+	// Control connection or stream restarted: re-claim ownership and re-send the laid-out size.
+	sync.mutex_lock(&pv.size_lock)
+	pv.owned = false
+	pv.size_sent = {}
+	need_send := false
+	if pv.size_want.cols > 0 && pv.size_want.rows > 0 {
+		pv.size_pending = true
+		if !pv.size_in_flight {
+			pv.size_in_flight = true
+			need_send = true
+		}
+	}
+	sync.mutex_unlock(&pv.size_lock)
+	if need_send { pane_size_pump(pv) }
 	ticket := ""
 	sync.mutex_lock(&c.lock)
 	if k, val, ok := collections.remove_kv(&c.tickets, pv.rex_id); ok {

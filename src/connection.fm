@@ -488,7 +488,8 @@ conn_run :: proc(c: ^Conn) {
 			c.why, _ = strings.clone(why, heap)
 			sync.mutex_unlock(&c.lock)
 			tries += 1
-			c.state.store(tries == 1 ? Conn_State.Connecting : Conn_State.Lost, .Release)
+			refused := strings.contains(why, " 403 ") || strings.contains(why, "refused")
+			c.state.store(refused ? Conn_State.Refused : (tries == 1 ? Conn_State.Connecting : Conn_State.Lost), .Release)
 			conn_wake(c)
 			for wait := min(50 << uint(min(tries, 6)), 3000); wait > 0 && !c.stopping.load(.Acquire); wait -= 10 { thread.sleep(10 * time.Millisecond) }
 			memory.clear(&scratch)
@@ -782,12 +783,27 @@ extract_view_json :: proc(raw: string) -> string {
 	return ""
 }
 
-// The interface's side: each host's newer model; for the host shown, attaches the panes of the tab shown, detaches
-// the ones that went. Every host's events.
+// The interface's side: each host's newer model; for the host shown, attaches every tab's panes of the shown session,
+// detaches the ones that went. When the local server is away and no session is shown, switches to a ready remote host.
 model_take :: proc(app: ^App) {
 	if app.hosts == nil { return }
 	hosts_follow(app)
-	for h in hosts_shown(app.hosts) { host_take(app, h) }
+	list := hosts_shown(app.hosts)
+	for h in list { host_take(app, h) }
+	// On systems with no local Rex server (e.g. Windows), if we are still sitting on the offline local host and a
+	// remote computer is ready, switch to it automatically instead of leaving the window on an empty screen.
+	if app.host == app.hosts.local && shown_tab(app) == nil {
+		local_ready := app.hosts.local.conn != nil && app.hosts.local.conn.state.load(.Acquire) == .Ready
+		if !local_ready {
+			for h in list {
+				if h == app.hosts.local || h.conn == nil { continue }
+				if h.conn.state.load(.Acquire) == .Ready && h.model != nil && len(h.model.sessions) > 0 {
+					host_show(app, h, h.model.sessions[0].id)
+					break
+				}
+			}
+		}
+	}
 }
 
 @(private = "file")
@@ -832,10 +848,9 @@ host_take :: proc(app: ^App, h: ^Host) {
 	}
 }
 
-@(private = "file")
 model_reconcile :: proc(app: ^App) {
 	m := app.model
-	if m == nil { return }
+	if m == nil || app.conn == nil { return }
 	s := model_session(m, app.session)
 	if s == nil {
 		// Prefer a session that already has tabs loaded (the bootstrapped/attached one), else the first session.
@@ -854,25 +869,18 @@ model_reconcile :: proc(app: ^App) {
 		sync.mutex_unlock(&app.conn.lock)
 		if need_attach { conn_attach_session(app.conn, s.rex_id) }
 	}
-	t := shown_tab(app)
-	wanted := collections.map_make(u32, bool, 8, context.temp_allocator)
-	if t != nil {
-		ids := collections.array_make(u32, 0, context.temp_allocator)
-		node_panes_m(t.layout, &ids)
-		sync.mutex_lock(&app.conn.lock)
-		for id in collections.to_slice(&ids) {
-			_ = collections.set(&wanted, id, true)
-			if p := tab_pane(t, id); p != nil {
-				sz := Pane_Size{cols = u16(max(p.cols, 2)), rows = u16(max(p.rows, 2))}
-				pv := pane_view_attach(app.conn, id, p.rex_id, p.session_id, sz)
-				termview.screen_colors(&pv.screen, app.colors.background, app.colors.foreground, app.colors.cursor, &app.colors.palette)
-			}
-		}
-		// Keep panes of the shown session attached so tab switches are instant; detach panes that no longer exist.
+	// Attach every tab's panes in the shown session so tab switches are instant and never blank; detach panes of other sessions.
+	if s != nil && len(s.tabs) > 0 {
 		live := collections.map_make(u32, bool, 16, context.temp_allocator)
-		if s != nil {
-			for &tab in s.tabs {
-				for &p in tab.panes { _ = collections.set(&live, p.id, true) }
+		sync.mutex_lock(&app.conn.lock)
+		for &tab in s.tabs {
+			for &p in tab.panes {
+				_ = collections.set(&live, p.id, true)
+				sz := Pane_Size{cols = u16(max(p.cols, 2)), rows = u16(max(p.rows, 2))}
+				pv, created := pane_view_attach(app.conn, p.id, p.rex_id, p.session_id, sz)
+				if created {
+					termview.screen_colors(&pv.screen, app.colors.background, app.colors.foreground, app.colors.cursor, &app.colors.palette)
+				}
 			}
 		}
 		stale := collections.array_make(^Pane_View, 0, context.temp_allocator)
@@ -885,11 +893,17 @@ model_reconcile :: proc(app: ^App) {
 		for pv in collections.to_slice(&stale) { pane_view_detach(app.conn, pv) }
 		sync.mutex_unlock(&app.conn.lock)
 		// (every tab's label and icon says what its panes run: each pane of the session is asked once)
-		if s != nil {
-			for &tab in s.tabs { for &p in tab.panes { pane_live_probe(app.conn, p.session_id, p.rex_id) } }
-		}
+		for &tab in s.tabs { for &p in tab.panes { pane_live_probe(app.conn, p.session_id, p.rex_id) } }
+	}
+	t := shown_tab(app)
+	if t != nil {
+		ids := collections.array_make(u32, 0, context.temp_allocator)
+		node_panes_m(t.layout, &ids)
+		wanted := collections.map_make(u32, bool, 8, context.temp_allocator)
+		for id in collections.to_slice(&ids) { _ = collections.set(&wanted, id, true) }
 		if !collections.has(&wanted, app.focus) {
 			app.focus = collections.has(&wanted, t.active) ? t.active : (ids.count > 0 ? ids.data[0] : 0)
+			app.focus_built = 0
 		}
 	}
 }

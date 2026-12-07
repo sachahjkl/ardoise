@@ -1,9 +1,9 @@
 #module ardoise
 
-// Every host in one window (src/md/features/hosts.md): this computer first, then each Rex server of the host list that
-// the local server keeps (hosts.list, hosts_changed). Each host has a connection of its own. The local connection's
-// reader applies the list: it starts the connection of a host that comes, and hands a host that goes to the interface,
-// which lets the window leave it and stops its connection on a task.
+// Every host in one window (src/md/features/hosts.md): this computer first, then each Rex server from the local
+// server's host list (hosts.list, hosts_changed) merged with Ardoise's own saved list (hosts.json, used when no local
+// Rex server is running, such as on Windows, or when a shared local server cannot write hosts). Each host has its own
+// connection.
 
 #import "std:collections"
 json :: #import "std:encoding/json"
@@ -13,13 +13,25 @@ fmt :: #import "std:format"
 #import "std:slice"
 #import "std:strings"
 #import "std:sync"
+strconv :: #import "std:text/strconv"
+ascii :: #import "trame:ascii"
 i18n :: #import "trame:i18n"
 tasks :: #import "trame:tasks"
+#import "trame:ui"
+
+Host_Entry :: struct {
+	id:        string,   // owned (Rex host id, or "local:<label>")
+	label:     string,   // owned
+	endpoints: []string, // owned
+	from_rex:  bool,     // came from the local Rex server's hosts.list
+}
 
 Host :: struct {
-	id:           string,     // Rex's host id ("" for this computer; owned)
+	id:           string,     // Rex's host id or local entry id ("" for this computer; owned)
 	label:        string,     // owned
 	endpoints:    []string,   // owned
+	from_rex:     bool,       // listed by the local Rex server
+	from_saved:   bool,       // saved in Ardoise's hosts.json
 	conn:         ^Conn,
 	// the interface's side
 	model:        ^Model,     // this host's latest model (model_take)
@@ -27,20 +39,37 @@ Host :: struct {
 }
 
 Hosts :: struct {
-	lock:     sync.Mutex,
-	local:    ^Host,            // this computer: never replaced (the interface reads it without the lock)
-	list:     collections.Array(^Host), // [0]: this computer
-	gone:     collections.Array(^Host), // dropped by the list, for the interface to let go
-	hash:     string,           // of the list last applied (owned)
-	local_id: string,           // this computer's host_id (owned)
-	serial:   u64,              // a change of the list
+	lock:       sync.Mutex,
+	local:      ^Host,                     // this computer: never replaced (the interface reads it without the lock)
+	list:       collections.Array(^Host),  // [0]: this computer
+	gone:       collections.Array(^Host),  // dropped by the list, for the interface to let go
+	rex_list:   collections.Array(Host_Entry), // hosts reported by local Rex server
+	saved_list: collections.Array(Host_Entry), // hosts saved locally in hosts.json
+	saved_path: string,                    // path to hosts.json (owned; "": do not touch disk)
+	hash:       string,                    // of the Rex list last applied (owned)
+	local_id:   string,                    // this computer's host_id (owned)
+	wake:       proc(user: rawptr),        // window wake hook copied onto every remote Conn
+	wake_user:  rawptr,
+	serial:     u64,                       // a change of the list
 }
 
-hosts_make :: proc(local: ^Conn) -> ^Hosts {
+@(private = "file")
+host_entry_free :: proc(e: Host_Entry) {
+	heap := os.heap_allocator()
+	memory.free(e.id, heap)
+	memory.free(e.label, heap)
+	for ep in e.endpoints { memory.free(ep, heap) }
+	memory.free(e.endpoints, heap)
+}
+
+hosts_make :: proc(local: ^Conn, saved_path: string = "") -> ^Hosts {
 	heap := os.heap_allocator()
 	hs, _ := memory.new(Hosts, heap)
 	hs.list = collections.array_make(^Host, 0, heap)
 	hs.gone = collections.array_make(^Host, 0, heap)
+	hs.rex_list = collections.array_make(Host_Entry, 0, heap)
+	hs.saved_list = collections.array_make(Host_Entry, 0, heap)
+	if saved_path != "" { hs.saved_path, _ = strings.clone(saved_path, heap) }
 	h, _ := memory.new(Host, heap)
 	h.label, _ = strings.clone(i18n.tr("This computer"), heap)
 	h.conn = local
@@ -52,6 +81,100 @@ hosts_make :: proc(local: ^Conn) -> ^Hosts {
 		local.label, _ = strings.clone(h.label, heap)
 	}
 	return hs
+}
+
+// Attaches the window's wake callback to Hosts and every existing remote connection.
+hosts_set_wake :: proc(hs: ^Hosts, wake: proc(user: rawptr), user: rawptr) {
+	sync.mutex_lock(&hs.lock)
+	hs.wake, hs.wake_user = wake, user
+	list := collections.to_slice(&hs.list)
+	for h in list {
+		if h.conn == nil { continue }
+		sync.mutex_lock(&h.conn.lock)
+		h.conn.wake, h.conn.wake_user = wake, user
+		sync.mutex_unlock(&h.conn.lock)
+		conn_wake(h.conn)
+	}
+	sync.mutex_unlock(&hs.lock)
+}
+
+// Loads saved remote computers from `hs.saved_path` (called once at startup before the window is shown).
+hosts_load_saved :: proc(hs: ^Hosts) {
+	if hs == nil || hs.saved_path == "" { return }
+	data, err := os.read_entire_file(hs.saved_path, context.temp_allocator)
+	if err != .None || len(data) == 0 { return }
+	v, jerr := json.parse(data, allocator = context.temp_allocator)
+	if jerr.kind != .None { return }
+	arr, ok := json.as_array(json_field(v, "hosts"))
+	if !ok { return }
+	heap := os.heap_allocator()
+	sync.mutex_lock(&hs.lock)
+	defer sync.mutex_unlock(&hs.lock)
+	for e in collections.to_slice(&hs.saved_list) { host_entry_free(e) }
+	collections.clear(&hs.saved_list)
+	for hv in arr {
+		label := strings.trim_space(json_text(hv, "label"))
+		if label == "" { continue }
+		eps := collections.array_make(string, 0, context.temp_allocator)
+		if earr, eok := json.as_array(json_field(hv, "endpoints")); eok {
+			for ev in earr {
+				if s, is := ev.(json.String); is && strings.trim_space(s) != "" {
+					_ = collections.append(&eps, strings.trim_space(s))
+				}
+			}
+		}
+		if eps.count == 0 { continue }
+		id := json_text(hv, "id")
+		if id == "" { id = fmt.temp("local:{}", label) }
+		entry := Host_Entry{}
+		entry.id, _ = strings.clone(id, heap)
+		entry.label, _ = strings.clone(label, heap)
+		entry.endpoints, _ = memory.make_slice(string, eps.count, heap)
+		for ep, i in collections.to_slice(&eps) { entry.endpoints[i], _ = strings.clone(ep, heap) }
+		_ = collections.append(&hs.saved_list, entry)
+	}
+	hosts_rebuild_locked(hs)
+}
+
+// Serializes `hs.saved_list` to JSON (caller holds `hs.lock`) and writes it asynchronously on `pool`.
+@(private = "file")
+hosts_save_async :: proc(app: ^App) {
+	hs := app.hosts
+	if hs == nil || hs.saved_path == "" { return }
+	heap := os.heap_allocator()
+	sync.mutex_lock(&hs.lock)
+	b := strings.builder_make(256, heap)
+	_, _ = strings.builder_write_string(&b, `{"hosts":[`)
+	for e, i in collections.to_slice(&hs.saved_list) {
+		if i > 0 { _ = strings.builder_write_byte(&b, ',') }
+		_, _ = fmt.write(&b, `{{"id":{},"label":{},"endpoints":[`, json_quoted(e.id), json_quoted(e.label))
+		for ep, j in e.endpoints {
+			if j > 0 { _ = strings.builder_write_byte(&b, ',') }
+			_, _ = strings.builder_write_string(&b, json_quoted(ep))
+		}
+		_, _ = strings.builder_write_string(&b, "]}")
+	}
+	_, _ = strings.builder_write_string(&b, "]}\n")
+	payload := strings.to_string(&b)
+	target, _ := strings.clone(hs.saved_path, heap)
+	sync.mutex_unlock(&hs.lock)
+
+	Save_Job :: struct { path, body: string }
+	job, _ := memory.new(Save_Job, heap)
+	job^ = {target, payload}
+	tasks.add(&app.pool, proc(data: rawptr) {
+		j := (^Save_Job)(data)
+		h := os.heap_allocator()
+		defer {
+			memory.free(j.path, h)
+			memory.free(j.body, h)
+			memory.free(j, h)
+		}
+		if slash := strings.last_index_any(j.path, "/\\"); slash > 0 {
+			_ = os.make_directory_all(j.path[:slash])
+		}
+		_ = os.write_entire_file(j.path, transmute([]u8)j.body)
+	}, job)
 }
 
 // The interface's copy of the list: the hosts shown this frame.
@@ -89,8 +212,7 @@ hosts_refresh :: proc(c: ^Conn) {
 	}, c)
 }
 
-// The list as the server gave it: a host that comes gets its connection; a host that goes, or whose endpoints changed,
-// goes to `gone`. The local connection's reader runs it.
+// The list as the server gave it: merged with locally saved hosts; new hosts start connecting and dropped hosts go to `gone`.
 @(private = "file")
 hosts_apply :: proc(local: ^Conn, v: json.Value) {
 	heap := os.heap_allocator()
@@ -100,9 +222,8 @@ hosts_apply :: proc(local: ^Conn, v: json.Value) {
 	defer sync.mutex_unlock(&hs.lock)
 	memory.free(hs.hash, heap)
 	hs.hash, _ = strings.clone(json_text(v, "hash"), heap)
-	kept := collections.array_make(^Host, 0, heap)
-	_ = collections.append(&kept, hs.local)
-	cur_list := collections.to_slice(&hs.list)
+	for e in collections.to_slice(&hs.rex_list) { host_entry_free(e) }
+	collections.clear(&hs.rex_list)
 	for hv in listed {
 		id := json_text(hv, "id")
 		if id == "" || (hs.local_id != "" && json_text(hv, "host_id") == hs.local_id) { continue }
@@ -113,23 +234,78 @@ hosts_apply :: proc(local: ^Conn, v: json.Value) {
 		eps_slice := collections.to_slice(&eps)
 		if len(eps_slice) == 0 { continue }
 		label := json_text(hv, "label")
+		entry := Host_Entry{from_rex = true}
+		entry.id, _ = strings.clone(id, heap)
+		entry.label, _ = strings.clone(label, heap)
+		entry.endpoints, _ = memory.make_slice(string, len(eps_slice), heap)
+		for e, i in eps_slice { entry.endpoints[i], _ = strings.clone(e, heap) }
+		_ = collections.append(&hs.rex_list, entry)
+	}
+	hosts_rebuild_locked(hs)
+	conn_wake(local)
+}
+
+// Rebuilds `hs.list` from `hs.rex_list` + `hs.saved_list` (deduplicating case-insensitively by label), preserving
+// live connections for unchanged entries and moving removed entries to `hs.gone`. Caller holds `hs.lock`.
+@(private = "file")
+hosts_rebuild_locked :: proc(hs: ^Hosts) {
+	heap := os.heap_allocator()
+	kept := collections.array_make(^Host, 0, heap)
+	_ = collections.append(&kept, hs.local)
+	cur_list := collections.to_slice(&hs.list)
+
+	add_or_keep :: proc(hs: ^Hosts, kept: ^collections.Array(^Host), cur_list: []^Host, e: Host_Entry, from_rex, from_saved: bool) {
+		// Deduplicate case-insensitively against hosts already added in this rebuild.
+		for existing in collections.to_slice(kept)[1:] {
+			if ascii.equal_fold(existing.label, e.label) {
+				if from_saved { existing.from_saved = true }
+				return
+			}
+		}
+		heap := os.heap_allocator()
 		old: ^Host
-		for h in cur_list[1:] { if h.id == id { old = h } }
-		if old != nil && old.label == label && slice.equal(old.endpoints, eps_slice) {
-			_ = collections.append(&kept, old)
-			continue
+		for h in cur_list[1:] {
+			if h.id == e.id || (ascii.equal_fold(h.label, e.label) && slice.equal(h.endpoints, e.endpoints)) {
+				old = h
+				break
+			}
+		}
+		if old != nil && old.label == e.label && slice.equal(old.endpoints, e.endpoints) {
+			old.from_rex = from_rex
+			old.from_saved = from_saved
+			_ = collections.append(kept, old)
+			return
 		}
 		h, _ := memory.new(Host, heap)
-		h.id, _ = strings.clone(id, heap)
-		h.label, _ = strings.clone(label, heap)
-		h.endpoints, _ = memory.make_slice(string, len(eps_slice), heap)
-		for e, i in eps_slice { h.endpoints[i], _ = strings.clone(e, heap) }
-		h.conn = conn_start(h.endpoints, label, local = false)
-		sync.mutex_lock(&h.conn.lock)
-		h.conn.wake, h.conn.wake_user = local.wake, local.wake_user
-		sync.mutex_unlock(&h.conn.lock)
-		_ = collections.append(&kept, h)
+		h.id, _ = strings.clone(e.id, heap)
+		h.label, _ = strings.clone(e.label, heap)
+		h.endpoints, _ = memory.make_slice(string, len(e.endpoints), heap)
+		for ep, i in e.endpoints { h.endpoints[i], _ = strings.clone(ep, heap) }
+		h.from_rex = from_rex
+		h.from_saved = from_saved
+		h.conn = conn_start(h.endpoints, e.label, local = false)
+		wake := hs.wake
+		wake_user := hs.wake_user
+		if wake == nil && hs.local != nil && hs.local.conn != nil {
+			sync.mutex_lock(&hs.local.conn.lock)
+			wake, wake_user = hs.local.conn.wake, hs.local.conn.wake_user
+			sync.mutex_unlock(&hs.local.conn.lock)
+		}
+		if wake != nil {
+			sync.mutex_lock(&h.conn.lock)
+			h.conn.wake, h.conn.wake_user = wake, wake_user
+			sync.mutex_unlock(&h.conn.lock)
+		}
+		_ = collections.append(kept, h)
 	}
+
+	for e in collections.to_slice(&hs.rex_list) {
+		add_or_keep(hs, &kept, cur_list, e, from_rex = true, from_saved = false)
+	}
+	for e in collections.to_slice(&hs.saved_list) {
+		add_or_keep(hs, &kept, cur_list, e, from_rex = false, from_saved = true)
+	}
+
 	kept_slice := collections.to_slice(&kept)
 	for h in cur_list[1:] {
 		if !slice.contains(kept_slice, h) { _ = collections.append(&hs.gone, h) }
@@ -137,7 +313,6 @@ hosts_apply :: proc(local: ^Conn, v: json.Value) {
 	collections.destroy(&hs.list)
 	hs.list = kept
 	hs.serial += 1
-	conn_wake(local)
 }
 
 // The interface lets go of the hosts the list dropped: the window leaves one it shows, and its connection stops on a
@@ -169,8 +344,13 @@ hosts_free :: proc(hs: ^Hosts) {
 	heap := os.heap_allocator()
 	for h in collections.to_slice(&hs.list) { host_free(h) }
 	for h in collections.to_slice(&hs.gone) { host_free(h) }
+	for e in collections.to_slice(&hs.rex_list) { host_entry_free(e) }
+	for e in collections.to_slice(&hs.saved_list) { host_entry_free(e) }
 	collections.destroy(&hs.list)
 	collections.destroy(&hs.gone)
+	collections.destroy(&hs.rex_list)
+	collections.destroy(&hs.saved_list)
+	memory.free(hs.saved_path, heap)
 	memory.free(hs.hash, heap)
 	memory.free(hs.local_id, heap)
 	memory.free(hs, heap)
@@ -179,15 +359,21 @@ hosts_free :: proc(hs: ^Hosts) {
 // The window shows `h`'s session `session` (0: the one it shows, else its first).
 host_show :: proc(app: ^App, h: ^Host, session: u32) {
 	if h == nil { return }
-	if app.host != h {
+	switched := app.host != h
+	if switched {
 		app.host = h
 		app.conn = h.conn
 		app.model = h.model
-		app.model_serial = 0
+		app.model_serial = h.model_serial
 		app.focus = 0
+		app.focus_built = 0
 		app.session = 0
 	}
-	if session != 0 { session_show(app, session) }
+	if session != 0 {
+		session_show(app, session)
+	} else if switched {
+		model_reconcile(app)
+	}
 	host_settle(app)
 }
 
@@ -205,26 +391,197 @@ host_new_session :: proc(app: ^App, h: ^Host) {
 	session_new(app, "")
 }
 
-// "label endpoint [endpoint...]", as `rex hosts add` takes them: the host goes to the local server's list.
-host_add :: proc(app: ^App, line: string) -> bool {
-	fields, _ := strings.fields(line, context.temp_allocator)
-	if len(fields) < 2 { return false }
-	eps := collections.array_make(string, len(fields) - 1, context.temp_allocator)
-	for e in fields[1:] { _ = collections.append(&eps, json_quoted(e)) }
-	joined, _ := strings.join(collections.to_slice(&eps), ",", context.temp_allocator)
+// Extracts a clean default display label from an endpoint (e.g. "house-desktop:7297" -> "house-desktop",
+// "wss://studio.tail1234.ts.net/" -> "studio.tail1234.ts.net", "[::1]:7297" -> "::1").
+host_default_label :: proc(endpoint: string, allocator: Allocator = context.temp_allocator) -> string {
+	s := strings.trim_space(endpoint)
+	for prefix in ([]string{"wss://", "ws://", "https://", "http://", "unix://"}) {
+		if strings.has_prefix(s, prefix) { s = s[len(prefix):]; break }
+	}
+	if slash := strings.index_any(s, "/?#"); slash > 0 { s = s[:slash] }
+	if strings.has_prefix(s, "[") {
+		if close := strings.index_byte(s, ']'); close > 1 { s = s[1:close] }
+	} else if colon := strings.last_index_byte(s, ':'); colon > 0 && strings.count(s, ":") == 1 {
+		s = s[:colon]
+	}
+	s = strings.trim_right(s, "/")
+	if s == "" { s = strings.trim_space(endpoint) }
+	res, _ := strings.clone(s, allocator)
+	return res
+}
+
+// Validates a single endpoint string (rejects invalid ports or empty hosts).
+@(private = "file")
+host_validate_endpoint :: proc(ep: string) -> string {
+	e := strings.trim_space(ep)
+	if e == "" { return i18n.tr("Enter a hostname or IP address") }
+	if strings.has_prefix(e, "unix://") || strings.has_prefix(e, "/") || strings.has_prefix(e, "\\") || strings.has_prefix(e, "npipe:") {
+		return ""
+	}
+	s := e
+	for prefix in ([]string{"wss://", "ws://", "https://", "http://"}) {
+		if strings.has_prefix(s, prefix) { s = s[len(prefix):]; break }
+	}
+	if slash := strings.index_any(s, "/?#"); slash >= 0 { s = s[:slash] }
+	if s == "" { return i18n.tr("Enter a hostname or IP address") }
+	if strings.has_prefix(s, "[") {
+		close := strings.index_byte(s, ']')
+		if close <= 1 { return i18n.tr("Invalid host address") }
+		after := s[close + 1:]
+		if after != "" {
+			if len(after) < 2 || after[0] != ':' { return i18n.tr("Invalid port in host address") }
+			p, pok := strconv.parse_int(after[1:], 10)
+			if !pok || p <= 0 || p > 65535 { return i18n.tr("Invalid port in host address") }
+		}
+		return ""
+	}
+	if strings.count(s, ":") == 1 {
+		colon := strings.index_byte(s, ':')
+		if colon == 0 { return i18n.tr("Enter a hostname or IP address") }
+		p, pok := strconv.parse_int(s[colon + 1:], 10)
+		if !pok || p <= 0 || p > 65535 { return i18n.tr("Invalid port in host address") }
+	}
+	return ""
+}
+
+// Parses and validates the two "Add a computer" inputs: required `host_raw` (hostname, IP, optional :port, or URL)
+// and optional `name_raw` (defaults to the host when blank).
+host_parse_input :: proc(host_raw, name_raw: string, allocator: Allocator = context.temp_allocator) -> (label: string, endpoints: []string, err: string) {
+	fields, _ := strings.fields(strings.trim_space(host_raw), context.temp_allocator)
+	if len(fields) == 0 {
+		return "", nil, i18n.tr("Enter a hostname or IP address")
+	}
+	for ep in fields {
+		if verr := host_validate_endpoint(ep); verr != "" {
+			return "", nil, verr
+		}
+	}
+	lbl := strings.trim_space(name_raw)
+	if lbl == "" { lbl = host_default_label(fields[0], context.temp_allocator) }
+	if len(lbl) > 64 {
+		return "", nil, i18n.tr("Name must be 64 characters or fewer")
+	}
+	label, _ = strings.clone(lbl, allocator)
+	endpoints, _ = memory.make_slice(string, len(fields), allocator)
+	for ep, i in fields { endpoints[i], _ = strings.clone(ep, allocator) }
+	return label, endpoints, ""
+}
+
+// Stores a computer in Ardoise's local list (`hs.saved_list`), rebuilds connections, and writes `hosts.json`.
+hosts_local_add :: proc(app: ^App, label: string, endpoints: []string) -> ^Host {
+	hs := app.hosts
+	heap := os.heap_allocator()
+	sync.mutex_lock(&hs.lock)
+	// Replace any existing saved entry with the same label (case-insensitive)
+	for i := hs.saved_list.count - 1; i >= 0; i -= 1 {
+		if ascii.equal_fold(hs.saved_list.data[i].label, label) {
+			host_entry_free(hs.saved_list.data[i])
+			_ = collections.unordered_remove(&hs.saved_list, i)
+		}
+	}
+	entry := Host_Entry{}
+	entry.id = fmt.to_string("local:{}", label, allocator = heap)
+	entry.label, _ = strings.clone(label, heap)
+	entry.endpoints, _ = memory.make_slice(string, len(endpoints), heap)
+	for ep, i in endpoints { entry.endpoints[i], _ = strings.clone(ep, heap) }
+	_ = collections.append(&hs.saved_list, entry)
+	hosts_rebuild_locked(hs)
+	added: ^Host
+	for h in collections.to_slice(&hs.list)[1:] {
+		if ascii.equal_fold(h.label, label) { added = h; break }
+	}
+	sync.mutex_unlock(&hs.lock)
+	hosts_save_async(app)
+	host_settle(app)
+	return added
+}
+
+// Adds a computer from the two-field dialog (`host_raw`: hostname/IP/URL, `name_raw`: optional label).
+// When the local Rex server is ready, sends `hosts.put` and falls back to local persistence if the server refuses it
+// for non-conflict reasons (e.g. read-only system server). When no local server is running (e.g. Windows), saves and
+// connects immediately via Ardoise's local host list.
+host_add :: proc(app: ^App, host_raw, name_raw: string) -> (ok: bool, err: string) {
+	label, endpoints, perr := host_parse_input(host_raw, name_raw, context.temp_allocator)
+	if perr != "" { return false, perr }
+	for h in hosts_shown(app.hosts) {
+		if h != app.hosts.local && ascii.equal_fold(h.label, label) {
+			return false, i18n.tr("A computer with this name already exists")
+		}
+	}
 	local := app.hosts.local.conn
-	conn_call(local, "hosts.put", fmt.temp(
-		`{{"host":{{"label":{},"endpoints":[{}],"added_from":"Ardoise"}}}}`,
-		json_quoted(fields[0]), joined), proc(user: rawptr, _res, ec, em: string) {
-		if ec != "" { refused_post((^App)(user), em != "" ? em : ec) }
-	}, app)
-	return true
+	if local != nil && local.state.load(.Acquire) == .Ready {
+		eps := collections.array_make(string, len(endpoints), context.temp_allocator)
+		for e in endpoints { _ = collections.append(&eps, json_quoted(e)) }
+		joined, _ := strings.join(collections.to_slice(&eps), ",", context.temp_allocator)
+		Put_Fallback :: struct { app: ^App, label: string, endpoints: []string }
+		heap := os.heap_allocator()
+		fb, _ := memory.new(Put_Fallback, heap)
+		fb.app = app
+		fb.label, _ = strings.clone(label, heap)
+		fb.endpoints, _ = memory.make_slice(string, len(endpoints), heap)
+		for ep, i in endpoints { fb.endpoints[i], _ = strings.clone(ep, heap) }
+		conn_call(local, "hosts.put", fmt.temp(
+			`{{"host":{{"label":{},"endpoints":[{}],"added_from":"Ardoise"}}}}`,
+			json_quoted(label), joined), proc(user: rawptr, _res, ec, em: string) {
+			fb := (^Put_Fallback)(user)
+			h := os.heap_allocator()
+			if ec == "" {
+				memory.free(fb.label, h)
+				for ep in fb.endpoints { memory.free(ep, h) }
+				memory.free(fb.endpoints, h)
+				memory.free(fb, h)
+				return
+			}
+			if ec == "conflict" {
+				refused_post(fb.app, em != "" ? em : ec)
+				memory.free(fb.label, h)
+				for ep in fb.endpoints { memory.free(ep, h) }
+				memory.free(fb.endpoints, h)
+				memory.free(fb, h)
+				return
+			}
+			// Local Rex could not store the host (e.g. read-only system server): store in Ardoise's local list instead.
+			ui.post(&fb.app.main.state, proc(data: rawptr, _: u64) {
+				fb := (^Put_Fallback)(data)
+				hh := os.heap_allocator()
+				defer {
+					memory.free(fb.label, hh)
+					for ep in fb.endpoints { memory.free(ep, hh) }
+					memory.free(fb.endpoints, hh)
+					memory.free(fb, hh)
+				}
+				_ = hosts_local_add(fb.app, fb.label, fb.endpoints)
+			}, fb)
+		}, fb)
+		return true, ""
+	}
+	added := hosts_local_add(app, label, endpoints)
+	if added != nil && app.host == app.hosts.local && shown_tab(app) == nil {
+		host_show(app, added, 0)
+	}
+	return true, ""
 }
 
 host_remove :: proc(app: ^App, h: ^Host) {
-	if h == nil || h.id == "" { return }
-	conn_call(app.hosts.local.conn, "hosts.remove", fmt.temp(
-		`{{"id":{}}}`, json_quoted(h.id)), proc(user: rawptr, _res, ec, em: string) {
-		if ec != "" { refused_post((^App)(user), em != "" ? em : ec) }
-	}, app)
+	if h == nil || h == app.hosts.local { return }
+	if h.from_rex && h.id != "" {
+		conn_call(app.hosts.local.conn, "hosts.remove", fmt.temp(
+			`{{"id":{}}}`, json_quoted(h.id)), proc(user: rawptr, _res, ec, em: string) {
+			if ec != "" { refused_post((^App)(user), em != "" ? em : ec) }
+		}, app)
+	}
+	if h.from_saved {
+		hs := app.hosts
+		sync.mutex_lock(&hs.lock)
+		for i := hs.saved_list.count - 1; i >= 0; i -= 1 {
+			if ascii.equal_fold(hs.saved_list.data[i].label, h.label) {
+				host_entry_free(hs.saved_list.data[i])
+				_ = collections.unordered_remove(&hs.saved_list, i)
+			}
+		}
+		hosts_rebuild_locked(hs)
+		sync.mutex_unlock(&hs.lock)
+		hosts_save_async(app)
+		host_settle(app)
+	}
 }

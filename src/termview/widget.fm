@@ -4,6 +4,7 @@
 // the toolkit's, held and pressed in its track like every list's), and the rows drawn in it, moved by the fine scroll.
 
 #import "std:collections"
+fmt :: #import "std:format"
 #import "std:math"
 #import "std:memory"
 draw :: #import "trame:draw"
@@ -22,7 +23,8 @@ build :: proc(v: ^View, style: Style, take_focus: bool = false, zoom_key: string
 		if left := ZOOM_REST_MS - (ui.now_ms() - v.zoom_ms); left > 0 { ui.wake_within(s, int(math.ceiling(left)) + 1) }
 	}
 	ui.next({width = ui.fill(), height = ui.fill(), cursor = v.hover_link != 0 && v.hover_ctrl ? .Hand : .Text})
-	b = ui.build_box({.Clickable, .Focusable, .Clip, .View_Scroll_Y, .View_Clamp_Y}, "###term_box")
+	box_id := zoom_key != "" ? fmt.temp("###term_box_{}", zoom_key) : fmt.temp("###term_box_{:x}", uintptr(v))
+	b = ui.build_box({.Clickable, .Focusable, .Clip, .View_Scroll_Y, .View_Clamp_Y}, box_id)
 	sig = ui.signal(b)
 	if sig.pressed || take_focus { ui.set_focus(b.key) }
 	// (a box new in this frame has no layout yet: a size read from it would be none, and a program told a grid of two
@@ -30,7 +32,10 @@ build :: proc(v: ^View, style: Style, take_focus: bool = false, zoom_key: string
 	// a build without the grid (a settings page) freed the old one)
 	fresh := b.key != v.box || (s != nil && b.first_build == s.build_index)
 	laid := !fresh
-	if fresh { v.bar_set = false }
+	if fresh {
+		v.bar_set = false
+		if s != nil { ui.wake_within(s, 0) }
+	}
 	v.box, v.rect = b.key, b.rect
 	focused := ui.focus_key() == b.key
 	if focused != v.focused { v.blink_ms = ui.now_ms() }
@@ -82,7 +87,8 @@ metrics_set :: proc(v: ^View) {
 @(private)
 fit :: proc(v: ^View, r: draw.Rect) {
 	m := &v.metrics
-	if m.cell_w <= 0 || r.max.x - r.min.x < 1 { return }
+	if m.cell_w <= 0 || r.max.x - r.min.x < 1 || r.max.y - r.min.y < 1 { return }
+	v.zoom_ms = 0
 	cols, rows := fits(v, r)
 	size_set(v, cols, rows, {int(m.cell_w), int(m.cell_h)})
 }
@@ -114,7 +120,7 @@ size_set :: proc(v: ^View, cols, rows: int, cell: [2]int) {
 	changed := cols != v.cols || rows != v.rows
 	v.cols, v.rows, v.fitted = cols, rows, true
 	if v.source.resize != nil { v.source.resize(v.source.data, cols, rows, cell, changed) }
-	if v.fixed != {} { v.cols, v.rows = min(cols, v.fixed.x), min(rows, v.fixed.y) }
+	if v.fixed.x > 0 && v.fixed.y > 0 { v.cols, v.rows = min(cols, v.fixed.x), min(rows, v.fixed.y) }
 }
 
 // How tall the space the box scrolls over is: the box as many times as the scrollback holds the rows shown.
@@ -162,8 +168,15 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	v := (^View)(user)
 	st := &v.style
 	draw.rect(dc, b.rect, st.background)
+	bw, bh := b.rect.max.x - b.rect.min.x, b.rect.max.y - b.rect.min.y
+	vw, vh := v.rect.max.x - v.rect.min.x, v.rect.max.y - v.rect.min.y
+	if bw >= 1 && bh >= 1 && (!v.fitted || abs(bw - vw) >= 0.5 || abs(bh - vh) >= 0.5) {
+		v.rect = b.rect
+		fit(v, b.rect)
+	}
 	if !refresh(v) { return }
 	origin := grid_origin(v, b.rect)   // (this frame's rect: the build's may be a layout old)
+	v.origin = origin
 	v.draws += 1
 	m := &v.metrics
 	// (the fine scroll moves every row down by v.fine pixels; the rows the source gives above the grid show in that room)

@@ -40,7 +40,8 @@ sidebar_build :: proc(app: ^App, em: f32) {
 	ui.build_box({.Draw_Background}, "###sidebar_rule")
 }
 
-// A host: its state as its icon, its address and what went wrong in its tip. A click makes a session there.
+// A host: its state as its icon, its address and what went wrong in its tip. A click makes a session when ready, or
+// selects the host so the main pane shows its connection status and error details.
 @(private = "file")
 host_row :: proc(app: ^App, h: ^Host) {
 	state := h.conn != nil ? h.conn.state.load(.Acquire) : Conn_State.Lost
@@ -53,9 +54,13 @@ host_row :: proc(app: ^App, h: ^Host) {
 	case .Refused:    icon, tip = lucide.SERVER_CRASH, conn_why(h.conn, i18n.tr("Refused"))
 	}
 	if len(h.endpoints) > 0 { tip = fmt.temp("{} · {}", h.endpoints[0], tip) }
+	selected := app.host == h && shown_tab(app) == nil
 	sig := ui.button(fmt.temp("###host_{:x}", uintptr(h)), text = h.label, icon = icon,
-		o = {face = .Ghost, left = true, width = ui.fill(), tip = tip, icon_font = ui.lucide_icons(), lit = app.menu_host == h && ui.menu_is_open(HOST_MENU)})
-	if sig.clicked && state == .Ready { host_new_session(app, h) }
+		o = {face = .Ghost, left = true, width = ui.fill(), tip = tip, icon_font = ui.lucide_icons(),
+			selected = selected, lit = app.menu_host == h && ui.menu_is_open(HOST_MENU)})
+	if sig.clicked {
+		if state == .Ready { host_new_session(app, h) } else { host_show(app, h, 0) }
+	}
 	if sig.right_clicked {
 		app.menu_host = h
 		ui.menu_open(HOST_MENU, ui.mouse_pos())

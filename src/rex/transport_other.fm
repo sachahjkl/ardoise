@@ -2,6 +2,8 @@
 #+build !windows
 #module rex
 
+time :: #import "std:temporal"
+
 resolve_local_socket :: proc(explicit: string = "", allocator: Allocator = context.temp_allocator) -> (path: string, personal: bool) {
 	_ = explicit; _ = allocator
 	return "", false
@@ -10,4 +12,14 @@ resolve_local_socket :: proc(explicit: string = "", allocator: Allocator = conte
 dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Transport, why: string) {
 	_ = endpoint; _ = autostart
 	return nil, "Rex local transport not yet supported on this platform"
+}
+
+resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.temp_allocator) -> (addrs: []string, why: string) {
+	_ = host; _ = port; _ = allocator
+	return nil, "TCP resolution not supported on this platform"
+}
+
+dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Second) -> (tr: ^Transport, why: string) {
+	_ = host; _ = port; _ = timeout
+	return nil, "TCP transport not supported on this platform"
 }

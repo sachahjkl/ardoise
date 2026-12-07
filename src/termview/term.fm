@@ -300,7 +300,7 @@ refresh :: proc(v: ^View) -> bool {
 	v.refreshes += 1
 	if p.held && v.drawn { return true }   // (a synchronized update: the last picture until the program ends it)
 	v.picture, v.drawn = p, true
-	every := v.stale || p.dirty == .All
+	every := v.stale || p.dirty == .All || v.lines.count == 0
 	if every || p.dirty != .None {
 		sink := Sink{view = v, every = every}
 		v.source.rows(v.source.data, &sink)

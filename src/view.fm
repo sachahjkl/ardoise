@@ -52,8 +52,8 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 			}
 		}
 	}
-	model_take(app)
 	colors_follow(app)
+	model_take(app)
 	focus_follow(app)
 	full := platform.is_fullscreen(app.main.win)
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
@@ -208,11 +208,116 @@ build_main :: proc(app: ^App, em: f32) {
 build_body :: proc(app: ^App, em: f32) {
 	t := shown_tab(app)
 	if t == nil || t.layout == nil {
+		build_empty_state(app, em)
+		return
+	}
+	node_build(app, t.layout, t, "")
+}
+
+// Shown when no terminal tab is open: avoids a blank black screen on Windows (no local Rex server) or while connecting
+// to an unreachable remote computer, and offers a direct action.
+@(private = "file")
+build_empty_state :: proc(app: ^App, em: f32) {
+	h := app.host
+	c := app.conn
+	state := c != nil ? c.state.load(.Acquire) : Conn_State.Lost
+	is_local := h == nil || app.hosts == nil || h == app.hosts.local
+
+	// Brief startup grace period while the local server starts (milliseconds on Linux) so startup never flickers.
+	if is_local && c != nil && state == .Connecting && ui.now_ms() < CONNECTING_SAY_MS {
+		ui.wake_within(&app.main.state, int(CONNECTING_SAY_MS))
 		ui.next({width = ui.fill(), height = ui.fill(), bg = color_of(app.colors.background)})
 		ui.build_box({.Draw_Background}, "###no_tab")
 		return
 	}
-	node_build(app, t.layout, t, "")
+
+	icon := lucide.SERVER
+	heading := i18n.tr("No computer connected")
+	detail := i18n.tr("No local Rex server is running. Add a remote computer to open its sessions.")
+	show_new_session := false
+	show_add_host := true
+
+	if !is_local && h != nil {
+		addr := len(h.endpoints) > 0 ? h.endpoints[0] : ""
+		switch state {
+		case .Connecting:
+			icon = lucide.LOADER
+			heading = fmt.temp(i18n.tr("Connecting to {}…"), h.label)
+			detail = addr
+			show_add_host = false
+		case .Ready:
+			icon = lucide.TERMINAL
+			heading = fmt.temp(i18n.tr("No sessions on {}"), h.label)
+			detail = addr
+			show_new_session = true
+			show_add_host = false
+		case .Refused:
+			icon = lucide.SERVER_CRASH
+			heading = fmt.temp(i18n.tr("Connection refused by {}"), h.label)
+			detail = conn_why(c, addr)
+		case .Lost:
+			icon = lucide.SERVER_OFF
+			heading = fmt.temp(i18n.tr("Cannot reach {}"), h.label)
+			detail = conn_why(c, addr)
+		}
+	} else {
+		switch state {
+		case .Ready:
+			icon = lucide.TERMINAL
+			heading = i18n.tr("No sessions")
+			detail = ""
+			show_new_session = true
+			show_add_host = false
+		case .Connecting:
+			icon = lucide.LOADER
+			heading = i18n.tr("Reaching the local Rex server…")
+			detail = i18n.tr("If no local server is installed, add a remote computer.")
+		case .Refused:
+			icon = lucide.SERVER_CRASH
+			heading = i18n.tr("Local Rex server refused the connection")
+			detail = conn_why(c, "")
+		case .Lost:
+		}
+	}
+
+	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y, cross = .Center, bg = color_of(app.colors.background)})
+	box := ui.build_box({.Draw_Background}, "###no_tab")
+	if ui.parent(box) {
+		ui.next({width = ui.fill(), height = ui.fill()})
+		ui.build_box({}, "###empty_top")
+
+		ui.next({width = ui.px(min(em * 30, 520)), height = ui.children_sum(), axis = .Y, cross = .Center})
+		if ui.column(.Center, id = "###empty_card") {
+			icon_side := math.round(em * 2.6)
+			ui.next({width = ui.px(icon_side), height = ui.px(icon_side), font = ui.lucide_icons(), font_size = math.round(em * 2.0), text_align = .Center, text_pad = 0})
+			ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###empty_icon", icon))
+			ui.space(ui.SPACE_3)
+			ui.next({width = ui.fill(), font_size = math.round(em * 1.25), text_align = .Center})
+			ui.paragraph(fmt.temp("{}###empty_heading", heading))
+			if detail != "" {
+				ui.space(ui.SPACE_2)
+				if ui.tags("weak") {
+					ui.next({width = ui.fill(), text_align = .Center})
+					ui.paragraph(fmt.temp("{}###empty_detail", detail))
+				}
+			}
+			ui.space(ui.SPACE_4)
+			if show_new_session {
+				if ui.button("###empty_new_session", text = i18n.tr("New session"), icon = lucide.FOLDER_PLUS,
+					o = {intent = .Primary, icon_font = ui.lucide_icons()}).clicked {
+					action_run(app, .New_Session)
+				}
+			} else if show_add_host {
+				if ui.button("###empty_add_host", text = i18n.tr("Add a computer"), icon = lucide.SERVER,
+					o = {intent = .Primary, icon_font = ui.lucide_icons()}).clicked {
+					action_run(app, .Add_Host)
+				}
+			}
+		}
+
+		ui.next({width = ui.fill(), height = ui.fill()})
+		ui.build_box({}, "###empty_bottom")
+	}
 }
 
 @(private = "file")
@@ -302,31 +407,32 @@ color_of :: proc(x: u32) -> draw.Color { return draw.hex(x << 8 | 0xff) }
 ////////////////////////////////
 // What follows the frame
 
-// The theme shown, in every pane and on the server: the colours of a pane follow the window's.
+// The theme shown, in every pane of every host and on their servers: the colours of a pane follow the window's.
 @(private = "file")
 colors_follow :: proc(app: ^App) {
 	if app.theme_shown.key == app.colors_key && app.colors_key != 0 { return }
 	app.colors_key = app.theme_shown.key
 	app.colors = term_colors(&app.theme_shown)
-	c := app.conn
-	if c == nil { return }
-	sync.mutex_lock(&c.lock)
-	for entry in c.panes.entries {
-		if entry.state != .Occupied { continue }
-		pv := entry.value
-		termview.screen_colors(&pv.screen, app.colors.background, app.colors.foreground, app.colors.cursor, &app.colors.palette)
-		termview.recolour(&pv.view)
+	if app.hosts == nil { return }
+	for h in hosts_shown(app.hosts) {
+		c := h.conn
+		if c == nil { continue }
+		sync.mutex_lock(&c.lock)
+		for entry in c.panes.entries {
+			if entry.state != .Occupied { continue }
+			pv := entry.value
+			termview.screen_colors(&pv.screen, app.colors.background, app.colors.foreground, app.colors.cursor, &app.colors.palette)
+			termview.recolour(&pv.view)
+		}
+		for entry in c.panes.entries {
+			if entry.state != .Occupied { continue }
+			pv := entry.value
+			payload := fmt.temp(`{{"session_id":{},"block_id":{},"args":{}}}`,
+				json_quoted(pv.session_rex_id), json_quoted(pv.rex_id), term_colors_rex_json(&app.colors))
+			conn_call(c, "com.superlogical.terminal.set_theme", payload)
+		}
+		sync.mutex_unlock(&c.lock)
 	}
-	sync.mutex_unlock(&c.lock)
-	sync.mutex_lock(&c.lock)
-	for entry in c.panes.entries {
-		if entry.state != .Occupied { continue }
-		pv := entry.value
-		payload := fmt.temp(`{{"session_id":{},"block_id":{},"args":{}}}`,
-			json_quoted(pv.session_rex_id), json_quoted(pv.rex_id), term_colors_rex_json(&app.colors))
-		conn_call(c, "com.superlogical.terminal.set_theme", payload)
-	}
-	sync.mutex_unlock(&c.lock)
 }
 
 // A pane the server made for a key (a new tab, a split) takes the keyboard when the model brings it.

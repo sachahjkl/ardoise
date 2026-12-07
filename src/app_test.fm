@@ -308,7 +308,8 @@ a_host_of_the_list_shows_its_sessions :: proc(t: ^testing.T) {
 		rex.control_destroy(c)
 	}
 	session.wait_until(s, app, shell_ready, "the local shell")
-	testing.expect(t, host_add(app, fmt.temp("far 127.0.0.1:{}", port)), "the host is asked")
+	add_ok, add_err := host_add(app, fmt.temp("127.0.0.1:{}", port), "far")
+	testing.expectf(t, add_ok, "the host is asked: {}", add_err)
 	Far :: proc(app: ^App) -> ^Host {
 		for h in hosts_shown(app.hosts) { if h.label == "far" { return h } }
 		return nil
@@ -433,4 +434,228 @@ a_session_asked_offline_is_made_once :: proc(t: ^testing.T) {
 	for tries := 0; tries < 400 && conn_retries_pending(c) > 0; tries += 1 { thread.sleep(10 * time.Millisecond) }
 	res, _, _ := rex.control_call_wait(probe, "session.list", "{}", allocator = context.temp_allocator)
 	testing.expect_value(t, strings.count(res, "asked-offline"), 1)
+}
+
+// Regression (Bug 1): switching tabs and switching back (and switching sessions and back) must never render black.
+@(test)
+tab_and_session_switching_renders_non_black_content :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "the shell's screen")
+	session.type_text(s, "echo TAB_A_VISIBLE_MARKER_XYZ")
+	session.key(s, .Return)
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "TAB_A_VISIBLE_MARKER_XYZ") }, "tab A echo")
+	session.frames(s, 4)
+
+	pvA := focused_pane(app)
+	rA := pvA.view.rect
+	bg := session.Color{u8((app.colors.background >> 16) & 0xff), u8((app.colors.background >> 8) & 0xff), u8(app.colors.background & 0xff), 255}
+	imgA1 := session.capture(s)
+	pxA1 := session.count_other(imgA1, {int(rA.min.x) + 4, int(rA.min.y) + 4}, {int(rA.max.x) - 4, int(rA.max.y) - 4}, bg, 6)
+	testing.expectf(t, pxA1 > 100, "Tab A initial pixels: {}", pxA1)
+
+	// Open Tab B, write output, render several frames
+	tabA_id := shown_tab(app).id
+	session.key(s, .T, {.Ctrl, .Shift})
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		ss_ := shown_session(app)
+		return ss_ != nil && len(ss_.tabs) == 2 && shell_ready(s, app)
+	}, "tab B ready")
+	session.type_text(s, "echo TAB_B_VISIBLE_MARKER")
+	session.key(s, .Return)
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "TAB_B_VISIBLE_MARKER") }, "tab B echo")
+	session.frames(s, 6)
+
+	// Switch back to Tab A by clicking its tab
+	session.click(s, fmt.temp("tab{}", tabA_id))
+	session.frames(s, 6)
+	testing.expect_value(t, shown_tab(app).id, tabA_id)
+	imgA2 := session.capture(s)
+	pxA2 := session.count_other(imgA2, {int(rA.min.x) + 4, int(rA.min.y) + 4}, {int(rA.max.x) - 4, int(rA.max.y) - 4}, bg, 6)
+	testing.expectf(t, pxA2 > 100, "Tab A pixels after switching back via click: {}", pxA2)
+	testing.expect(t, pane_says(s, app, "TAB_A_VISIBLE_MARKER_XYZ"), "Tab A cells preserved")
+
+	// Switch Tab A -> Tab B -> Tab A via Ctrl+Tab
+	session.key(s, .Tab, {.Ctrl})
+	session.frames(s, 4)
+	session.key(s, .Tab, {.Ctrl})
+	session.frames(s, 4)
+	testing.expect_value(t, shown_tab(app).id, tabA_id)
+	imgA3 := session.capture(s)
+	pxA3 := session.count_other(imgA3, {int(rA.min.x) + 4, int(rA.min.y) + 4}, {int(rA.max.x) - 4, int(rA.max.y) - 4}, bg, 6)
+	testing.expectf(t, pxA3 > 100, "Tab A pixels after Ctrl+Tab round-trip: {}", pxA3)
+
+	// Switch Session 1 -> Session 2 -> Session 1 and verify Session 1 re-attaches and renders non-black pixels
+	sess1_id := app.session
+	session_new(app, "second-sess")
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return app.model != nil && len(app.model.sessions) == 2 && app.session != 0 && shown_session(app) != nil && shown_session(app).name == "second-sess" && shell_ready(s, app)
+	}, "second session ready")
+	session.frames(s, 4)
+	session_show(app, sess1_id)
+	session.wait_until(s, app, shell_ready, "Session 1 re-attached after switching back")
+	session.frames(s, 4)
+	imgS1 := session.capture(s)
+	pxS1 := session.count_other(imgS1, {int(rA.min.x) + 4, int(rA.min.y) + 4}, {int(rA.max.x) - 4, int(rA.max.y) - 4}, bg, 6)
+	testing.expectf(t, pxS1 > 100, "Session 1 pixels after switching back: {}", pxS1)
+}
+
+// Regression (Bug 2): resizing the window updates cols/rows cleanly, sends resize to Rex, and renders without blanking.
+@(test)
+terminal_resize_updates_grid_sends_to_rex_and_renders :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t, size = {1000, 640})
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "the shell's screen")
+	session.type_text(s, "echo RESIZE_VISIBLE_OK")
+	session.key(s, .Return)
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "RESIZE_VISIBLE_OK") }, "resize echo")
+	session.frames(s, 4)
+
+	pv := focused_pane(app)
+	cols0, rows0 := pv.view.cols, pv.view.rows
+	testing.expectf(t, cols0 > 40 && rows0 > 15, "initial fitted size {}x{}", cols0, rows0)
+
+	// Shrink window significantly
+	session.resize(s, {640, 420})
+	session.frames(s, 4)
+	cols1, rows1 := pv.view.cols, pv.view.rows
+	testing.expectf(t, cols1 < cols0 && rows1 < rows0, "shrunk {}x{} from {}x{}", cols1, rows1, cols0, rows0)
+	testing.expect_value(t, pv.size_cols.load(.Acquire), cols1)
+	testing.expect_value(t, pv.size_rows.load(.Acquire), rows1)
+
+	// Grow window larger than original
+	session.resize(s, {1280, 820})
+	session.frames(s, 4)
+	cols2, rows2 := pv.view.cols, pv.view.rows
+	testing.expectf(t, cols2 > cols0 && rows2 > rows0, "grown {}x{} from {}x{}", cols2, rows2, cols0, rows0)
+	testing.expect_value(t, pv.size_cols.load(.Acquire), cols2)
+	testing.expect_value(t, pv.size_rows.load(.Acquire), rows2)
+
+	// Verify Rex received the new size
+	began := time.monotonic_now()
+	rex_matched := false
+	for time.monotonic_since(began) < 3 * time.Second {
+		if ctrl := app.conn.ctrl; ctrl != nil {
+			res, ec, _ := rex.control_call_wait(ctrl, "com.superlogical.terminal.size",
+				fmt.temp(`{{"session_id":{},"block_id":{},"args":{{}}}}`, json_quoted(pv.session_rex_id), json_quoted(pv.rex_id)),
+				allocator = context.temp_allocator)
+			if ec == "" && strings.contains(res, fmt.temp(`"columns":{}`, cols2)) && strings.contains(res, fmt.temp(`"rows":{}`, rows2)) {
+				rex_matched = true
+				break
+			}
+		}
+		session.frames(s, 1)
+		thread.sleep(15 * time.Millisecond)
+	}
+	testing.expectf(t, rex_matched, "Rex terminal size updated to {}x{}", cols2, rows2)
+
+	// Verify terminal still renders non-black pixels after resize
+	bg := session.Color{u8((app.colors.background >> 16) & 0xff), u8((app.colors.background >> 8) & 0xff), u8(app.colors.background & 0xff), 255}
+	r := pv.view.rect
+	img := session.capture(s)
+	px := session.count_other(img, {int(r.min.x) + 4, int(r.min.y) + 4}, {int(r.max.x) - 4, int(r.max.y) - 4}, bg, 6)
+	testing.expectf(t, px > 100, "resized terminal renders visible pixels: {}", px)
+}
+
+// Regression (Bug 3): host input parsing accepts bare hostnames, hostname:port, explicit names, and IPv4/IPv6.
+@(test)
+host_input_parsing_accepts_hostnames_ports_and_ips :: proc(t: ^testing.T) {
+	l1, e1, err1 := host_parse_input("house-desktop", "", context.temp_allocator)
+	testing.expectf(t, err1 == "", "bare hostname accepted: {}", err1)
+	testing.expect_value(t, l1, "house-desktop")
+	testing.expect(t, len(e1) == 1 && e1[0] == "house-desktop")
+
+	l2, e2, err2 := host_parse_input("house-desktop:7297", "", context.temp_allocator)
+	testing.expectf(t, err2 == "", "hostname:port accepted: {}", err2)
+	testing.expect_value(t, l2, "house-desktop")
+	testing.expect(t, len(e2) == 1 && e2[0] == "house-desktop:7297")
+
+	l3, e3, err3 := host_parse_input("house-desktop:7297", "Home Desktop", context.temp_allocator)
+	testing.expectf(t, err3 == "", "explicit display name accepted: {}", err3)
+	testing.expect_value(t, l3, "Home Desktop")
+	testing.expect(t, len(e3) == 1 && e3[0] == "house-desktop:7297")
+
+	l4, e4, err4 := host_parse_input("192.168.1.20", "", context.temp_allocator)
+	testing.expectf(t, err4 == "", "IPv4 accepted: {}", err4)
+	testing.expect_value(t, l4, "192.168.1.20")
+	testing.expect(t, len(e4) == 1 && e4[0] == "192.168.1.20")
+
+	l5, e5, err5 := host_parse_input("192.168.1.20:7297", "Lab", context.temp_allocator)
+	testing.expectf(t, err5 == "", "IPv4:port with label accepted: {}", err5)
+	testing.expect_value(t, l5, "Lab")
+	testing.expect(t, len(e5) == 1 && e5[0] == "192.168.1.20:7297")
+
+	_, _, err_empty := host_parse_input("   ", "", context.temp_allocator)
+	testing.expect(t, err_empty != "", "empty host rejected")
+	_, _, err_port := host_parse_input("house-desktop:notaport", "", context.temp_allocator)
+	testing.expect(t, err_port != "", "invalid port rejected")
+}
+
+// Regression (Bugs 3 & 4): with no local Rex server (Windows case), Ardoise shows a clear empty state with an Add a
+// computer button, the two-field dialog validates inline, saves to hosts.json, displays in the sidebar, and persists across restarts.
+@(test)
+no_local_server_shows_empty_state_and_adds_persisted_computer :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "ardoise-hosts-persist")
+	hfile := fmt.temp("{}/hosts.json", dir)
+
+	heap := os.heap_allocator()
+	app := app_open({conn = nil, headless = true, size = {1000, 640}, pref_args = test_prefs(nil), hosts_path = hfile})
+	if !testing.expect(t, app != nil, "ardoise opens without local server") { return }
+	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app)
+	s := session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = heap,
+		frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) }})
+	session.frames(s, 3)
+
+	// Bug 4: clear empty state with prominent Add a computer button (never a blank black screen)
+	session.wait_text(s, "No computer connected")
+	session.wait_box(s, "empty_add_host")
+	session.click(s, "empty_add_host")
+	session.frames(s, 3)
+
+	// Bug 3: Escape cancels the dialog cleanly
+	session.key(s, .Escape)
+	session.frames(s, 3)
+	testing.expect(t, session.find(s, "host_add_ok") == nil, "Escape closes Add a computer dialog")
+
+	// Re-open, test inline validation on empty submit
+	session.click(s, "empty_add_host")
+	session.frames(s, 3)
+	session.click(s, "host_add_ok")
+	session.frames(s, 2)
+	session.wait_text(s, "Enter a hostname or IP address")
+
+	// Enter a bare hostname ("house-desktop") and submit with Enter
+	session.click(s, "host_addr")
+	session.type_text(s, "house-desktop")
+	session.key(s, .Return)
+	session.frames(s, 4)
+
+	// Appears in hosts list and sidebar immediately
+	found := false
+	for h in hosts_shown(app.hosts) {
+		if h.label == "house-desktop" && len(h.endpoints) == 1 && h.endpoints[0] == "house-desktop" { found = true }
+	}
+	testing.expect(t, found, "house-desktop added to hosts list")
+	session.wait_text(s, "house-desktop")
+
+	// Wait briefly for background hosts.json save
+	began := time.monotonic_now()
+	for time.monotonic_since(began) < 3 * time.Second && !os.exists(hfile) {
+		thread.sleep(10 * time.Millisecond)
+	}
+	testing.expect(t, os.exists(hfile), "hosts.json persisted to disk")
+
+	// Reopen a second Ardoise instance with the same hosts_path: house-desktop is restored in the sidebar
+	app2 := app_open({conn = nil, headless = true, size = {1000, 640}, pref_args = test_prefs(nil), hosts_path = hfile})
+	if !testing.expect(t, app2 != nil, "second ardoise opens") { return }
+	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app2)
+	s2 := session.attach(t, {win = app2.main.win, state = &app2.main.state, renderer = &app2.shared.r, user = app2, allocator = heap,
+		frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) }})
+	session.frames(s2, 3)
+	restored := false
+	for h in hosts_shown(app2.hosts) {
+		if h.label == "house-desktop" && len(h.endpoints) == 1 && h.endpoints[0] == "house-desktop" { restored = true }
+	}
+	testing.expect(t, restored, "house-desktop restored from hosts.json")
+	session.wait_text(s2, "house-desktop")
 }

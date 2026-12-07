@@ -90,10 +90,13 @@ App :: struct {
 	menu_pane:     u32,                       // the pane a right click opened the menu of, and where
 	menu_at:       [2]f32,
 	link_asked:    string,                    // a link that is not a web page, asked before it opens (owned)
-	rename:        Rename_What,               // the rename prompt: of the session or of the tab
-	rename_field:  ui.Line_Edit,
-	host_field:    ui.Line_Edit,              // "Add a computer"
-	host_asked:    ^Host,                     // the host whose removal is asked
+	rename:           Rename_What,               // the rename prompt: of the session or of the tab
+	rename_field:     ui.Line_Edit,
+	host_addr_field:  ui.Line_Edit,              // "Add a computer": Host (required)
+	host_name_field:  ui.Line_Edit,              // "Add a computer": Name (optional)
+	host_add_error:   string,                    // inline validation error inside the dialog (owned)
+	host_add_focus:   bool,                      // focus the Host field on the first frame after opening
+	host_asked:       ^Host,                     // the host whose removal is asked
 }
 
 App_Options :: struct {
@@ -102,6 +105,7 @@ App_Options :: struct {
 	size:       [2]int,
 	pref_args:  []string,
 	last_crash: string,
+	hosts_path: string,   // override path for saved remote computers (non-headless defaults to hosts_file())
 }
 
 app_open :: proc(o: App_Options) -> ^App {
@@ -112,7 +116,8 @@ app_open :: proc(o: App_Options) -> ^App {
 	app, _ := memory.new(App, heap)
 	app.headless = o.headless
 	app.opened = collections.array_make(string, 0, heap)
-	app.hosts = hosts_make(o.conn)
+	hpath := o.hosts_path != "" ? o.hosts_path : (!o.headless ? hosts_file(context.temp_allocator) : "")
+	app.hosts = hosts_make(o.conn, hpath)
 	app.host = app.hosts.local
 	app.conn = o.conn
 	app.exe, _ = strings.clone(process.executable_path(), heap)
@@ -173,22 +178,18 @@ app_open :: proc(o: App_Options) -> ^App {
 	}
 	palette_init(app)
 	debug_panel_register(app)
+	host_add_register(app)
 	app.ratios = collections.map_make(u32, f32, 8, heap)
-	// the connection wakes this window from its threads
-	if c := app.conn; c != nil {
-		sync.mutex_lock(&c.lock)
-		c.wake_user = app
-		c.wake = proc(user: rawptr) {
-			app := (^App)(user)
-			// (every host's connection wakes the window this way; model_take answers each)
-			ui.post(&app.main.state, proc(data: rawptr, _: u64) {
-				app := (^App)(data)
-				host.host_settle(&app.main)
-			}, app)
-		}
-		sync.mutex_unlock(&c.lock)
-		conn_wake(c)
-	}
+	// Load locally saved remote computers and wire the window wake hook onto every host's connection.
+	hosts_load_saved(app.hosts)
+	hosts_set_wake(app.hosts, proc(user: rawptr) {
+		app := (^App)(user)
+		// (every host's connection wakes the window this way; model_take answers each)
+		ui.post(&app.main.state, proc(data: rawptr, _: u64) {
+			app := (^App)(data)
+			host.host_settle(&app.main)
+		}, app)
+	}, app)
 	return app
 }
 
@@ -242,8 +243,10 @@ app_free :: proc(app: ^App) {
 	memory.free(app.exe, heap)
 	memory.free(app.link_asked, heap)
 	memory.free(app.title_said, heap)
+	memory.free(app.host_add_error, heap)
 	ui.line_edit_destroy(&app.rename_field)
-	ui.line_edit_destroy(&app.host_field)
+	ui.line_edit_destroy(&app.host_addr_field)
+	ui.line_edit_destroy(&app.host_name_field)
 	for o in collections.to_slice(&app.opened) { memory.free(o, heap) }
 	collections.destroy(&app.opened)
 	collections.destroy(&app.ratios)

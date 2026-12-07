@@ -12,21 +12,52 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
+  check-linux:
+    name: Check Linux x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@v6.2.0
+
+      - name: lavapipe
+        run: |
+          mesa="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa | head -1)"
+          echo "VK_DRIVER_FILES=$(find "$mesa" -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
+
+      - name: ardoisetool check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          nix develop --command sh -c '
+            set -e
+            mkdir -p build
+            formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/ardoisetool -o build/ardoisetool.o
+            cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool
+            rm -f build/ardoisetool.o
+            ./build/ardoisetool check
+          '
+
   # Built in Debian 12 (glibc 2.36): the archive starts on Debian 12, Ubuntu 22.04 and later.
   # trame build_native auto-fetches gui_toolkit's prebuilt glibc 2.36 trame-native-linux-x64.tar.gz and
   # trame-vt-linux-x64.tar.gz (no Rust/Cargo or Zig install).
   release:
-    name: Linux x64
+    name: Package Linux x64 (glibc 2.36)
+    needs: [check-linux]
     runs-on: ubuntu-24.04
     container: debian:bookworm
     timeout-minutes: 40
     steps:
-      - name: git, curl, the GitHub CLI
+      - name: Debian's packages
         run: |
           apt-get update -qq
-          apt-get install -y -qq git ca-certificates curl jq gh binutils xz-utils >/dev/null
+          apt-get install -y -qq --no-install-recommends git ca-certificates curl jq gh binutils xz-utils zstd unzip >/dev/null
           git config --global --add safe.directory '*'
 
       - uses: actions/checkout@v4
@@ -35,27 +66,22 @@ jobs:
 
       - uses: ./.github/actions/setup-formula-linux
 
-      - name: Build and test
+      - name: Build and package
         env:
           GH_TOKEN: ${{ github.token }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           mkdir -p build
           formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/ardoisetool -o build/ardoisetool.o
           cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool
           rm -f build/ardoisetool.o
-          ./build/ardoisetool check
-
-      - name: Package
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: |
-          ./build/ardoisetool package ${{ github.ref_name }}
-          ./build/ardoisetool notes ${{ github.ref_name }} > build/notes.md
-
-      - name: Package (a try, unsigned)
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        run: ./build/ardoisetool package
+          ./build/ardoisetool build release
+          if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+            ./build/ardoisetool package "${GITHUB_REF_NAME}"
+            ./build/ardoisetool notes "${GITHUB_REF_NAME}" > build/notes.md
+          else
+            ./build/ardoisetool package
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -130,7 +156,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [release, windows]
+    needs: [check-linux, release, windows]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     timeout-minutes: 10

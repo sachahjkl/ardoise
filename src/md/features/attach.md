@@ -13,12 +13,18 @@ attaches to the panes of the session it shows. Rendering and key encoding are lo
   A flood of a hundred thousand blocks costs as many frames as the screen shows, never more.
 - **Attached early.** The first model arrives on the reader before the window's first frame; the panes of the session's
   active tab are attached at once, at an estimated size, so that the first frame finds their screens filled.
-- **Every tab of the session shown is attached**: a tab switch shows its panes at once. Other sessions are detached.
+- **Every tab of the session shown is attached**: `model_reconcile` attaches the panes of every tab in the shown
+  session, and `tab_select` / `session_show` reconcile immediately so switching tabs or sessions never leaves a pane
+  detached. Other sessions are detached.
 - **A pane's size is laid out once before it is told.** A box new in a frame has no layout: the grid keeps its size
-  until its box was laid out, and a split new in a frame takes its room from its parent. A shell told a grid of two
-  columns redraws for it (bash erases its lines), which a split once did.
-- **The size is the server's.** The window says its grid; the server answers the pane's size (the smallest client's) in
-  the stream's order; the view draws that size (`View.fixed`).
+  until its box was laid out, and requests a follow-up frame when fresh so the laid-out rect is fitted immediately.
+  In `draw_view`, if the laid-out rect changed on the current frame, the grid fits before clipping and drawing so window
+  or split resizes have zero one-frame clipping lag.
+- **Ordered, coalesced resize lane.** Rex runs block methods concurrently, so two `com.superlogical.terminal.resize`
+  calls in flight can arrive out of order, and `session.own_block` must complete before resizing. Each pane keeps one
+  resize in flight at a time, claims ownership first when not yet owned (reset on reconnect), and coalesces intermediate
+  sizes during a drag into one follow-up call. If an initial snapshot arrives after the UI already fitted a newer size,
+  the pane keeps and applies its laid-out size instead of reverting to the snapshot's stale size.
 - **The window's keys never reach a pane**: a key of the actions' table is left to the interface; the others go to the
   pane with the keyboard, the pointer to the pane under it or holding a press.
 - **Ctrl+K is the sessions' switcher** (the owner's choice; Ctrl+K is readline's kill-line in a shell, which Ctrl+U and

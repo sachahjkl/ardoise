@@ -9,6 +9,7 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
+strconv :: #import "std:text/strconv"
 http :: #import "trame:http"
 
 // The URL of a network endpoint with `path` (such as /api/control), or "" for a local one: none (the default server), a
@@ -27,11 +28,55 @@ endpoint_url :: proc(endpoint, path: string, allocator: Allocator = context.temp
 		base, _ = strings.concatenate([]string{"wss://", e[len("https://"):]}, context.temp_allocator)
 	case has_port(e):
 		base, _ = strings.concatenate([]string{"ws://", e}, context.temp_allocator)
+	case strings.count(e, ":") > 1 && !strings.has_prefix(e, "["):
+		// Bare IPv6 literal without brackets: wrap in brackets so URL parsing stays unambiguous.
+		base = fmt.temp("wss://[{}]", e)
 	case:
 		base, _ = strings.concatenate([]string{"wss://", e}, context.temp_allocator)
 	}
 	res, _ := strings.concatenate([]string{strings.trim_right(base, "/"), path}, allocator)
 	return res
+}
+
+// Parses a ws:// or http:// URL into its hostname/IP (brackets stripped for IPv6), TCP port (default 80), and path.
+parse_tcp_url :: proc(url: string) -> (host: string, port: u16, path: string, ok: bool) {
+	rest := strings.trim_space(url)
+	switch {
+	case strings.has_prefix(rest, "ws://"):   rest = rest[len("ws://"):]
+	case strings.has_prefix(rest, "http://"): rest = rest[len("http://"):]
+	case: return
+	}
+	slash := strings.index_any(rest, "/?#")
+	authority := slash < 0 ? rest : rest[:slash]
+	path = slash < 0 ? "/" : rest[slash:]
+	if path == "" || path[0] != '/' { path = "/" }
+	if authority == "" || strings.contains_rune(authority, '@') { return }
+	port = 80
+	if strings.has_prefix(authority, "[") {
+		close := strings.index_byte(authority, ']')
+		if close <= 1 { return }
+		host = authority[1:close]
+		after := authority[close + 1:]
+		if after != "" {
+			if len(after) < 2 || after[0] != ':' { return }
+			p, pok := strconv.parse_int(after[1:], 10)
+			if !pok || p <= 0 || p > 65535 { return }
+			port = u16(p)
+		}
+		return host, port, path, true
+	}
+	if colon := strings.last_index_byte(authority, ':'); colon >= 0 {
+		// Multiple colons without brackets is not a valid host:port authority.
+		if strings.index_byte(authority[:colon], ':') >= 0 { return }
+		host = authority[:colon]
+		if host == "" { return }
+		p, pok := strconv.parse_int(authority[colon + 1:], 10)
+		if !pok || p <= 0 || p > 65535 { return }
+		port = u16(p)
+		return host, port, path, true
+	}
+	host = authority
+	return host, port, path, host != ""
 }
 
 // Whether "name:port" ends with a port (an IPv6 literal is in brackets: [::1]:7297).
@@ -45,13 +90,27 @@ has_port :: proc(e: string) -> bool {
 }
 
 // A WebSocket to `path` of the server at `endpoint`, with `subprotocol`. `autostart`: a missing personal local server
-// is started.
+// is started. Plain TCP (ws://) dials directly with OS hostname resolution (getaddrinfo / GetAddrInfoW); TLS (wss://)
+// goes through trame:http's WebSocket.
 ws_connect_endpoint :: proc(endpoint, path, subprotocol: string, autostart: bool = false) -> (ws: ^WS, why: string) {
 	url := endpoint_url(endpoint, path)
 	if url == "" {
 		tr, dwhy := dial_endpoint(endpoint, autostart)
 		if tr == nil { return nil, dwhy }
 		return ws_open(tr, "rex", path, subprotocol)
+	}
+	if strings.has_prefix(url, "ws://") {
+		host, port, req_path, ok := parse_tcp_url(url)
+		if !ok { return nil, fmt.temp("invalid address: {}", endpoint) }
+		tr, dwhy := dial_tcp(host, port, 5 * time.Second)
+		if tr == nil { return nil, dwhy }
+		host_hdr: string
+		if strings.contains_rune(host, ':') {
+			host_hdr = port == 80 ? fmt.temp("[{}]", host) : fmt.temp("[{}]:{}", host, int(port))
+		} else {
+			host_hdr = port == 80 ? host : fmt.temp("{}:{}", host, int(port))
+		}
+		return ws_open(tr, host_hdr, req_path, subprotocol)
 	}
 	headers := [1]http.Header{{"Sec-WebSocket-Protocol", subprotocol}}
 	s, err := http.ws_connect(url, {headers = headers[:], connect_timeout = 5 * time.Second, timeout = 10 * time.Second, max_bytes = 32 << 20})

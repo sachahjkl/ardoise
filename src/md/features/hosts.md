@@ -6,25 +6,33 @@ local one.
 
 ## Decisions
 
-- **Rex owns the list of hosts.** The local server keeps it (`hosts.list`, `hosts.put`, `hosts.remove`, the event
-  `hosts_changed`), and every device and the `rex` command line read the same list from the person's home. Ardoise keeps
-  no list of its own: adding a computer in Ardoise adds it for `rex -S studio` too, and the reverse.
+- **Rex owns the shared list of hosts, with a local fallback.** When a writable local Rex server is connected, "Add a
+  computer" stores the host via `hosts.put` so every device and the `rex` command line see the same list. When no local
+  Rex server runs (for example on Windows) or the local server refuses `hosts.put` (a read-only system server), Ardoise
+  stores the computer in its own `hosts.json` beside `prefs` and connects immediately. The sidebar merges both lists
+  without duplicating labels.
 - **One connection per host.** Each host has its own `Conn`: its threads, its model, its panes, its reconnection. The
   local server's connection is the first and reads the list. A host's connection starts when the list names it and
   stops when the list drops it. Nothing in one host's connection waits for another's.
 - **The window shows one session; `app.conn` is its host's connection.** Tabs, panes, keys and actions work on that
-  connection, unchanged. Opening a session of another host only changes which connection is shown.
+  connection, unchanged. Opening a session of another host only changes which connection is shown. When the local
+  server is absent and no session is open, the window shows a clear empty state with a direct "Add a computer" action,
+  or the connection status and error of the selected remote computer; when a remote computer connects while the local
+  server is offline, it is shown automatically.
 - **Endpoints are tried in the list's order** until one answers; the next try starts again at the first. The forms are
   those of `rex -S`:
   - `unix:///path` or a path: a Unix socket (the local end of an `ssh -L` forward). Ardoise's own WebSocket framing.
-  - `host:port`: `ws://` over TCP.
-  - a name with no port, such as `studio.tail1234.ts.net`: `wss://` on 443, the server's Tailscale HTTPS.
+  - `host:port`: `ws://` over TCP, dialed directly with OS hostname resolution (`getaddrinfo` on Linux, `GetAddrInfoW`
+    on Windows, IPv4 and IPv6) and Ardoise's WebSocket framing.
+  - a name with no port, such as `house-desktop` or `studio.tail1234.ts.net`: `wss://` on 443, the server's Tailscale
+    HTTPS, through `trame:http`'s WebSocket (libcurl, WinHTTP).
   - a `ws://`, `wss://`, `http://` or `https://` URL, as given.
-  The network forms go through gt:http's WebSocket (libcurl, WinHTTP): TCP, TLS and a proxy are the system's.
 - **A host that is this computer is not shown twice.** A host whose `host_id` is the local server's is the local host.
 - **The sidebar is the tower.** Each host is a row with its state (connecting, ready, lost, refused) and its sessions
-  under it; a session row opens it. A host's menu makes a new session there or removes the host. "Add a computer" asks
-  a label and its endpoints and calls `hosts.put`.
+  under it; a session row opens it. Clicking an unreachable host selects it so the main pane shows its error details. A
+  host's menu makes a new session there or removes the host. "Add a computer" opens a two-field dialog: a required Host
+  field (hostname or IP, optional `:port`) and an optional Name field (defaults to the host when blank), with inline
+  validation errors.
 
 ## State machines
 

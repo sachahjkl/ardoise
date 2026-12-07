@@ -80,8 +80,8 @@ live_rex_over_tcp :: proc(t: ^testing.T) {
 		_, _ = os.process_wait(&child)
 		_ = fsx.remove_tree(dir)
 	}
-	endpoint := fmt.temp("127.0.0.1:{}", port)
-	// (the TCP listener comes up beside the socket: a few tries)
+	endpoint := fmt.temp("localhost:{}", port)
+	// (the TCP listener comes up beside the socket: a few tries; exercises real OS getaddrinfo on "localhost")
 	began := time.monotonic_now()
 	for time.monotonic_since(began) < 5 * time.Second {
 		if c, why := control_connect(endpoint, "probe", "0", {}, autostart = false); why == "" { control_destroy(c); break }

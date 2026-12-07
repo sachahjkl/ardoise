@@ -22,6 +22,8 @@
 - **Keys**: a key's text goes through the source's encoder with the key that typed it, so that the kitty keyboard
   protocol (every key as an escape code, releases) is the encoder's to say. Focus events (mode 1004). Double click: a
   word; triple click: a line (the emulation's own word and line rules).
+- **Unique box per view**: each `View` builds its own UI box key (derived from `zoom_key` or its address) so switching
+  between tabs never collides box scroll offsets, focus state, or damage spans across panes.
 - **A fixed size** (`View.fixed`): a pane shared with a smaller client keeps its size; the grid is drawn at the top left,
   the rest is the background.
 - `View.direct`: rows drawn without pictures, for a first frame drawn by the processor (the toolkit's cpu-first work).

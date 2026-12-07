@@ -1,15 +1,40 @@
 #+build linux
 #module rex
 
+#import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
+#import "std:sys/c"
 #import "std:sys/linux"
 #import "std:sys/posix"
 time :: #import "std:temporal"
 thread :: #import "std:threads"
 process :: #import "trame:process"
+
+@(private = "file")
+libc_net :: #foreign "system:c"
+
+@(private = "file")
+Addr_Info :: struct {
+	ai_flags:     c.int,
+	ai_family:    c.int,
+	ai_socktype:  c.int,
+	ai_protocol:  c.int,
+	ai_addrlen:   posix.socklen_t,
+	ai_addr:      ^posix.sockaddr,
+	ai_canonname: cstring,
+	ai_next:      ^Addr_Info,
+}
+#assert(size_of(Addr_Info) == 48)
+
+@(private = "file", default_calling_convention = "c")
+#foreign libc_net {
+	getaddrinfo  :: proc(node: cstring, service: cstring, hints: ^Addr_Info, res: ^^Addr_Info) -> c.int ---
+	freeaddrinfo :: proc(res: ^Addr_Info) ---
+	gai_strerror :: proc(errcode: c.int) -> cstring ---
+}
 
 @(private = "file")
 Fd_Transport :: struct {
@@ -117,4 +142,102 @@ dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Tr
 		thread.sleep(15 * time.Millisecond)
 	}
 	return nil, fmt.temp("Rex server did not answer at {}", path)
+}
+
+@(private = "file")
+format_sockaddr :: proc(sa: ^posix.sockaddr, allocator: Allocator) -> string {
+	if sa == nil { return "" }
+	#partial switch sa.sa_family {
+	case posix.sa_family_t(posix.AF.INET):
+		v4 := (^posix.sockaddr_in)(sa)
+		b := transmute([4]u8)v4.sin_addr
+		return fmt.to_string("{}.{}.{}.{}", int(b[0]), int(b[1]), int(b[2]), int(b[3]), allocator = allocator)
+	case posix.sa_family_t(posix.AF.INET6):
+		v6 := (^posix.sockaddr_in6)(sa)
+		b := transmute([16]u8)v6.sin6_addr
+		return fmt.to_string("{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}",
+			int(b[0]), int(b[1]), int(b[2]), int(b[3]), int(b[4]), int(b[5]), int(b[6]), int(b[7]),
+			int(b[8]), int(b[9]), int(b[10]), int(b[11]), int(b[12]), int(b[13]), int(b[14]), int(b[15]),
+			allocator = allocator)
+	}
+	return ""
+}
+
+// Resolves `host` and `port` via POSIX getaddrinfo (handling bare hostnames, mDNS, FQDNs, IPv4, and IPv6).
+resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.temp_allocator) -> (addrs: []string, why: string) {
+	if host == "" || port == 0 { return nil, "invalid host or port" }
+	chost, _ := strings.clone_to_cstring(host, context.temp_allocator)
+	cport, _ := strings.clone_to_cstring(fmt.temp("{}", int(port)), context.temp_allocator)
+	hints := Addr_Info{ai_family = 0, ai_socktype = c.int(posix.Sock.STREAM)}
+	res: ^Addr_Info
+	rc := getaddrinfo(chost, cport, &hints, &res)
+	if rc != 0 {
+		msg := gai_strerror(rc)
+		return nil, fmt.temp("cannot resolve {}: {}", host, msg != nil ? string(msg) : "unknown host")
+	}
+	defer freeaddrinfo(res)
+	out := collections.array_make(string, 4, allocator)
+	for ai := res; ai != nil; ai = ai.ai_next {
+		if s := format_sockaddr(ai.ai_addr, allocator); s != "" {
+			_ = collections.append(&out, s)
+		}
+	}
+	if out.count == 0 { return nil, fmt.temp("no addresses found for {}", host) }
+	return collections.to_slice(&out), ""
+}
+
+// Dials a TCP connection to `host:port` using OS getaddrinfo (IPv4 and IPv6) with a connect timeout.
+dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Second) -> (tr: ^Transport, why: string) {
+	if host == "" || port == 0 { return nil, "invalid host or port" }
+	chost, _ := strings.clone_to_cstring(host, context.temp_allocator)
+	cport, _ := strings.clone_to_cstring(fmt.temp("{}", int(port)), context.temp_allocator)
+	hints := Addr_Info{ai_family = 0, ai_socktype = c.int(posix.Sock.STREAM)}
+	res: ^Addr_Info
+	rc := getaddrinfo(chost, cport, &hints, &res)
+	if rc != 0 {
+		msg := gai_strerror(rc)
+		return nil, fmt.temp("cannot resolve {}: {}", host, msg != nil ? string(msg) : "unknown host")
+	}
+	defer freeaddrinfo(res)
+
+	deadline := time.monotonic_advance(time.monotonic_now(), timeout)
+	for ai := res; ai != nil; ai = ai.ai_next {
+		fd := posix.socket(posix.AF(ai.ai_family), .STREAM, .TCP)
+		if fd < 0 { continue }
+		_ = posix.fcntl(fd, posix.F_SETFD, int(posix.FD_CLOEXEC))
+		one: c.int = 1
+		_ = posix.setsockopt(fd, c.int(posix.Protocol.TCP), posix.Sock_Option(posix.TCP_NODELAY), &one, size_of(one))
+		flags := posix.fcntl(fd, posix.F_GETFL)
+		if flags < 0 || posix.fcntl(fd, posix.F_SETFL, int(flags | transmute(c.int)posix.O_Flags{.NONBLOCK})) < 0 {
+			_ = posix.close(fd)
+			continue
+		}
+		r := posix.connect(fd, ai.ai_addr, ai.ai_addrlen)
+		connected := r == .OK
+		if !connected && posix.errno() == .EINPROGRESS {
+			for {
+				left := int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), deadline)))
+				if left <= 0 { break }
+				pfd := posix.pollfd{fd = fd, events = posix.POLLOUT}
+				n := posix.poll(&pfd, 1, i32(left))
+				if n < 0 && posix.errno() == .EINTR { continue }
+				if n > 0 {
+					failure: c.int
+					sz := posix.socklen_t(size_of(failure))
+					if posix.getsockopt(fd, posix.SOL_SOCKET, .ERROR, &failure, &sz) == .OK && failure == 0 {
+						connected = true
+					}
+				}
+				break
+			}
+		}
+		if !connected {
+			_ = posix.close(fd)
+			continue
+		}
+		// Restore blocking I/O for fd_transport's reader/writer loop.
+		_ = posix.fcntl(fd, posix.F_SETFL, int(flags))
+		return fd_transport(fd), ""
+	}
+	return nil, fmt.temp("cannot connect to {}:{}", host, int(port))
 }

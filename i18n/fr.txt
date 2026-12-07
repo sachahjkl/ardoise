@@ -175,6 +175,21 @@ fr Les préférences ne peuvent pas être écrites
 en This computer
 fr Cet ordinateur
 
+en Enter a hostname or IP address
+fr Saisissez un nom d'hôte ou une adresse IP
+
+en Invalid host address
+fr Adresse d'hôte invalide
+
+en Invalid port in host address
+fr Port invalide dans l'adresse d'hôte
+
+en Name must be 64 characters or fewer
+fr Le nom doit comporter 64 caractères au maximum
+
+en A computer with this name already exists
+fr Un ordinateur porte déjà ce nom
+
 en A program copied to the clipboard
 fr Un programme a copié dans le presse-papiers
 
@@ -364,8 +379,20 @@ fr Copié
 en Add a computer
 fr Ajouter un ordinateur
 
-en Its name, then where its Rex server is: studio studio.tail1234.ts.net 192.168.1.20:7297
-fr Son nom, puis l'adresse de son serveur Rex : studio studio.tail1234.ts.net 192.168.1.20:7297
+en Host
+fr Hôte
+
+en house-desktop or 192.168.1.20:7297
+fr house-desktop ou 192.168.1.20:7297
+
+en Name
+fr Nom
+
+en Optional (defaults to host)
+fr Facultatif (utilise l'hôte par défaut)
+
+en Cancel
+fr Annuler
 
 en Add
 fr Ajouter
@@ -373,8 +400,8 @@ fr Ajouter
 en Remove this computer?
 fr Retirer cet ordinateur ?
 
-en Its sessions go on: only the list forgets it, on every device.
-fr Ses sessions continuent : seule la liste l'oublie, sur chaque appareil.
+en Its sessions go on: only the list forgets it.
+fr Ses sessions continuent : seule la liste l'oublie.
 
 en Remove
 fr Retirer
@@ -391,9 +418,6 @@ fr Vide : le nom de ce qui y tourne.
 en Rename
 fr Renommer
 
-en A computer needs a name and at least one address
-fr Un ordinateur a besoin d'un nom et d'au moins une adresse
-
 en Open this link?
 fr Ouvrir ce lien ?
 
@@ -405,6 +429,36 @@ fr Ouvrir
 
 en Back to the shells
 fr Retour aux shells
+
+en No computer connected
+fr Aucun ordinateur connecté
+
+en No local Rex server is running. Add a remote computer to open its sessions.
+fr Aucun serveur Rex local ne tourne. Ajoutez un ordinateur distant pour ouvrir ses sessions.
+
+en Connecting to {}…
+fr Connexion à {}…
+
+en No sessions on {}
+fr Aucune session sur {}
+
+en Connection refused by {}
+fr Connexion refusée par {}
+
+en Cannot reach {}
+fr Impossible de joindre {}
+
+en No sessions
+fr Aucune session
+
+en Reaching the local Rex server…
+fr Connexion au serveur Rex local…
+
+en If no local server is installed, add a remote computer.
+fr Si aucun serveur local n'est installé, ajoutez un ordinateur distant.
+
+en Local Rex server refused the connection
+fr Le serveur Rex local a refusé la connexion
 
 en Reaching the server of the sessions…
 fr Connexion au serveur des sessions…

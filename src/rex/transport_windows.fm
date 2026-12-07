@@ -1,10 +1,13 @@
 #+build windows
 #module rex
 
+#import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
 win :: #import "std:sys/windows"
 
 kernel32 :: #foreign "system:Kernel32.lib"
@@ -12,6 +15,79 @@ kernel32 :: #foreign "system:Kernel32.lib"
 #foreign kernel32 {
 	CancelIoEx :: proc(file: win.HANDLE, overlapped: rawptr) -> win.BOOL ---
 	GetOverlappedResult :: proc(file: win.HANDLE, overlapped: ^win.OVERLAPPED, bytes_transferred: ^win.DWORD, wait: win.BOOL) -> win.BOOL ---
+}
+
+ws2_32 :: #foreign "system:Ws2_32.lib"
+
+@(private = "file")
+ADDRINFOW :: struct {
+	ai_flags:     i32,
+	ai_family:    i32,
+	ai_socktype:  i32,
+	ai_protocol:  i32,
+	ai_addrlen:   uint,
+	ai_canonname: win.LPWSTR,
+	ai_addr:      rawptr,
+	ai_next:      ^ADDRINFOW,
+}
+#assert(size_of(ADDRINFOW) == 48)
+
+@(private = "file")
+WSAPOLLFD :: struct {
+	fd:      uintptr,
+	events:  i16,
+	revents: i16,
+}
+
+@(private = "file", default_calling_convention = "win64")
+#foreign ws2_32 {
+	WSAStartup      :: proc(version_requested: u16, wsa_data: rawptr) -> i32 ---
+	WSAGetLastError :: proc() -> i32 ---
+	GetAddrInfoW    :: proc(node: win.LPCWSTR, service: win.LPCWSTR, hints: ^ADDRINFOW, res: ^^ADDRINFOW) -> i32 ---
+	FreeAddrInfoW   :: proc(res: ^ADDRINFOW) ---
+	@(link_name = "socket")
+	win_socket      :: proc(af, typ, proto: i32) -> uintptr ---
+	@(link_name = "connect")
+	win_connect     :: proc(s: uintptr, name: rawptr, namelen: i32) -> i32 ---
+	ioctlsocket     :: proc(s: uintptr, cmd: i32, argp: ^u32) -> i32 ---
+	WSAPoll         :: proc(fds: ^WSAPOLLFD, nfds: u32, timeout_ms: i32) -> i32 ---
+	@(link_name = "setsockopt")
+	win_setsockopt  :: proc(s: uintptr, level, optname: i32, optval: rawptr, optlen: i32) -> i32 ---
+	@(link_name = "getsockopt")
+	win_getsockopt  :: proc(s: uintptr, level, optname: i32, optval: rawptr, optlen: ^i32) -> i32 ---
+	@(link_name = "recv")
+	win_recv        :: proc(s: uintptr, buf: rawptr, len: i32, flags: i32) -> i32 ---
+	@(link_name = "send")
+	win_send        :: proc(s: uintptr, buf: rawptr, len: i32, flags: i32) -> i32 ---
+	@(link_name = "shutdown")
+	win_shutdown    :: proc(s: uintptr, how: i32) -> i32 ---
+	closesocket     :: proc(s: uintptr) -> i32 ---
+}
+
+@(private = "file") INVALID_SOCKET  :: ~uintptr(0)
+@(private = "file") AF_UNSPEC       :: i32(0)
+@(private = "file") AF_INET         :: i32(2)
+@(private = "file") AF_INET6        :: i32(23)
+@(private = "file") SOCK_STREAM     :: i32(1)
+@(private = "file") IPPROTO_TCP     :: i32(6)
+@(private = "file") SOL_SOCKET      :: i32(0xffff)
+@(private = "file") SO_ERROR        :: i32(0x1007)
+@(private = "file") TCP_NODELAY     :: i32(1)
+@(private = "file") SD_BOTH         :: i32(2)
+@(private = "file") FIONBIO         :: i32(-2147195266) // 0x8004667e
+@(private = "file") POLLWRNORM      :: i16(0x0010)
+@(private = "file") WSAEWOULDBLOCK  :: i32(10035)
+
+@(private = "file") wsa_once: sync.Once
+@(private = "file") wsa_ok:   bool
+
+@(private = "file")
+ensure_wsa :: proc() -> bool {
+	sync.once_do(&wsa_once, proc() {
+		data: [512]u8
+		wsa_ok = WSAStartup(0x0202, raw_data(data[:])) == 0
+	})
+	return wsa_ok
 }
 
 @(private = "file")
@@ -93,4 +169,133 @@ dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Tr
 		return nil, fmt.temp("cannot reach Rex server at {}", path)
 	}
 	return pipe_transport(h), ""
+}
+
+@(private = "file")
+Tcp_Transport :: struct {
+	using tr: Transport,
+	s:        uintptr,
+	closed:   Atomic(bool),
+}
+
+@(private = "file")
+tcp_transport :: proc(s: uintptr) -> ^Transport {
+	t, _ := memory.new(Tcp_Transport, os.heap_allocator())
+	t.s = s
+	t.read = proc(tr: ^Transport, buf: []u8) -> (int, bool) {
+		tc := (^Tcp_Transport)(tr)
+		if tc.closed.load(.Acquire) { return 0, false }
+		n := win_recv(tc.s, raw_data(buf), i32(min(len(buf), 1 << 20)), 0)
+		return int(n), n > 0
+	}
+	t.write = proc(tr: ^Transport, data: []u8) -> bool {
+		tc := (^Tcp_Transport)(tr)
+		rest := data
+		for len(rest) > 0 {
+			if tc.closed.load(.Acquire) { return false }
+			n := win_send(tc.s, raw_data(rest), i32(min(len(rest), 1 << 20)), 0)
+			if n <= 0 { return false }
+			rest = rest[n:]
+		}
+		return true
+	}
+	t.close = proc(tr: ^Transport) {
+		tc := (^Tcp_Transport)(tr)
+		if tc.closed.exchange(true, .Acq_Rel) { return }
+		_ = win_shutdown(tc.s, SD_BOTH)
+	}
+	t.free = proc(tr: ^Transport) {
+		tc := (^Tcp_Transport)(tr)
+		_ = closesocket(tc.s)
+		memory.free(tc, os.heap_allocator())
+	}
+	return t
+}
+
+@(private = "file")
+format_win_sockaddr :: proc(sa: rawptr, addrlen: uint, allocator: Allocator) -> string {
+	if sa == nil || addrlen < 16 { return "" }
+	b := ([^]u8)(sa)
+	family := i32(u16(b[0]) | u16(b[1]) << 8)
+	if family == AF_INET {
+		return fmt.to_string("{}.{}.{}.{}", int(b[4]), int(b[5]), int(b[6]), int(b[7]), allocator = allocator)
+	}
+	if family == AF_INET6 && addrlen >= 28 {
+		a := b[8:24]
+		return fmt.to_string("{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}",
+			int(a[0]), int(a[1]), int(a[2]), int(a[3]), int(a[4]), int(a[5]), int(a[6]), int(a[7]),
+			int(a[8]), int(a[9]), int(a[10]), int(a[11]), int(a[12]), int(a[13]), int(a[14]), int(a[15]),
+			allocator = allocator)
+	}
+	return ""
+}
+
+// Resolves `host` and `port` via Windows GetAddrInfoW (handling bare hostnames, mDNS, FQDNs, IPv4, and IPv6).
+resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.temp_allocator) -> (addrs: []string, why: string) {
+	if host == "" || port == 0 { return nil, "invalid host or port" }
+	if !ensure_wsa() { return nil, "Winsock initialization failed" }
+	whost := win.utf8_to_wstring(host, context.temp_allocator)
+	wport := win.utf8_to_wstring(fmt.temp("{}", int(port)), context.temp_allocator)
+	hints := ADDRINFOW{ai_family = AF_UNSPEC, ai_socktype = SOCK_STREAM}
+	res: ^ADDRINFOW
+	rc := GetAddrInfoW(win.LPCWSTR(whost), win.LPCWSTR(wport), &hints, &res)
+	if rc != 0 {
+		return nil, fmt.temp("cannot resolve {} (error {})", host, int(rc))
+	}
+	defer FreeAddrInfoW(res)
+	out := collections.array_make(string, 4, allocator)
+	for ai := res; ai != nil; ai = ai.ai_next {
+		if s := format_win_sockaddr(ai.ai_addr, ai.ai_addrlen, allocator); s != "" {
+			_ = collections.append(&out, s)
+		}
+	}
+	if out.count == 0 { return nil, fmt.temp("no addresses found for {}", host) }
+	return collections.to_slice(&out), ""
+}
+
+// Dials a TCP connection to `host:port` using Windows GetAddrInfoW (IPv4 and IPv6) with a connect timeout.
+dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Second) -> (tr: ^Transport, why: string) {
+	if host == "" || port == 0 { return nil, "invalid host or port" }
+	if !ensure_wsa() { return nil, "Winsock initialization failed" }
+	whost := win.utf8_to_wstring(host, context.temp_allocator)
+	wport := win.utf8_to_wstring(fmt.temp("{}", int(port)), context.temp_allocator)
+	hints := ADDRINFOW{ai_family = AF_UNSPEC, ai_socktype = SOCK_STREAM}
+	res: ^ADDRINFOW
+	rc := GetAddrInfoW(win.LPCWSTR(whost), win.LPCWSTR(wport), &hints, &res)
+	if rc != 0 {
+		return nil, fmt.temp("cannot resolve {} (error {})", host, int(rc))
+	}
+	defer FreeAddrInfoW(res)
+
+	deadline := time.monotonic_advance(time.monotonic_now(), timeout)
+	for ai := res; ai != nil; ai = ai.ai_next {
+		s := win_socket(ai.ai_family, SOCK_STREAM, IPPROTO_TCP)
+		if s == INVALID_SOCKET { continue }
+		one_i: i32 = 1
+		_ = win_setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one_i, size_of(one_i))
+		nb: u32 = 1
+		_ = ioctlsocket(s, FIONBIO, &nb)
+		connected := win_connect(s, ai.ai_addr, i32(ai.ai_addrlen)) == 0
+		if !connected && WSAGetLastError() == WSAEWOULDBLOCK {
+			left := int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), deadline)))
+			if left > 0 {
+				pfd := WSAPOLLFD{fd = s, events = POLLWRNORM}
+				if WSAPoll(&pfd, 1, i32(left)) > 0 {
+					failure: i32
+					sz := i32(size_of(failure))
+					if win_getsockopt(s, SOL_SOCKET, SO_ERROR, &failure, &sz) == 0 && failure == 0 {
+						connected = true
+					}
+				}
+			}
+		}
+		if !connected {
+			_ = closesocket(s)
+			continue
+		}
+		nb = 0
+		_ = ioctlsocket(s, FIONBIO, &nb)
+		return tcp_transport(s), ""
+	}
+	return nil, fmt.temp("cannot connect to {}:{}", host, int(port))
 }

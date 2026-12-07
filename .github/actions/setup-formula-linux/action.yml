@@ -1,53 +1,47 @@
 name: Formula on Linux
-description: Formula (pinned by commit SHA) on the PATH, clang, lld, fontconfig, and Mesa's software Vulkan for the tests' frames
+description: Prebuilt Formula (pinned by release tag and SHA-256) on the PATH, clang, lld, and fontconfig
 
 runs:
   using: composite
   steps:
-    - name: clang, lld, fontconfig, Mesa Vulkan
+    - name: clang, lld, fontconfig
       shell: bash
       run: |
+        # (a runner has sudo; a container runs as root without it)
         SUDO="$(command -v sudo || true)"
         $SUDO apt-get update -qq
-        $SUDO apt-get install -y -qq clang lld libfontconfig-dev mesa-vulkan-drivers libvulkan1
+        $SUDO apt-get install -y -qq clang lld libfontconfig-dev
 
     - name: Cache Formula (Linux x64)
       id: cache-formula
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/formula-dist
-        key: formula-linux-x64-bookworm-a8f2214348dae29d2ad8f4335d0ca559bd5f2a41
+        key: formula-linux-x64-v0.9.4
 
-    - name: Bootstrap Formula from pinned commit (on cache miss)
+    - name: Download Formula release (on cache miss)
       if: steps.cache-formula.outputs.cache-hit != 'true'
       shell: bash
       env:
-        FORMULA_REV: a8f2214348dae29d2ad8f4335d0ca559bd5f2a41
+        FORMULA_VERSION: 0.9.4
+        FORMULA_SHA256: c9b12d49fb7618a8aedb53d161495b833be0a53c90de39e3b4908419c8f2d0b9
       run: |
         set -euo pipefail
-        tarball="$RUNNER_TEMP/formula-$FORMULA_REV.tar.gz"
-        src_root="$RUNNER_TEMP/formula-src"
+        tarball="$RUNNER_TEMP/formula-$FORMULA_VERSION-linux-x64.tar.gz"
         dist="$RUNNER_TEMP/formula-dist"
         curl -fsSL --retry 3 --retry-delay 10 --retry-all-errors \
-          "https://github.com/sachahjkl/formula/archive/$FORMULA_REV.tar.gz" -o "$tarball"
-        rm -rf "$src_root" "$dist"
-        mkdir -p "$src_root" "$dist/bin" "$dist/share/formula"
-        tar -xzf "$tarball" -C "$src_root"
-        src="$src_root/formula-$FORMULA_REV"
-        cd "$src"
-        mkdir -p build/stage0 build/stage1
-        clang -std=c11 -ffreestanding -fno-builtin -nostdinc -fno-stack-protector -fno-pic -fno-pie -Wall -Wextra -Werror -O2 -Ibootstrap -c -o build/stage0/formula.o bootstrap/formula.c
-        clang -c -o build/stage0/system_linux.o bootstrap/system_linux.s
-        ld.lld -static -nostdlib -e _start -o build/stage0/formula build/stage0/formula.o build/stage0/system_linux.o
-        ./build/stage0/formula --define TARGET_OS=Linux --out build/stage1 build src/build.fm
-        FORMULA_ROOT="$src" ./build/stage1/stage1 build --release src/driver -o "$dist/bin/formula"
-        cp -r library "$dist/share/formula/library"
-        cp LICENSE "$dist/share/formula/LICENSE"
+          "https://github.com/sachahjkl/formula/releases/download/v$FORMULA_VERSION/formula-$FORMULA_VERSION-linux-x64.tar.gz" \
+          -o "$tarball"
+        echo "$FORMULA_SHA256  $tarball" | sha256sum -c -
+        rm -rf "$dist"
+        mkdir -p "$dist"
+        tar -xzf "$tarball" --strip-components=1 -C "$dist"
+        rm -f "$tarball"
 
     - name: Add Formula to PATH
       shell: bash
       run: |
         dist="$RUNNER_TEMP/formula-dist"
-        echo "$dist/bin" >> "$GITHUB_PATH"
-        echo "FORMULA_ROOT=$dist/share/formula" >> "$GITHUB_ENV"
-        "$dist/bin/formula" --version
+        echo "$dist" >> "$GITHUB_PATH"
+        echo "FORMULA_ROOT=$dist" >> "$GITHUB_ENV"
+        "$dist/formula" --version

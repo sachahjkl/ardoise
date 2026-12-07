@@ -80,6 +80,11 @@ themes_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
 	return res
 }
 
+hosts_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
+	res, _ := strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/hosts.json"}, allocator)
+	return res
+}
+
 palette_choices_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
 	res, _ := strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"}, allocator)
 	return res

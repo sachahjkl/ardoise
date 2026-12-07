@@ -8,9 +8,55 @@ endpoints_take_the_forms_of_rex_s :: proc(t: ^testing.T) {
 	testing.expect_value(t, endpoint_url("unix:///tmp/rex.sock", "/api/control"), "")
 	testing.expect_value(t, endpoint_url("/run/rex/server.sock", "/api/control"), "")
 	testing.expect_value(t, endpoint_url("192.168.1.20:7297", "/api/control"), "ws://192.168.1.20:7297/api/control")
+	testing.expect_value(t, endpoint_url("house-desktop:7297", "/api/control"), "ws://house-desktop:7297/api/control")
+	testing.expect_value(t, endpoint_url("house-desktop", "/api/control"), "wss://house-desktop/api/control")
 	testing.expect_value(t, endpoint_url("[::1]:7297", "/api/data"), "ws://[::1]:7297/api/data")
+	testing.expect_value(t, endpoint_url("::1", "/api/control"), "wss://[::1]/api/control")
 	testing.expect_value(t, endpoint_url("studio.tail1234.ts.net", "/api/control"), "wss://studio.tail1234.ts.net/api/control")
 	testing.expect_value(t, endpoint_url("https://rex.tail1234.ts.net/", "/api/control"), "wss://rex.tail1234.ts.net/api/control")
 	testing.expect_value(t, endpoint_url("http://127.0.0.1:7297", "/api/data"), "ws://127.0.0.1:7297/api/data")
 	testing.expect_value(t, endpoint_url("ws://box:1", "/api/data"), "ws://box:1/api/data")
+}
+
+@(test)
+tcp_url_parsing_handles_hostnames_ipv4_and_ipv6 :: proc(t: ^testing.T) {
+	h1, p1, path1, ok1 := parse_tcp_url("ws://house-desktop:7297/api/control")
+	testing.expect(t, ok1)
+	testing.expect_value(t, h1, "house-desktop")
+	testing.expect_value(t, p1, u16(7297))
+	testing.expect_value(t, path1, "/api/control")
+
+	h2, p2, path2, ok2 := parse_tcp_url("ws://192.168.1.20:7297/api/data")
+	testing.expect(t, ok2)
+	testing.expect_value(t, h2, "192.168.1.20")
+	testing.expect_value(t, p2, u16(7297))
+	testing.expect_value(t, path2, "/api/data")
+
+	h3, p3, path3, ok3 := parse_tcp_url("ws://[::1]:7297/api/control")
+	testing.expect(t, ok3)
+	testing.expect_value(t, h3, "::1")
+	testing.expect_value(t, p3, u16(7297))
+	testing.expect_value(t, path3, "/api/control")
+
+	h4, p4, path4, ok4 := parse_tcp_url("ws://mybox.local/api/control")
+	testing.expect(t, ok4)
+	testing.expect_value(t, h4, "mybox.local")
+	testing.expect_value(t, p4, u16(80))
+	testing.expect_value(t, path4, "/api/control")
+
+	_, _, _, bad_port := parse_tcp_url("ws://house-desktop:99999/api/control")
+	testing.expect(t, !bad_port, "port > 65535 rejected")
+	_, _, _, bad_empty := parse_tcp_url("ws://:7297/api/control")
+	testing.expect(t, !bad_empty, "empty host rejected")
+}
+
+@(test)
+os_resolver_resolves_localhost_and_ip_literals :: proc(t: ^testing.T) {
+	addrs, why := resolve_host("localhost", 7297, context.temp_allocator)
+	testing.expectf(t, why == "" && len(addrs) > 0, "localhost resolved (why={})", why)
+	ip_addrs, ip_why := resolve_host("127.0.0.1", 7297, context.temp_allocator)
+	testing.expectf(t, ip_why == "" && len(ip_addrs) > 0, "127.0.0.1 resolved (why={})", ip_why)
+	if len(ip_addrs) > 0 { testing.expect_value(t, ip_addrs[0], "127.0.0.1") }
+	_, empty_why := resolve_host("", 7297, context.temp_allocator)
+	testing.expect(t, empty_why != "", "empty host fails resolution")
 }

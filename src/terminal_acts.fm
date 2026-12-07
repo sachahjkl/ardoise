@@ -11,6 +11,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 #import "std:sync"
 i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
 #import "trame:platform"
 #import "trame:ui"
 termview :: #import "termview"
@@ -97,9 +98,11 @@ session_show :: proc(app: ^App, id: u32) {
 	if s == nil { return }
 	app.session = id
 	app.focus = 0
+	app.focus_built = 0
 	if len(s.tabs) == 0 {
 		conn_attach_session(app.conn, s.rex_id)
 	}
+	model_reconcile(app)
 	host_settle(app)
 }
 
@@ -149,6 +152,9 @@ tab_select :: proc(app: ^App, tab: u32) {
 	if t == nil { return }
 	s.active = tab
 	app.focus = t.active
+	app.focus_built = 0
+	model_reconcile(app)
+	host_settle(app)
 	conn_call(app.conn, "session.focus_window", fmt.temp(
 		`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
 }
@@ -260,20 +266,99 @@ Rename_What :: enum u8 { Session, Tab }
 
 RENAME_PROMPT :: "ardoise_rename"
 LINK_CONFIRM  :: "ardoise_link"
-HOST_PROMPT   :: "ardoise_host_add"
+HOST_ADD_VIEW :: "ardoise_host_add"
 HOST_REMOVE   :: "ardoise_host_remove"
 
-// "Add a computer": its name, then where its Rex server is, as `rex hosts add` takes them.
+host_add_register :: proc(app: ^App) {
+	ui.view_register(&app.views, HOST_ADD_VIEW, host_add_view, {
+		title = i18n.later("Add a computer"), icon = lucide.SERVER, width_em = 28, quick = true,
+	})
+}
+
+@(private = "file")
+host_add_set_error :: proc(app: ^App, msg: string) {
+	heap := os.heap_allocator()
+	memory.free(app.host_add_error, heap)
+	app.host_add_error = msg != "" ? fmt_heap("{}", msg) : ""
+}
+
+// "Add a computer": clean two-field dialog (required Host + optional Name), with inline validation.
 host_add_ask :: proc(app: ^App) {
-	ui.line_edit_set(&app.host_field, "")
-	ui.prompt_open(HOST_PROMPT, &app.host_field, {title = i18n.tr("Add a computer"),
-		note = i18n.tr("Its name, then where its Rex server is: studio studio.tail1234.ts.net 192.168.1.20:7297"), act = i18n.tr("Add")})
+	ui.line_edit_set(&app.host_addr_field, "")
+	ui.line_edit_set(&app.host_name_field, "")
+	host_add_set_error(app, "")
+	app.host_add_focus = true
+	ui.view_open(&app.views, HOST_ADD_VIEW, app)
+}
+
+@(private = "file")
+host_add_submit :: proc(app: ^App, v: ^ui.View) {
+	ok, err := host_add(app, ui.line_edit_string(&app.host_addr_field), ui.line_edit_string(&app.host_name_field))
+	if !ok {
+		host_add_set_error(app, err)
+		return
+	}
+	host_add_set_error(app, "")
+	ui.view_end(v, 1)
+}
+
+@(private = "file")
+host_add_view :: proc(v: ^ui.View, app: ^App) {
+	em := ui.font_size()
+	submit := false
+	cancel := false
+	if ui.dialog_body("host_add_body") {
+		ui.next({width = ui.fill()})
+		ui.label(fmt.temp("{}###host_addr_label", i18n.tr("Host")))
+		ui.space(ui.SPACE_1)
+		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2))})
+		addr_res := ui.line_edit("###host_addr", &app.host_addr_field, {placeholder = i18n.tr("house-desktop or 192.168.1.20:7297")})
+		if app.host_add_focus {
+			ui.set_focus(addr_res.box.key)
+			app.host_add_focus = false
+		}
+		if addr_res.changed { host_add_set_error(app, "") }
+		if addr_res.committed { submit = true }
+		if addr_res.cancelled { cancel = true }
+
+		ui.space(ui.SPACE_3)
+		ui.next({width = ui.fill()})
+		ui.label(fmt.temp("{}###host_name_label", i18n.tr("Name")))
+		ui.space(ui.SPACE_1)
+		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2))})
+		name_res := ui.line_edit("###host_name", &app.host_name_field, {placeholder = i18n.tr("Optional (defaults to host)")})
+		if name_res.changed { host_add_set_error(app, "") }
+		if name_res.committed { submit = true }
+		if name_res.cancelled { cancel = true }
+
+		if app.host_add_error != "" {
+			ui.space(ui.SPACE_2)
+			if ui.tags("danger") {
+				ui.next({width = ui.fill()})
+				ui.paragraph(fmt.temp("{}###host_add_error", app.host_add_error))
+			}
+		}
+	}
+	if ui.dialog_buttons("host_add_buttons") {
+		if ui.button("host_add_cancel", i18n.tr("Cancel"), lucide.X, {icon_font = ui.lucide_icons()}).clicked {
+			cancel = true
+		}
+		if ui.button("host_add_ok", i18n.tr("Add"), lucide.CHECK, {icon_font = ui.lucide_icons(), intent = .Primary}).clicked {
+			submit = true
+		}
+	}
+	if cancel {
+		host_add_set_error(app, "")
+		ui.view_end(v, ui.VIEW_CANCELLED)
+	} else if submit {
+		host_add_submit(app, v)
+	}
 }
 
 host_remove_ask :: proc(app: ^App, h: ^Host) {
-	if h == nil || h.id == "" { return }
+	if h == nil || h == app.hosts.local { return }
 	app.host_asked = h
-	ui.confirm_open(HOST_REMOVE, {title = i18n.tr("Remove this computer?"), note = i18n.tr("Its sessions go on: only the list forgets it, on every device."), lines = {h.label}, act = i18n.tr("Remove"), act_intent = .Danger})
+	ui.confirm_open(HOST_REMOVE, {title = i18n.tr("Remove this computer?"), note = i18n.tr("Its sessions go on: only the list forgets it."), lines = {h.label}, act = i18n.tr("Remove"), act_intent = .Danger})
 }
 
 rename_ask :: proc(app: ^App, what: Rename_What) {
@@ -311,9 +396,6 @@ dialogs_follow :: proc(app: ^App) {
 		}
 	}
 	if ui.confirm_answer(LINK_CONFIRM) == .Confirmed && app.link_asked != "" { launch(app, .Url, app.link_asked) }
-	if ui.prompt_answer(HOST_PROMPT) == .Confirmed {
-		if !host_add(app, ui.line_edit_string(&app.host_field)) { say(app, i18n.tr("A computer needs a name and at least one address")) }
-	}
 	if ui.confirm_answer(HOST_REMOVE) == .Confirmed {
 		// (still in the list: a host that went meanwhile is not removed twice)
 		for h in hosts_shown(app.hosts) { if h == app.host_asked { host_remove(app, h) } }

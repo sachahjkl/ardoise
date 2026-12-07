@@ -214,3 +214,48 @@ a_grid_built_again_keeps_its_scrollback_position :: proc(t: ^testing.T) { unwatc
 	after, _ := scrollbar(&g.v)
 	testing.expect_value(t, after.offset, before.offset)
 }) }
+
+// Switching between two distinct Views (as tabs do) keeps each view's scroll position and draws non-black pixels on return.
+@(test)
+switching_between_two_views_preserves_scroll_and_pixels :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
+	Pair :: struct { sa, sb: Screen, va, vb: View, show_b: bool }
+	p, _ := memory.new(Pair, context.allocator)
+	defer memory.free(p, context.allocator)
+	testing.expect(t, screen_init(&p.sa, 80, 12))
+	defer screen_destroy(&p.sa)
+	testing.expect(t, screen_init(&p.sb, 80, 12))
+	defer screen_destroy(&p.sb)
+	init(&p.va, screen_source(&p.sa), 80, 12)
+	defer destroy(&p.va)
+	init(&p.vb, screen_source(&p.sb), 80, 12)
+	defer destroy(&p.vb)
+	for i in 0 ..< 120 { feed(&p.sa, fmt.temp("TAB_A_LINE_{}\r\n", i)) }
+	feed(&p.sb, "TAB_B_ONLY\r\n")
+	s := session.start(t, {size = {800, 300}, user = p, build = proc(s: ^session.Session) {
+		p := (^Pair)(s.user)
+		st := Style{fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
+			pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1}
+		if p.show_b {
+			_, _ = build(&p.vb, st, zoom_key = "paneB")
+		} else {
+			_, _ = build(&p.va, st, zoom_key = "paneA")
+		}
+	}})
+	session.frames(s, 4)
+	before_bar, _ := scrollbar(&p.va)
+	testing.expect(t, before_bar.offset > 0, "view A has scrollback")
+	bg := session.Color{0, 0, 0, 255}
+	img1 := session.capture(s)
+	px1 := session.count_other(img1, {10, 10}, {790, 290}, bg, 6)
+	testing.expectf(t, px1 > 200, "view A drew visible pixels before switch: {}", px1)
+
+	p.show_b = true
+	session.frames(s, 5)
+	p.show_b = false
+	session.frames(s, 5)
+	after_bar, _ := scrollbar(&p.va)
+	testing.expect_value(t, after_bar.offset, before_bar.offset)
+	img2 := session.capture(s)
+	px2 := session.count_other(img2, {10, 10}, {790, 290}, bg, 6)
+	testing.expectf(t, px2 > 200, "view A drew visible pixels after switching back: {}", px2)
+}) }
