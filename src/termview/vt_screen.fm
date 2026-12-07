@@ -379,11 +379,11 @@ vt_rows :: proc(data: rawptr, sink: ^Sink) {
 			has_text := false
 			_ = vt.cell_get(raw, vt.CELL_DATA_HAS_TEXT, &has_text)
 			if has_text {
-				buf := vt.Buffer{ptr = raw_data(s.utf.data), cap = uint(len(s.utf.data))}
+				buf := vt.Buffer{ptr = s.utf.data, cap = uint(s.utf.capacity)}
 				r := vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &buf)
 				if r == vt.OUT_OF_SPACE {
 					_ = collections.reserve(&s.utf, int(buf.len))
-					buf = vt.Buffer{ptr = raw_data(s.utf.data), cap = uint(len(s.utf.data))}
+					buf = vt.Buffer{ptr = s.utf.data, cap = uint(s.utf.capacity)}
 					r = vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &buf)
 				}
 				if r == vt.SUCCESS { cell.text = string(buf.ptr[:buf.len]) }

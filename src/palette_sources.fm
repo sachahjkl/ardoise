@@ -8,7 +8,7 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:strings"
-ascii :: #import "trame:ascii"
+ascii :: #import "std:text/ascii"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 #import "trame:ui"

@@ -6,7 +6,7 @@
 // The site sells nothing yet: the shop (Meta.shop) comes with ardoise's Paddle product.
 
 fmt :: #import "std:format"
-json :: #import "trame:json"
+json :: #import "std:encoding/json"
 tk_site :: #import "trame:site"
 toolbox :: #import "trame:toolbox"
 
@@ -50,14 +50,14 @@ SITE_SYSTEMS := [3]Site_System{
 site_downloads :: proc(s: ^tk_site.Check) {
 	for sys in SITE_SYSTEMS {
 		tk_site.check_call(s, "Emulation.setUserAgentOverride", fmt.temp(`{{"userAgent":{},"platform":{},"userAgentMetadata":{{"platform":{},"platformVersion":"","architecture":"x86","model":"","mobile":false}}}}`,
-			json.quote(sys.agent), json.quote(sys.platform), json.quote(sys.data)))
+			(json.quote(sys.agent, context.temp_allocator) or_else `""`), (json.quote(sys.platform, context.temp_allocator) or_else `""`), (json.quote(sys.data, context.temp_allocator) or_else `""`)))
 		if !tk_site.check_go(s, "index.html") { continue }
 		// (the button shown: the one with a box)
 		button :: `[...document.querySelectorAll('.hero [data-download-os]')].find((e) => e.getClientRects().length > 0)`
 		other :: `[...document.querySelectorAll('.hero [data-download-others]')].find((e) => e.getClientRects().length > 0).querySelector('a')`
-		tk_site.check_expect(s, tk_site.check_true(s, fmt.temp(`{}.href.endsWith({})`, button, json.quote(sys.button))),
+		tk_site.check_expect(s, tk_site.check_true(s, fmt.temp(`{}.href.endsWith({})`, button, (json.quote(sys.button, context.temp_allocator) or_else `""`))),
 			fmt.temp("index.html, {}: the button is {} ({})", sys.name, sys.button, tk_site.check_text(s, button + ".href")))
-		tk_site.check_expect(s, tk_site.check_true(s, fmt.temp(`{}.href.endsWith({})`, other, json.quote(sys.other))),
+		tk_site.check_expect(s, tk_site.check_true(s, fmt.temp(`{}.href.endsWith({})`, other, (json.quote(sys.other, context.temp_allocator) or_else `""`))),
 			fmt.temp("index.html, {}: the other is {} ({})", sys.name, sys.other, tk_site.check_text(s, other + ".href")))
 	}
 	tk_site.check_call(s, "Emulation.setUserAgentOverride", `{"userAgent":""}`)   // (the browser's own again)
