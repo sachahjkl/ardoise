@@ -3,6 +3,15 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.9.0] - 2026-12-07 06:48
+
+### Changed
+- **Formula v0.8.0 and Trame v0.383.0**: updated the Formula compiler toolchain and the Trame UI toolkit to Formula v0.8.0 and Trame v0.383.0.
+- **Formula and Trame runtime**: Ardoise is now built in Formula on Trame (`ext/gui_toolkit`), keeping all features, Rex sessions, multi-host support, libghostty-vt emulation, and Linux and Windows backends.
+
+### Fixed
+- **Tab switching, terminal resize, Add a computer, and no-local-server startup**: fixed black screens when switching tabs or sessions, fixed terminal resize races and clipping, replaced Add a computer with a two-field dialog (Host and optional Name) with OS hostname resolution and local persistence, and added a clear empty state with a direct Add a computer action when no local Rex server is running.
+
 ## [0.8.0] - 2026-12-03 06:36
 
 ### Changed
@@ -73,6 +82,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.9.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.9.0
 [0.8.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.8.0
 [0.7.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.7.0
 [0.6.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.6.0
