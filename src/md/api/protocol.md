@@ -14,7 +14,7 @@ answers the programs. Ardoise draws, takes the keyboard and the pointer, and cal
   It starts with a Ghostty snapshot (`GHOSTSNP`), then carries the terminal's bytes with Rex's own messages (resize,
   theme, child_exited) as APC sequences signed with the stream's nonce. The window parses them into its own terminal.
 - **Transport**: a Unix socket or a named pipe for the local server, with Ardoise's own WebSocket framing; `ws://` or
-  `wss://` for a host on the network, through gt:http ([../features/hosts.md](../features/hosts.md)).
+  `wss://` for a host on the network, through trame:http ([../features/hosts.md](../features/hosts.md)).
 
 ## Decisions
 

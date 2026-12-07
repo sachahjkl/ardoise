@@ -42,7 +42,7 @@ Conn :: struct {
 	at:            Atomic(int),           // the endpoint that answered last
 	label:         string,                // the host's name, shown (owned)
 	local:         bool,                  // this computer's server: started when missing, a first session made when empty
-	hosts:         ^Hosts,                // the local connection reads the host list into it (hosts.fm)
+	hosts:         ^Hosts,                // the local connection reads the host list into it
 	state:         Atomic(Conn_State),
 	stopping:      Atomic(bool),
 	wake:          proc(user: rawptr),
@@ -79,7 +79,7 @@ Conn :: struct {
 	lanes_lock:    sync.Mutex,
 	lanes:         collections.Map(string, ^Write_Lane), // block_id -> lane (owned)
 
-	live:          collections.Map(string, ^Pane_Live),  // block_id -> what its program says (pane_live.fm; guarded by lock)
+	live:          collections.Map(string, ^Pane_Live),  // block_id -> what its program says (guarded by lock)
 
 	// Calls that make something (a session, a tab, a split) asked while the host was away or lost on the way: sent
 	// again when it is back, with the same idempotency_key, so Rex makes each once (guarded by lock).

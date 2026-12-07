@@ -1,6 +1,6 @@
 # Tower on the shared server
 
-Tower's terminal panel and ardoise use one server of shells per account and machine (`gt:shells` once it moves, today
+Tower's terminal panel and ardoise use one server of shells per account and machine (`trame:shells` once it moves, today
 `src/shellserver`). A shell Tower opens is a pane ardoise can attach to, and the reverse. This file says what Tower
 changes; nothing in it is built in Tower by this work.
 
@@ -30,7 +30,7 @@ changes; nothing in it is built in Tower by this work.
 | keys sent as text over the socket | Input frames (`client_input`) |
 | its size | Size frames (`client_size`); the pane takes the smallest client's, the Size frame back says which |
 | `Term_Conn`, `term_thread`, `term_news` | `ss.client_connect` (local, starts the server when none runs) or `ss.ssh_connect` (remote), with `Client_Hooks` on the client's reader |
-| `src/vt.odin`, `src/vt_gen.odin` (its own binding) | `gt:vt` |
+| `src/vt.odin`, `src/vt_gen.odin` (its own binding) | `trame:vt` |
 | its terminal widget's source over libghostty | termview's `vt_screen.odin`: `screen_feed`, `screen_load` (a snapshot), `screen_resize` |
 | `build_vt` and `vtgen` in its tool | `tk build_vt` and `tk vt` |
 

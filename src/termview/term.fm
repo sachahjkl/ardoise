@@ -3,7 +3,7 @@
 // in pixels, a zoom, a cursor that blinks, hyperlinks.
 //
 // The widget emulates nothing. A Source gives it the screen (rows of cells, which rows changed, the cursor, the
-// scrollback) and takes what it sends back (bytes, a new size, a scroll, a selection). vt_screen.fm is the standard
+// scrollback) and takes what it sends back (bytes, a new size, a scroll, a selection). The vt screen is the standard
 // source, over src/vt (libghostty-vt). What changed from trame:term: src/md/features/termview.md.
 #module termview
 
@@ -237,7 +237,7 @@ View :: struct {
 	stale:         bool,     // the look of every row moved (recolour): all are built again
 	rows_built:    int,      // rows built since init: what a test counts
 	refreshes:     int,      // pictures taken since init: what a test counts
-	// The rows as drawn: a picture per row's sum and look, kept while a row shows it (widget.fm, src/md/features/termview.md)
+	// The rows as drawn: a picture per row's sum and look, kept while a row shows it (src/md/features/termview.md)
 	pictures:      collections.Map(u64, Row_Picture),
 	spare:         collections.Array(^draw.Picture),   // released pictures, recorded over by the next new rows
 	draws:         u64,      // draws since init: a picture no row asked for in the last one goes
@@ -256,7 +256,7 @@ View :: struct {
 	clicks:        int,      // presses in a row on one cell (2: a word, 3: a line)
 	click_ms:      f64,
 	focus_told:    int,      // the focus last told to the program (mode 1004): 0 never, 1 out, 2 in
-	// The images (images.fm)
+	// The images
 	places:        collections.Array(Image_Place),
 	pixels:        collections.Array(Image_Pixels),
 	textures:      collections.Map(u64, Image_Tex),

@@ -1,13 +1,13 @@
 // Made by ardoisetool vt from the headers of libghostty-vt at 0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec: not to be edited.
-// What it holds: tools/ardoisetool/vtgen.fm. What is written by hand around it: vt.fm.
+// What it holds: the vt generator tool. What is written by hand around it: the vt module.
 #module vt
 
 #import "base:target"
 
 #if target.OS == .Windows {
-	lib :: #foreign { "../../ext/gui_toolkit/build/native/ghostty-vt-static.lib", "system:ntdll.lib" }
+	lib :: #foreign { "../../ext/trame/build/native/ghostty-vt-static.lib", "system:ntdll.lib" }
 } else {
-	lib :: #foreign "../../ext/gui_toolkit/build/native/libghostty-vt.a"
+	lib :: #foreign "../../ext/trame/build/native/libghostty-vt.a"
 }
 
 SUCCESS :: 0
@@ -1727,7 +1727,7 @@ Terminal_Data :: distinct i32
 	unicode_grapheme_width :: proc(cps: ^u32, len: uint, width: [^]u8) -> uint ---
 }
 
-// Every record, for layout_test.fm: its C name, Formula size, and field offsets.
+// Every record, for the layout test: its C name, Formula size, and field offsets.
 @(private = "file") LAYOUT_FIELDS_String := [2]Layout_Field{
 	{"ptr", int(offset_of(String, ptr))},
 	{"len", int(offset_of(String, len))},

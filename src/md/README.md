@@ -2,13 +2,13 @@
 
 Ardoise is the control tower of the person's terminal sessions: a native client of Rex that shows every host (this
 computer and each other Rex server), their sessions, and the panes of the session shown. Rex owns the shells and keeps
-them; Ardoise draws them with libghostty-vt and gui_toolkit. This folder follows <https://srcmd.org>: it records why the
+them; Ardoise draws them with libghostty-vt and trame. This folder follows <https://srcmd.org>: it records why the
 code has its shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's how-to is
 [docs/development.md](../../docs/development.md).
 
 ## Overview
 
-- Formula on Trame (`ext/gui_toolkit`, collection `trame`), for Windows and Linux. Emulation: libghostty-vt (MIT),
+- Formula on Trame (`ext/trame`, collection `trame`), for Windows and Linux. Emulation: libghostty-vt (MIT),
   linked statically (`src/vt`).
 - `src/rex`: the Rex client: control calls and events, terminal streams, the transports ([api/protocol.md](api/protocol.md)).
 - One connection per host ([features/hosts.md](features/hosts.md)); the window shows one session, of one host, at a time.
@@ -55,7 +55,7 @@ code has its shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's 
 - [features/resume.md](features/resume.md): OSC 7577, the tokens, the checks, the trust rules
 - [features/budgets.md](features/budgets.md): the budgets of start, latency, smoothness, throughput and resize, their tests
   and their measures
-- [features/termview.md](features/termview.md): the terminal view, what it adds to gt:term, its source over gt:vt and its threads
+- [features/termview.md](features/termview.md): the terminal view, what it adds to trame:term, its source over trame:vt and its threads
 - [features/themes.md](features/themes.md): the default Terminal theme, the Ardoise slate theme, and the calibrated ANSI 16 palette
 - [infrastructure/pty.md](infrastructure/pty.md): the pseudo-terminal, Linux without a fork, Windows' ConPTY, the raw drain
 - [infrastructure/toolkit-pieces.md](infrastructure/toolkit-pieces.md): the packages built here for the toolkit, their APIs,

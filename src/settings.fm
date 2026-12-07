@@ -3,7 +3,7 @@
 // The preferences: one registry (trame:config). The user's file is $XDG_CONFIG_HOME/FromentSoftware/Ardoise/prefs;
 // `--pref name=value` overrides it for one run. The look, the text, the scrolling, the input, the delays, the rendering,
 // the keys, the updates and the messages are the toolkit's standard settings (prefs_page.standard_register); ardoise adds
-// its own after them. Each one here has its line in docs/configuration.md (settings_test.fm checks it).
+// its own after them. Each one here has its line in docs/configuration.md (the settings test checks it).
 
 #import "std:collections"
 #import "std:memory"

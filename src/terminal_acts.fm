@@ -1,7 +1,7 @@
 #module ardoise
 
 // What the person does to sessions, tabs (Rex windows) and panes (Rex blocks): calls Rex control RPCs; Rex pushes
-// session_view_changed / session_created / session_label_changed back to connection.fm.
+// session_view_changed / session_created / session_label_changed back to connection module.
 
 #import "std:collections"
 json :: #import "std:encoding/json"

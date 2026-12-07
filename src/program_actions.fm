@@ -1,8 +1,8 @@
 #module ardoise
 
-// What the program's own commands do (actions.fm, the "Ardoise" and "Window" groups of the palette): the window, the
+// What the program's own commands do (the actions module, the "Ardoise" and "Window" groups of the palette): the window, the
 // updates, about ardoise, the look's settings a key away. The same commands as the suite's other programs, by the same
-// ids and keys (classeur's program_actions.fm).
+// ids and keys (from the classeur application).
 
 #import "std:collections"
 fmt :: #import "std:format"
@@ -31,7 +31,7 @@ act_maximize :: proc(app: ^App) { platform.toggle_maximize(app.main.win) }
 act_full_screen :: proc(app: ^App) { platform.set_fullscreen(app.main.win, !platform.is_fullscreen(app.main.win)) }
 
 ////////////////////////////////
-// Updates (updates.fm)
+// Updates
 
 act_update_check :: proc(app: ^App) { if app.updates.updater != nil { update.check_now(app.updates.updater) } }
 act_update_install :: proc(app: ^App) { if app.updates.updater != nil { update.install_now(app.updates.updater) } }

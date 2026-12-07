@@ -1,7 +1,7 @@
 #module ardoise
 
 // The window's state. Everything here belongs to the interface's thread; the connection's threads hand over what they
-// receive under its lock (connection.fm), and a post wakes the window. Reading the preferences, the themes file and
+// receive under its lock, and a post wakes the window. Reading the preferences, the themes file and
 // the last crash at the start is the one exception to "no file on this thread": they size and style the window before
 // it is shown. Whatever else waits on the system is a task.
 
@@ -67,7 +67,7 @@ App :: struct {
 	status_until:  f64,
 
 	// the terminal
-	hosts:         ^Hosts,                    // every host, this computer first (hosts.fm)
+	hosts:         ^Hosts,                    // every host, this computer first
 	host:          ^Host,                     // the host whose session is shown
 	conn:          ^Conn,                     // its connection
 	model:         ^Model,                    // its model, the one the frame reads (model_take)

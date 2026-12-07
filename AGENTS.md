@@ -1,6 +1,6 @@
 # ardoise
 
-A terminal, in Formula, on Trame (`ext/gui_toolkit`, collection `trame`), for Windows and Linux (Wayland and X11).
+A terminal, in Formula, on Trame (`ext/trame`, collection `trame`), for Windows and Linux (Wayland and X11).
 Its shells live in Rex: closing the window kills nothing, another window or another computer attaches to them again.
 Sessions, tabs and panes; libghostty-vt for the emulation. One version, everything in it.
 
@@ -11,7 +11,7 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md) (the in
 
 Every step is a command of `tools/ardoisetool` (`help` lists them). Build `tools/ardoisetool` once:
 
-    formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/ardoisetool -o build/ardoisetool.o && cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool && rm -f build/ardoisetool.o
+    formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/ardoisetool -o build/ardoisetool.o && cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool && rm -f build/ardoisetool.o
 
 - `./build/ardoisetool build [release]` prepares the toolkit's native library and libghostty-vt, then builds
   `build/ardoise` (`build.sh` and `build.bat` are shortcuts).
@@ -32,8 +32,8 @@ Every step is a command of `tools/ardoisetool` (`help` lists them). Build `tools
   terminal; the interface takes the screen under a short lock, at most once per frame, and draws the visible rows only.
   A frame does no work in proportion to the output or the scrollback.
 - The server owns every PTY. The window is always a client, even of the server it starts itself.
-- The pieces that more than one program needs are built here ready to move: `src/vt` (gt:vt), `src/pty` (gt:pty),
-  `src/termview` (gt:term's next version), `src/shellserver` (Tower's shells too). They import nothing of
+- The pieces that more than one program needs are built here ready to move: `src/vt` (trame:vt), `src/pty` (trame:pty),
+  `src/termview` (trame:term's next version), `src/shellserver` (Tower's shells too). They import nothing of
   ardoise. [src/md/infrastructure/toolkit-pieces.md](src/md/infrastructure/toolkit-pieces.md) lists them and what moves.
 - Platform code goes in files with a system suffix (`*_linux.fm`, `*_windows.fm`, `*_other.fm`) behind one interface,
   so that a macOS backend plugs in later.
@@ -59,7 +59,7 @@ Every step is a command of `tools/ardoisetool` (`help` lists them). Build `tools
   `## Later`, each a list. An optional `## Maybe` comes last. Each entry starts with a bold summary, then one or two
   sentences on what it gives the user. No dates, no front matter.
 - When a work is done, remove its entry in the same commit as its changelog fragment.
-- Work that touches several programs goes in the roadmap of gui_toolkit.
+- Work that touches several programs goes in the roadmap of trame.
 - `ardoisetool check` checks its format with the changelog's.
 
 ## Intent

@@ -96,7 +96,7 @@ Trame's attributions (the RAD Debugger's design, MIT; Slug's shader, MIT) (MIT)
 # Attribution
 
 The architecture of `ui`, `draw`, `font` and `render` (box tree with keyed persistence, size kinds and the layout passes,
-signals, tag-based themes, the SDF rect shader, the frame loop) is a port to Odin of the corresponding layers of the
+signals, tag-based themes, the SDF rect shader, the frame loop) is a port to Formula of the corresponding layers of the
 [RAD Debugger](https://github.com/EpicGamesExt/raddebugger). No C code is copied; the design and algorithms are.
 
 RAD Debugger is MIT licensed:
@@ -161,13 +161,13 @@ monospace face of a program that gives none:
 - Noto Color Emoji (COLR v1), copyright Google, SIL Open Font License 1.1 (`src/font/data/NotoColorEmoji-OFL.txt`), is not part of
   this repository: `tools/trame fetch_emoji` fetches it (Google Fonts' build, pinned by commit and SHA-256) for programs that
   ship it. The COLR interpreter itself reads any COLR font.
-- `src/font/emoji_data.odin` is generated from Unicode's `emoji-data.txt` (Unicode 18.0.0, Unicode License v3,
+- `src/font/emoji_data.fm` is generated from Unicode's `emoji-data.txt` (Unicode 18.0.0, Unicode License v3,
   <https://www.unicode.org/license.txt>).
 - The color glyph test fonts of `tests/color_glyphs/data` keep their own licenses (see `data/README.txt`).
 
 ## Native text backend (optional, `-define:FONT_BACKEND=native`)
 
-`native/text` (in `trame_native.lib`, linked statically; `src/font/backend_native.odin`) is the portable text backend used on
+`native/text` (in `trame_native.lib`, linked statically; `src/font/backend_native.fm`) is the portable text backend used on
 every platform in place of DirectWrite. It is built on, under their own licenses:
 
 - [HarfRust](https://github.com/harfbuzz/harfrust) (`harfrust` 0.15.0), MIT, the shaper (a Rust port of HarfBuzz):
@@ -222,7 +222,7 @@ COPYRIGHT file gives them.
 `tools/trame fetch_d3d12` fetches the Agility SDK's `D3D12Core.dll` (NuGet `Microsoft.Direct3D.D3D12` 1.620.2) and WARP's
 `d3d10warp.dll` (NuGet `Microsoft.Direct3D.WARP` 1.0.22) into the toolkit's build folder, with each package's licence
 (`D3D12/LICENSE-Agility-SDK.txt`, `LICENSE-WARP.txt`), and writes the zlib-compressed `D3D12/D3D12Core.dll.zlib` that every
-Windows program embeds (`src/render/d12_agility.odin`) and extracts to the user's cache on first start. Passing `-debug` also
+Windows program embeds (`src/render/d12_agility.fm`) and extracts to the user's cache on first start. Passing `-debug` also
 fetches `d3d12SDKLayers.dll`, which is development-only and must not be shipped to end users; `d3d10warp.dll` is only placed
 beside test binaries and never shipped.
 

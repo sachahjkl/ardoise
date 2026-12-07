@@ -1,7 +1,7 @@
 # secrets
 
 SOPS files, encrypted for the maintainer's age key (`.sops.yaml`). Read one with `sops -d secrets/production.yaml`. The
-toolkit's [docs/licence.md](https://github.com/sachahjkl/gui_toolkit/blob/main/docs/licence.md) says the licence's whole
+toolkit's [docs/licence.md](https://github.com/sachahjkl/trame/blob/main/docs/licence.md) says the licence's whole
 flow.
 
 | File | Use |
@@ -13,8 +13,8 @@ Keys:
 
 | Key | What it is |
 |---|---|
-| `UPDATE_SIGNING_KEY` | the private half of ardoise's update key (Ed25519, base64url of its 32 bytes). The release workflow has it as the repository's secret of the same name: `ardoisetool package` signs the update manifests with it. Its public half is `PRODUCT.public_key` in `src/update/product.odin`. |
-| `LICENSE_PRIVATE_KEY` | the licence's signing key, the 32-byte Ed25519 seed, base64url: the line of `private.key` that is not a `#` comment (`ardoisetool licence keygen`). Its public half is `PRODUCT.public_key` in `src/licence/product.odin`. |
+| `UPDATE_SIGNING_KEY` | the private half of ardoise's update key (Ed25519, base64url of its 32 bytes). The release workflow has it as the repository's secret of the same name: `ardoisetool package` signs the update manifests with it. Its public half is `PRODUCT.public_key` in `src/update/product.fm`. |
+| `LICENSE_PRIVATE_KEY` | the licence's signing key, the 32-byte Ed25519 seed, base64url: the line of `private.key` that is not a `#` comment (`ardoisetool licence keygen`). Its public half is `PRODUCT.public_key` in `src/licence/product.fm`. |
 | `PADDLE_WEBHOOK_SECRET` | Paddle > Developer tools > Notifications > the destination > Secret key (`pdl_ntfset_...`) |
 | `PADDLE_API_KEY` | Paddle > Developer tools > Authentication > API keys (server side, `customer.read`) |
 | `ADMIN_TOKEN` | optional: the bearer token of the licence Worker's `/admin/*` |

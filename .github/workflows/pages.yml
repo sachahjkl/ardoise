@@ -37,7 +37,7 @@ jobs:
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/ardoisetool -o build/ardoisetool.o
+            formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/ardoisetool -o build/ardoisetool.o
             cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool
             rm -f build/ardoisetool.o
             ./build/ardoisetool site build site _site

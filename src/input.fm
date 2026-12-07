@@ -2,7 +2,7 @@
 
 // The window's input before the interface sees it: the keys go to the pane with the keyboard, the pointer to the pane
 // that holds a press, else to the one under it (termview.event). What the window does itself stays the interface's: its
-// keys (actions.fm), a dialog's or the palette's input, the settings, the title bar. A pane's outcome that needs the
+// keys, a dialog's or the palette's input, the settings, the title bar. A pane's outcome that needs the
 // window (copy, paste, a menu, a link) is done here.
 
 #import "std:collections"

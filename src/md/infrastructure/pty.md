@@ -1,7 +1,7 @@
-# The pseudo-terminal (gt:pty)
+# The pseudo-terminal (trame:pty)
 
 `src/pty` starts a program in a pseudo-terminal and gives its bytes to one reader. It emulates nothing: what the bytes
-mean is `gt:vt`'s.
+mean is `trame:vt`'s.
 
 ## Decisions
 

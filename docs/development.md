@@ -16,7 +16,7 @@ libghostty-vt; cargo is needed only for `notices` metadata or local native rebui
 Every step is a command of `tools/ardoisetool`. `./build.sh` is its shortcut for `build`.
 
 ```sh
-formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/ardoisetool -o build/ardoisetool.o && cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool && rm -f build/ardoisetool.o
+formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/ardoisetool -o build/ardoisetool.o && cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool && rm -f build/ardoisetool.o
 ./build/ardoisetool help
 ```
 
@@ -34,12 +34,12 @@ formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection ven
 | `site build|check|card` | the site |
 | `i18n fr [-check]` | `i18n/fr.txt` from the code's texts |
 
-`TRAME=<folder>` builds against another checkout of gui_toolkit.
+`TRAME=<folder>` builds against another checkout of trame.
 
-The flake's package does not read the submodule: it takes the toolkit from the input `gui_toolkit` of `flake.nix`,
+The flake's package does not read the submodule: it takes the toolkit from the input `trame` of `flake.nix`,
 pinned to a commit. A move of the submodule moves the pin too: set the input's url to
-`github:sachahjkl/gui_toolkit/<the submodule's commit>`, then `nix flake lock`. `check` refuses a pin that is not the
-submodule's commit. The flake reuses `gui_toolkit`'s Formula compiler, `trame_native`, and `libghostty-vt` derivations.
+`github:sachahjkl/trame/<the submodule's commit>`, then `nix flake lock`. `check` refuses a pin that is not the
+submodule's commit. The flake reuses `trame`'s Formula compiler, `trame_native`, and `libghostty-vt` derivations.
 
 ## A change
 

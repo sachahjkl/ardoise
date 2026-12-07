@@ -1,7 +1,7 @@
 #module ardoise
 
 // The window's copy of Rex's session/window/layout/block model, parsed into one arena and swapped whole
-// (connection.fm). Each Rex UUID string ("session:...", "window:...", "block:...") is kept as `rex_id` for RPCs,
+//. Each Rex UUID string ("session:...", "window:...", "block:...") is kept as `rex_id` for RPCs,
 // alongside a deterministic non-zero u32 `id` for fast UI keys, focus tracking and pane lookup.
 
 #import "std:collections"

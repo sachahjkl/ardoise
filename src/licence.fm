@@ -1,6 +1,6 @@
 #module ardoise
 
-// ardoise's licence (trame:licence, gui_toolkit docs/licence.md): a signed key, checked on this computer with no network.
+// ardoise's licence (trame:licence, trame docs/licence.md): a signed key, checked on this computer with no network.
 // A licence changes nothing of what ardoise does: everything is in the one version, and the licence says who supports
 // it. The settings show it on the toolkit's Licence page (prefs_page.Licence). The store's file is touched only in the
 // page's tasks, never on the interface's thread.
@@ -8,7 +8,7 @@
 prefs_page :: #import "trame:prefs_page"
 ardoise_licence :: #import "licence"
 
-// Where a licence is bought: the site (its pricing page comes with the shop: tools/ardoisetool/site.fm).
+// Where a licence is bought: the site (its pricing page comes with the shop: site module).
 PRICING_URL :: "https://ardoise.froment.software/"
 
 licence_init :: proc(app: ^App) {

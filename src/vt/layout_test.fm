@@ -1,7 +1,7 @@
 #module vt
 
 // The binding's records against the library's own description of its types (ghostty_type_json): the size of each, and
-// the offset of each of its fields. vt_gen.fm is made from the headers; this says that Formula lays it out as C does.
+// the offset of each of its fields. vt gen is made from the headers; this says that Formula lays it out as C does.
 
 #import "std:collections"
 #import "std:encoding/json"

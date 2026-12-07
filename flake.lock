@@ -36,7 +36,7 @@
       "inputs": {
         "git-hooks": "git-hooks_2",
         "nixpkgs": [
-          "gui_toolkit",
+          "trame",
           "nixpkgs"
         ]
       },
@@ -79,7 +79,7 @@
       "inputs": {
         "flake-compat": "flake-compat_2",
         "nixpkgs": [
-          "gui_toolkit",
+          "trame",
           "formula",
           "nixpkgs"
         ]
@@ -95,31 +95,6 @@
       "original": {
         "type": "tarball",
         "url": "https://flakehub.com/f/cachix/git-hooks.nix/0.1"
-      }
-    },
-    "gui_toolkit": {
-      "inputs": {
-        "formula": "formula",
-        "git-hooks": [
-          "git-hooks"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1796619544,
-        "narHash": "sha256-xxkzHGSKVIAGLV6SXPCr6qeoZNfWw4j3VRJDKrKh+JU=",
-        "owner": "sachahjkl",
-        "repo": "trame",
-        "rev": "a1e58d5360375aed27e1c9bb47add2b238206710",
-        "type": "github"
-      },
-      "original": {
-        "owner": "sachahjkl",
-        "repo": "trame",
-        "rev": "a1e58d5360375aed27e1c9bb47add2b238206710",
-        "type": "github"
       }
     },
     "nixpkgs": {
@@ -139,8 +114,33 @@
     "root": {
       "inputs": {
         "git-hooks": "git-hooks",
-        "gui_toolkit": "gui_toolkit",
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "trame": "trame"
+      }
+    },
+    "trame": {
+      "inputs": {
+        "formula": "formula",
+        "git-hooks": [
+          "git-hooks"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796649340,
+        "narHash": "sha256-6vM4uVdlzxRWZ73nYO+VV5dNTmzU+TmwzbZD6ZtrgM0=",
+        "owner": "sachahjkl",
+        "repo": "trame",
+        "rev": "c0e84ed9e6a1824e83c554c3151bcd28867df8e2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sachahjkl",
+        "repo": "trame",
+        "rev": "c0e84ed9e6a1824e83c554c3151bcd28867df8e2",
+        "type": "github"
       }
     }
   },

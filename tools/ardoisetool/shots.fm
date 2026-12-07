@@ -1,6 +1,6 @@
 #module ardoisetool
 
-// shots: the pictures of the README and the site. They are the program's own frames, made by src/shots_test.fm in
+// shots: the pictures of the README and the site. They are the program's own frames, made by the shots test in
 // the program's headless session (the software renderer, the fonts compiled in: the same pixels on every machine), on
 // pictures the test paints itself. Written to docs/screenshots, then copied to site/img for the site.
 

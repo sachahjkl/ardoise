@@ -1,5 +1,4 @@
 build/
-.odin-cache/
 result
 .direnv/
 *.exe

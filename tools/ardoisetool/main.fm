@@ -1,13 +1,13 @@
 // ardoisetool: the project's machinery, one program, whatever the shell.
 //
-//   formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/ardoisetool -o build/ardoisetool.o
+//   formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/ardoisetool -o build/ardoisetool.o
 //   cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool && rm -f build/ardoisetool.o
 //   ./build/ardoisetool <command>
 //   (build.sh and build.bat are its shortcuts for `build`)
 //
 // What it needs is on the path: git, formula, cc/lld-link, tar; trame build_native fetches or reuses the toolkit's
 // prebuilt native libraries (trame_native and libghostty-vt; cargo is only needed for `notices` metadata or local
-// native rebuilds); gh for what is published; cwebp for the site. TRAME=<folder>: another checkout of gui_toolkit.
+// native rebuilds); gh for what is published; cwebp for the site. TRAME=<folder>: another checkout of trame.
 #module ardoisetool
 
 #import "base:target"
@@ -60,14 +60,14 @@ LICENCE_TOOL :: toolbox.Licence_Tool{
 	RELEASE_FILES := [6][2]string{
 		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
 		{"THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"},
-		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
-		{"ext/gui_toolkit/build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
+		{"ext/trame/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+		{"ext/trame/build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
 	}
 } else {
 	RELEASE_FILES := [5][2]string{
 		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
 		{"THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"},
-		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+		{"ext/trame/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
 	}
 }
 

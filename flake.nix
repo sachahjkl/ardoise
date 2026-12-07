@@ -9,11 +9,11 @@
 
   inputs = {
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
-    # (gui_toolkit docs/toolbox.md, "The flake's toolkit"; ardoisetool check holds the two equal). Keeping it as a
+    # (trame docs/toolbox.md, "The flake's toolkit"; ardoisetool check holds the two equal). Keeping it as a
     # flake lets us reuse its prebuilt `formula` and `native` (libtrame_native.a + libghostty-vt.a) derivations
     # directly from https://cache.froment.software.
-    gui_toolkit = {
-      url = "github:sachahjkl/trame/a1e58d5360375aed27e1c9bb47add2b238206710";
+    trame = {
+      url = "github:sachahjkl/trame/c0e84ed9e6a1824e83c554c3151bcd28867df8e2";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -27,15 +27,15 @@
   outputs = {
     nixpkgs,
     git-hooks,
-    gui_toolkit,
+    trame,
     ...
   }: let
     system = "x86_64-linux";
     pkgs = nixpkgs.legacyPackages.${system};
     inherit (pkgs) lib;
 
-    inherit (gui_toolkit.packages.${system}) formula vt;
-    trameNative = gui_toolkit.packages.${system}.native;
+    inherit (trame.packages.${system}) formula vt;
+    trameNative = trame.packages.${system}.native;
 
     runtime = with pkgs; [
       vulkan-loader
@@ -79,8 +79,8 @@
       # (the toolkit from its input, where the submodule goes; trame build_native reuses TRAME_NATIVE_PREBUILT directly)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
-        cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
-        chmod -R u+w $sourceRoot/ext/gui_toolkit
+        cp -r ${trame} $sourceRoot/ext/trame
+        chmod -R u+w $sourceRoot/ext/trame
       '';
 
       TRAME_NATIVE_PREBUILT = trameNative;
@@ -95,8 +95,8 @@
         runHook preBuild
         mkdir -p build
         formula build --emit-obj \
-          --collection trame=ext/gui_toolkit/src \
-          --collection vendor=ext/gui_toolkit/vendor \
+          --collection trame=ext/trame/src \
+          --collection vendor=ext/trame/vendor \
           tools/ardoisetool -o build/ardoisetool.o
         cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool
         rm -f build/ardoisetool.o
@@ -125,7 +125,7 @@
           install -Dm644 assets/logo_$size.png "$out/share/icons/hicolor/''${size}x''${size}/apps/ardoise.png"
         done
         install -Dm644 -t $out/share/doc/ardoise LICENSE README.md CHANGELOG.md THIRD-PARTY-NOTICES assets/GHOSTTY-LICENSE.txt
-        install -Dm644 ext/gui_toolkit/src/lucide/LICENSE.txt $out/share/doc/ardoise/LUCIDE-LICENSE.txt
+        install -Dm644 ext/trame/src/lucide/LICENSE.txt $out/share/doc/ardoise/LUCIDE-LICENSE.txt
         runHook postInstall
       '';
 
@@ -164,7 +164,7 @@
 
     devShells.${system}.default = pkgs.mkShell {
       # (cargo: metadata only for ardoisetool notices --check; libwebp: cwebp for site build;
-      # trame_native and libghostty-vt come prebuilt from gui_toolkit)
+      # trame_native and libghostty-vt come prebuilt from trame)
       packages = [formula] ++ (with pkgs; [clang lld cargo curl libwebp]) ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       shellHook =

@@ -2,8 +2,8 @@
 
 // Every act of the program, named once: its label, group, keys and icon (Trame's commands). The same table gives
 // the keys, the tools' tips, the command palette (Ctrl+Shift+P) and the sheet of the keys (F1). Its keys are the
-// window's: a pane never gets them (input.fm leaves them to the interface). Ctrl+K is the command palette;
-// Ctrl+Shift+K is the sessions' switcher (palette_sources.fm).
+// window's: a pane never gets them (input module leaves them to the interface). Ctrl+K is the command palette;
+// Ctrl+Shift+K is the sessions' switcher.
 
 #import "std:slice"
 i18n :: #import "trame:i18n"

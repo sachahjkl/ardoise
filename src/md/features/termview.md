@@ -1,11 +1,11 @@
-# The terminal view (termview, gt:term's next version)
+# The terminal view (termview, trame:term's next version)
 
-`src/termview` is the toolkit's `gt:term` (a grid of cells as a widget, rows as pictures keyed by their content:
-[term-rows.md](../../../ext/gui_toolkit/src/md/features/term-rows.md)) grown to what a terminal of today draws, and
-`vt_screen.odin`, the standard source over `gt:vt`. It replaces gt:term when it moves; Tower then drops its own source
+`src/termview` is the toolkit's `trame:term` (a grid of cells as a widget, rows as pictures keyed by their content:
+[term-rows.md](../../../ext/trame/src/md/features/term-rows.md)) grown to what a terminal of today draws, and
+`vt_screen.odin`, the standard source over `trame:vt`. It replaces trame:term when it moves; Tower then drops its own source
 (`terminal.odin`, 1339 lines) for `vt_screen`.
 
-## What it adds to gt:term
+## What it adds to trame:term
 
 - **Styled underlines** (SGR 4:1 to 4:5): single, double, curly (a wave of one period per cell), dotted, dashed, each in
   its own colour (SGR 58); overline. Italic faces (`Style.font_italic`, `font_bold_italic`).
@@ -48,7 +48,7 @@ keyboard protocol; in a headless session, an echo records one row's picture and 
 
 - **The pixels cross once.** The source lists each frame's placements (cheap: positions and sizes); it reads an image's
   pixels only when the view has no texture for that image and generation. A texture unseen for two seconds is freed.
-- **PNG through gt:png.** libghostty-vt ships no PNG decoder; gt:vt installs the toolkit's once per process, before a
+- **PNG through trame:png.** libghostty-vt ships no PNG decoder; trame:vt installs the toolkit's once per process, before a
   terminal is used by two threads (`sys_set` is not thread-safe). The server installs it too: its terminals store the
   images that snapshots carry.
 - **Three layers**, as the protocol says: below the background, below the text, above the text; z orders a layer.

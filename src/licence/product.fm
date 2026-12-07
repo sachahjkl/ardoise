@@ -1,5 +1,5 @@
 // What ardoise's licence is to the toolkit's licence package (trame:licence, docs/licence.md): its name in the payload,
-// its key's tag, what its signatures cover, its file and its edition. The program checks with it (licence.fm),
+// its key's tag, what its signatures cover, its file and its edition. The program checks with it,
 // ardoisetool signs and checks with it (`ardoisetool licence`), and the licence Worker has the same values (its
 // products/ardoise.jsonc).
 #module ardoise_licence

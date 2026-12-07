@@ -1,4 +1,4 @@
-// vt: libghostty-vt, Ghostty's terminal emulation, in Formula. Its whole C API is in vt_gen.fm, made from the
+// vt: libghostty-vt, Ghostty's terminal emulation, in Formula. Its whole C API is in vt gen, made from the
 // library's headers by `ardoisetool vt`: the names lose their ghostty_ and GHOSTTY_ prefixes (vt.terminal_new,
 // vt.TERMINAL_OPT_USERDATA, vt.Render_State_Colors). This file holds what the headers write as macros and inline
 // functions, and a few helpers. The library has no threads: a terminal is used by one thread at a time, which its
@@ -11,7 +11,7 @@
 // A field of a record: its C name and Formula byte offset.
 Layout_Field :: struct { name: string, offset: int }
 
-// A record of the binding and its Formula layout: layout_test.fm checks each against what the library says of it.
+// A record of the binding and its Formula layout: the layout test checks each against what the library says of it.
 Layout :: struct { c: string, size: int, fields: []Layout_Field }
 
 // GHOSTTY_MODE_*: a mode's number, and whether it is an ANSI mode (else a DEC private one). (modes.h's ghostty_mode_new.)

@@ -1,6 +1,6 @@
 #module termview
 
-// The view on a real libghostty-vt screen (vt_screen.fm). Without a window: the styles reach the rows, a key's echo
+// The view on a real libghostty-vt screen. Without a window: the styles reach the rows, a key's echo
 // builds one row, a flood of any size costs one read of the visible rows per picture, the fine scroll, a hyperlink, a
 // word selected. In a headless session (software rendering): an echo records one row's picture, a frame at rest none.
 
