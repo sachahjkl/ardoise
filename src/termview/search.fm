@@ -109,17 +109,18 @@ rune_cell_width :: proc "contextless" (r: rune) -> int {
 	return 1
 }
 
-// Draws translucent highlights for all visible search matches (with a brighter highlight on the current match).
+// Draws opaque high-contrast highlights (black text on solid gold/orange) for all visible search matches.
 @(private)
 find_draw :: proc(v: ^View, dc: ^draw.Context, left, top: f32) {
 	if !v.find.active || len(v.find.lines) == 0 { return }
 	bar, ok := scrollbar(v)
 	if !ok { return }
 	m := &v.metrics
-	match_fill := draw.Color{0.95, 0.82, 0.22, 0.28}
-	match_edge := draw.Color{0.95, 0.82, 0.22, 0.65}
-	cur_fill := draw.Color{0.98, 0.58, 0.14, 0.48}
-	cur_edge := draw.Color{1.0, 0.72, 0.20, 0.95}
+	st := &v.style
+	// Opaque fills + pure black ink guarantee > 9:1 WCAG AAA contrast on both dark and light themes.
+	match_fill := draw.Color{0.90, 0.78, 0.32, 1.0}
+	cur_fill := draw.Color{1.0, 0.55, 0.10, 1.0}
+	ink := draw.Color{0.0, 0.0, 0.0, 1.0}
 	for y in 0 ..< v.lines.count {
 		abs_row := bar.offset - v.picture.above + y
 		if abs_row < 0 || abs_row >= len(v.find.lines) { continue }
@@ -128,6 +129,7 @@ find_draw :: proc(v: ^View, dc: ^draw.Context, left, top: f32) {
 		line := v.find.lines[abs_row]
 		row_y := top + f32(y) * m.cell_h
 		for rng in matches {
+			if rng[0] < 0 || rng[1] <= rng[0] || rng[1] > len(line) { continue }
 			c0 := byte_to_col(line, rng[0])
 			c1 := max(c0 + 1, byte_to_col(line, rng[1]))
 			r := draw.Rect{
@@ -135,10 +137,10 @@ find_draw :: proc(v: ^View, dc: ^draw.Context, left, top: f32) {
 				{left + f32(c1) * m.cell_w, row_y + m.cell_h},
 			}
 			is_cur := abs_row == v.find.cur_row && rng[0] == v.find.cur_start
-			fill := is_cur ? cur_fill : match_fill
-			edge := is_cur ? cur_edge : match_edge
-			draw.rect(dc, r, fill, radius = 2)
-			draw.rect(dc, r, edge, radius = 2, border = is_cur ? 1.5 : 1.0)
+			draw.rect(dc, r, is_cur ? cur_fill : match_fill, radius = 2, soft = 0)
+			face := is_cur && st.font_bold != 0 ? st.font_bold : st.font
+			spacing := is_cur && st.font_bold != 0 ? m.spacing_bold : m.spacing
+			draw.text_ex(dc, face, m.font_size, {r.min.x, row_y + m.ascent}, ink, line[rng[0]:rng[1]], {letter_spacing = spacing})
 		}
 	}
 }
