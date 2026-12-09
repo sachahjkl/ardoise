@@ -3,6 +3,28 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.10.0] - 2026-12-09 12:51
+
+### Added
+- **Clickable plain-text URLs**: auto-detect http, https, ws, wss, and file URLs in terminal output, underline them on Ctrl+hover, and open them on Ctrl+Click.
+- **Resizable and collapsible sidebar**: drag the sidebar border to resize width (or drag past the collapse threshold to fold it), toggle it from the title bar, auto-collapse/expand on narrow windows, open a new tab directly from each session row, and reset pane zoom from the title bar pill.
+- **Collapsible sidebar tab tree**: each session in the sidebar expands to show its open tabs with colored brand icons, status dots, and brand-colored active guide bars.
+- **Colored tab brand icons, status dots, and sidebar polish.** Tabs now show crisp vector brand icons (`claude`, `pi`, `opencode`, `codex`, `gemini`, `nvim`, `hx`, `ssh`, `git`, `nix`, `cargo`, `formula`, `python`, `docker`, `btop`), a brand-colored bottom bar on the active rectangular tab, and separate colored status dots on both tabs and sidebar sessions.
+
+### Changed
+- **Pure-Formula HTTP and WebSockets**: updated Trame to f181df6f and dropped the libcurl runtime dependency on Linux.
+
+### Fixed
+- **Cleaner startup frame**: wait for the focused pane snapshot before building its terminal widget so no empty cursor or transient scrollbar flashes during initial connection.
+- **High-contrast terminal selection**: invert cell foreground and background colors when selected (and disable faint dimming on selected text) instead of drawing a flat tinted gray highlight.
+- **Zero-seam block elements and cell fills**: integer-snap grid origin, row top, and cell bounds, and merge consecutive horizontal block characters so adjacent cells never show 1 px seams.
+- **OpenCode and startup session logos**: match NixOS-wrapped binaries and terminal titles (including OpenCode), and asynchronously probe all session tabs on startup so sidebar icons restore after reopen without blocking.
+- **Seamless block-drawing characters**: Unicode block elements (U+2580..U+259F) render as pixel-aligned geometry with no feathering seams between rows (such as fastfetch logos).
+- **Runtime libcurl on NixOS**: package `curl.out` in the Nix runtime library path so `wss://` remote hosts work without failing on missing libcurl.
+- **Eliminated hairline seams between terminal rows.** Cell background fills now draw with `soft = 0` on integer pixel boundaries so full-screen apps like `nvim` render solid backgrounds without dark horizontal lines between rows.
+- **Smooth session switching, resize scroll lock, and last-session restore.** Snapped the terminal scrollbar to the current row on the first frame of a session switch so it never flashes at the top, kept scroll position anchored during window resizes instead of scrolling up, and persisted the last focused host and session across restarts.
+- **Remote computers over SSH and NixOS 26.11 / Trame upgrade.** Added native `ssh://[user@]host[/socket]` tunnel support and automatic SSH fallback for bare hostnames so adding computers whose Rex server listens on `/run/rex/server.sock` connects immediately, refreshed terminal fonts when system text faces change, and upgraded to Formula v0.14.1, Trame `0f08893c`, and NixOS 26.11.
+
 ## [0.9.0] - 2026-12-07 06:48
 
 ### Changed
@@ -82,6 +104,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.10.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.10.0
 [0.9.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.9.0
 [0.8.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.8.0
 [0.7.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.7.0
