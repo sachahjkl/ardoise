@@ -64,7 +64,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/setup-formula-linux
+      - uses: ./ext/trame/.github/actions/setup-formula-linux
 
       - name: Build and package
         env:
