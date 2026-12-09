@@ -22,14 +22,15 @@ local one.
 - **Endpoints are tried in the list's order** until one answers; the next try starts again at the first. The forms are
   those of `rex -S`:
   - `unix:///path` or a path: a Unix socket (the local end of an `ssh -L` forward). Ardoise's own WebSocket framing.
-  - `ssh://[user@]host[/remote/socket]`: an SSH Unix-socket forward (`ssh -N -T -L <local>:<remote> -- <dest>`,
-    defaulting the remote socket to `/run/rex/server.sock`), owned by the control connection so every pane's data stream
-    reuses the same tunnel and closing the connection stops the `ssh` process and removes the local socket.
+  - `ssh://[user@]host[/remote/socket]`: an SSH tunnel (`ssh -N -T -L <local>:<remote> -- <dest>`, defaulting the
+    remote socket to `/run/rex/server.sock`; local Unix socket on Linux, ephemeral `127.0.0.1:<port>` loopback port on
+    Windows), owned by the control connection so every pane's data stream reuses the same tunnel and closing the
+    connection stops the `ssh` process and cleans up.
   - `host:port`: `ws://` over TCP, dialed directly with OS hostname resolution (`getaddrinfo` on Linux, `GetAddrInfoW`
     on Windows, IPv4 and IPv6) and Ardoise's WebSocket framing.
   - a name with no port, such as `workhorse` or `studio.tail1234.ts.net`: tries `wss://` on 443 first (for servers
-    exposed over Tailscale HTTPS), then falls back to `ssh://<name>` on Linux so adding a host by its plain name works
-    even when its Rex server listens only on `/run/rex/server.sock`.
+    exposed over Tailscale HTTPS), then falls back to `ssh://<name>` on both Linux and Windows so adding a host by its
+    plain name works even when its Rex server listens only on `/run/rex/server.sock`.
   - a `ws://`, `wss://`, `http://` or `https://` URL, as given.
 - **A host that is this computer is not shown twice.** A host whose `host_id` is the local server's is the local host.
 - **The sidebar is the tower.** Each host is a row with its state (connecting, ready, lost, refused) and its sessions

@@ -1,16 +1,18 @@
-#+build !linux
 #module rex
 
+#import "base:target"
 time :: #import "std:temporal"
 
-Ssh_Tunnel :: struct {
-	local_sock: string,
-}
+#if target.OS != .Linux && target.OS != .Windows {
+	Ssh_Tunnel :: struct {
+		local_endpoint: string,
+	}
 
-@(private)
-ssh_tunnel_open :: proc(_dest, _remote_sock: string, _timeout: time.Duration = 8 * time.Second) -> (^Ssh_Tunnel, string) {
-	return nil, "ssh:// endpoints are not supported on this platform"
-}
+	@(private)
+	ssh_tunnel_open :: proc(_dest, _remote_sock: string, _timeout: time.Duration = 8 * time.Second) -> (^Ssh_Tunnel, string) {
+		return nil, "ssh:// endpoints are not supported on this platform"
+	}
 
-@(private)
-ssh_tunnel_close :: proc(_t: ^Ssh_Tunnel) {}
+	@(private)
+	ssh_tunnel_close :: proc(_t: ^Ssh_Tunnel) {}
+}

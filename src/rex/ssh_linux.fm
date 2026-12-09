@@ -16,8 +16,9 @@ thread :: #import "std:threads"
 process :: #import "trame:process"
 
 Ssh_Tunnel :: struct {
-	child:      os.Process,
-	local_sock: string,   // owned
+	child:          os.Process,
+	local_sock:     string,   // owned, removed on close
+	local_endpoint: string,   // owned ("unix://<local_sock>")
 }
 
 @(private = "file")
@@ -60,6 +61,7 @@ ssh_tunnel_open :: proc(dest, remote_sock: string, timeout: time.Duration = 8 * 
 			t, _ = memory.new(Ssh_Tunnel, heap)
 			t.child = p
 			t.local_sock, _ = strings.clone(local_sock, heap)
+			t.local_endpoint, _ = strings.clone(fmt.temp("unix://{}", local_sock), heap)
 			return t, ""
 		}
 		state, werr := os.process_wait(&p, 0)
@@ -83,5 +85,6 @@ ssh_tunnel_close :: proc(t: ^Ssh_Tunnel) {
 	if t.local_sock != "" { _ = os.remove(t.local_sock) }
 	heap := os.heap_allocator()
 	memory.free(t.local_sock, heap)
+	memory.free(t.local_endpoint, heap)
 	memory.free(t, heap)
 }

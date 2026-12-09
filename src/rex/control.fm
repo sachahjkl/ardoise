@@ -74,14 +74,14 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 	if dest, rsock, is_ssh := parse_ssh_endpoint(endpoint); is_ssh {
 		tunnel, wwhy = ssh_tunnel_open(dest, rsock)
 		if tunnel == nil { return nil, wwhy }
-		dial_ep = fmt.temp("unix://{}", tunnel.local_sock)
+		dial_ep = tunnel.local_endpoint
 		ws, wwhy = ws_connect_endpoint(dial_ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
 	} else {
 		ws, wwhy = ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL, autostart)
 		if ws == nil && is_bare_host(endpoint) {
 			if t, swhy := ssh_tunnel_open(strings.trim_space(endpoint), DEFAULT_REMOTE_REX_SOCK); t != nil {
 				tunnel = t
-				dial_ep = fmt.temp("unix://{}", t.local_sock)
+				dial_ep = t.local_endpoint
 				ws, wwhy = ws_connect_endpoint(dial_ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
 			} else if swhy != "" {
 				wwhy = fmt.temp("{}; {}", wwhy, swhy)
