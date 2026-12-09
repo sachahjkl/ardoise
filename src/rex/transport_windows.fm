@@ -207,19 +207,40 @@ resolve_local_socket :: proc(explicit: string = "", allocator: Allocator = conte
 }
 
 @(private = "file")
-ERROR_PIPE_BUSY :: win.DWORD(231)
+ERROR_PIPE_BUSY        :: win.DWORD(231)
+@(private = "file")
+SECURITY_SQOS_PRESENT  :: win.DWORD(0x00100000)
+@(private = "file")
+SECURITY_IMPERSONATION :: win.DWORD(0x00020000)
 
 @(private = "file")
 open_named_pipe :: proc(path: string) -> (h: win.HANDLE, err_code: win.DWORD) {
 	wpath := win.utf8_to_wstring(path, context.temp_allocator)
+	flags := win.FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION
 	for attempt in 0 ..< 2 {
-		h = win.CreateFileW(win.LPCWSTR(wpath), win.GENERIC_READ | win.GENERIC_WRITE, 0, nil, win.OPEN_EXISTING, win.FILE_FLAG_OVERLAPPED, nil)
+		h = win.CreateFileW(win.LPCWSTR(wpath), win.GENERIC_READ | win.GENERIC_WRITE, 0, nil, win.OPEN_EXISTING, flags, nil)
 		if h != win.INVALID_HANDLE_VALUE { return h, 0 }
 		err_code = win.GetLastError()
 		if err_code != ERROR_PIPE_BUSY || attempt > 0 { return win.INVALID_HANDLE_VALUE, err_code }
 		_ = WaitNamedPipeW(win.LPCWSTR(wpath), 1000)
 	}
 	return win.INVALID_HANDLE_VALUE, err_code
+}
+
+// Sends a 0-byte write IRP on a freshly opened named pipe so a server calling ReadFile(0) + ImpersonateNamedPipeClient
+// in ConnContext captures our security context before the HTTP WebSocket upgrade is read.
+@(private = "file")
+pipe_send_zero_write :: proc(h: win.HANDLE) {
+	ev := win.CreateEventW(nil, win.TRUE, win.FALSE, nil)
+	if ev == nil { return }
+	defer _ = win.CloseHandle(ev)
+	put: win.DWORD
+	ov := win.OVERLAPPED{hEvent = ev}
+	if win.WriteFile(h, nil, 0, &put, &ov) == win.FALSE {
+		if win.GetLastError() == ERROR_IO_PENDING {
+			_ = GetOverlappedResult(h, &ov, &put, win.TRUE)
+		}
+	}
 }
 
 dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Transport, why: string) {
@@ -233,6 +254,7 @@ dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Tr
 	if h == win.INVALID_HANDLE_VALUE {
 		return nil, fmt.temp("cannot reach Rex server at {} (error {})", path, int(err_code))
 	}
+	pipe_send_zero_write(h)
 	return pipe_transport(h), ""
 }
 
