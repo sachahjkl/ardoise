@@ -17,14 +17,14 @@ runs:
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/formula-dist
-        key: formula-linux-x64-v0.9.4
+        key: formula-linux-x64-v0.15.0
 
     - name: Download Formula release (on cache miss)
       if: steps.cache-formula.outputs.cache-hit != 'true'
       shell: bash
       env:
-        FORMULA_VERSION: 0.9.4
-        FORMULA_SHA256: c9b12d49fb7618a8aedb53d161495b833be0a53c90de39e3b4908419c8f2d0b9
+        FORMULA_VERSION: 0.15.0
+        FORMULA_SHA256: a08674f258915b79a6e66e6fc4da1d6dc8083421118354e5bf4a9befd476461a
       run: |
         set -euo pipefail
         tarball="$RUNNER_TEMP/formula-$FORMULA_VERSION-linux-x64.tar.gz"
