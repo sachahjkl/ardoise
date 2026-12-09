@@ -3,6 +3,11 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.11.2] - 2026-12-09 17:40
+
+### Fixed
+- **Windows local Rex named pipe lookup and installer logo.** Fixed the UTF-16 error check in `current_user_sid` (which caused Windows to skip `\\.\pipe\rex-<SID>`), added `ERROR_PIPE_BUSY` retry, and wired Ardoise's 256 px PNG logo into the installer dialog.
+
 ## [0.11.1] - 2026-12-09 17:07
 
 ### Fixed
@@ -119,6 +124,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.11.2]: https://github.com/sachahjkl/ardoise/releases/tag/v0.11.2
 [0.11.1]: https://github.com/sachahjkl/ardoise/releases/tag/v0.11.1
 [0.11.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.11.0
 [0.10.1]: https://github.com/sachahjkl/ardoise/releases/tag/v0.10.1
