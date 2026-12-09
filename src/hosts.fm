@@ -357,8 +357,9 @@ hosts_free :: proc(hs: ^Hosts) {
 }
 
 // The window shows `h`'s session `session` (0: the one it shows, else its first).
-host_show :: proc(app: ^App, h: ^Host, session: u32) {
+host_show :: proc(app: ^App, h: ^Host, session: u32, user_action: bool = true) {
 	if h == nil { return }
+	if user_action { app.restore_pending = false }
 	switched := app.host != h
 	if switched {
 		app.host = h
@@ -374,6 +375,7 @@ host_show :: proc(app: ^App, h: ^Host, session: u32) {
 	} else if switched {
 		model_reconcile(app)
 	}
+	last_session_note(app)
 	host_settle(app)
 }
 

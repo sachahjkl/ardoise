@@ -96,6 +96,7 @@ session_new :: proc(app: ^App, name: string) {
 session_show :: proc(app: ^App, id: u32) {
 	s := model_session(app.model, id)
 	if s == nil { return }
+	app.restore_pending = false
 	app.session = id
 	app.focus = 0
 	app.focus_built = 0
@@ -103,6 +104,7 @@ session_show :: proc(app: ^App, id: u32) {
 		conn_attach_session(app.conn, s.rex_id)
 	}
 	model_reconcile(app)
+	last_session_note(app)
 	host_settle(app)
 }
 

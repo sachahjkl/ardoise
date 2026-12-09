@@ -11,6 +11,7 @@ fmt :: #import "std:format"
 #import "std:testing"
 session :: #import "trame:testkit/session"
 unwatched :: #import "trame:testkit/unwatched"
+ui :: #import "trame:ui"
 
 @(private = "file")
 feed :: proc(s: ^Screen, text: string) { screen_feed(s, transmute([]u8)text) }
@@ -258,4 +259,43 @@ switching_between_two_views_preserves_scroll_and_pixels :: proc(t: ^testing.T) {
 	img2 := session.capture(s)
 	px2 := session.count_other(img2, {10, 10}, {790, 290}, bg, 6)
 	testing.expectf(t, px2 > 200, "view A drew visible pixels after switching back: {}", px2)
+}) }
+
+// Switching to a fresh pane box snaps the scrollbar to the bottom on its very first frame (no top-to-bottom flash),
+// and squish-squash resizing keeps the viewport pinned to the bottom instead of scrolling up into scrollback.
+@(test)
+fresh_box_snaps_scrollbar_and_resize_stays_at_bottom :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
+	Holder :: struct { s: Screen, v: View, box: ^ui.Box, w, h: f32 }
+	h, _ := memory.new(Holder, context.allocator)
+	defer memory.free(h, context.allocator)
+	h.w, h.h = 800, 300
+	testing.expect(t, screen_init(&h.s, 80, 12))
+	defer screen_destroy(&h.s)
+	init(&h.v, screen_source(&h.s), 80, 12)
+	defer destroy(&h.v)
+	for i in 0 ..< 160 { feed(&h.s, fmt.temp("LINE_{:03d} some wrapped content across the terminal width\r\n", i)) }
+	s := session.start(t, {size = {800, 400}, user = h, build = proc(s: ^session.Session) {
+		h := (^Holder)(s.user)
+		ui.next({width = ui.px(h.w), height = ui.px(h.h)})
+		wrap := ui.build_box({.Clip}, "###resize_wrap")
+		if ui.parent(wrap) {
+			h.box, _ = build(&h.v, {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
+				pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1}, zoom_key = "paneR")
+		}
+	}})
+	// session.start already ran frame 1: the scrollbar must already be snapped to the bottom, never sitting at 0.
+	lim1 := ui.view_limit(h.box)
+	testing.expectf(t, lim1 > 50, "fresh box has scroll limit on frame 1 (got {})", lim1)
+	testing.expectf(t, abs(h.box.view_off.y - lim1) < 1.0, "fresh box starts at bottom on frame 1 (off={}, lim={})", h.box.view_off.y, lim1)
+
+	// Squish-squash resize vertically and horizontally: viewport must stay pinned at the bottom.
+	sizes := [?][2]f32{{800, 140}, {320, 140}, {800, 360}, {420, 180}, {800, 300}}
+	for sz in sizes {
+		h.w, h.h = sz.x, sz.y
+		session.frames(s, 3)
+		bar, ok := scrollbar(&h.v)
+		testing.expect(t, ok)
+		testing.expectf(t, bar.offset == bar.total - bar.len,
+			"resize {}x{} scrolled up: offset={} want={}", sz.x, sz.y, bar.offset, bar.total - bar.len)
+	}
 }) }

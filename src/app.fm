@@ -6,6 +6,8 @@
 // it is shown. Whatever else waits on the system is a task.
 
 #import "std:collections"
+json :: #import "std:encoding/json"
+fmt :: #import "std:format"
 #import "std:log"
 #import "std:memory"
 #import "std:os"
@@ -98,16 +100,25 @@ App :: struct {
 	host_add_error:   string,                    // inline validation error inside the dialog (owned)
 	host_add_focus:   bool,                      // focus the Host field on the first frame after opening
 	host_asked:       ^Host,                     // the host whose removal is asked
+
+	// last focused host/session restored across restarts
+	last_session_path:  string,   // owned; "": do not read or write disk
+	restore_host:       string,   // owned; "": local host
+	restore_session:    string,   // owned; Rex session_id
+	restore_pending:    bool,
+	last_saved_host:    string,   // owned
+	last_saved_session: string,   // owned
 }
 
 App_Options :: struct {
-	conn:         ^Conn,
-	headless:     bool,
-	headless_gpu: bool,
-	size:         [2]int,
-	pref_args:    []string,
-	last_crash:   string,
-	hosts_path:   string,   // override path for saved remote computers (non-headless defaults to hosts_file())
+	conn:              ^Conn,
+	headless:          bool,
+	headless_gpu:      bool,
+	size:              [2]int,
+	pref_args:         []string,
+	last_crash:        string,
+	hosts_path:        string,   // override path for saved remote computers (non-headless defaults to hosts_file())
+	last_session_path: string,   // override path for last focused session (non-headless defaults to last_session_path())
 }
 
 app_open :: proc(o: App_Options) -> ^App {
@@ -120,6 +131,11 @@ app_open :: proc(o: App_Options) -> ^App {
 	app.opened = collections.array_make(string, 0, heap)
 	hpath := o.hosts_path != "" ? o.hosts_path : (!o.headless ? hosts_file(context.temp_allocator) : "")
 	app.hosts = hosts_make(o.conn, hpath)
+	lpath := o.last_session_path != "" ? o.last_session_path : (!o.headless ? last_session_path(context.temp_allocator) : "")
+	if lpath != "" {
+		app.last_session_path, _ = strings.clone(lpath, heap)
+		last_session_load(app)
+	}
 	app.host = app.hosts.local
 	app.conn = o.conn
 	app.exe, _ = strings.clone(process.executable_path(), heap)
@@ -247,6 +263,11 @@ app_free :: proc(app: ^App) {
 	memory.free(app.link_asked, heap)
 	memory.free(app.title_said, heap)
 	memory.free(app.host_add_error, heap)
+	memory.free(app.last_session_path, heap)
+	memory.free(app.restore_host, heap)
+	memory.free(app.restore_session, heap)
+	memory.free(app.last_saved_host, heap)
+	memory.free(app.last_saved_session, heap)
 	ui.line_edit_destroy(&app.rename_field)
 	ui.line_edit_destroy(&app.host_addr_field)
 	ui.line_edit_destroy(&app.host_name_field)
@@ -293,3 +314,54 @@ say :: proc(app: ^App, format: string, args: ..any) {
 }
 
 STATUS_SHOWN_MS :: 3000
+
+// Loads the last focused host and Rex session ID once at startup (before the window is shown).
+@(private = "file")
+last_session_load :: proc(app: ^App) {
+	if app.last_session_path == "" { return }
+	data, err := os.read_entire_file(app.last_session_path, context.temp_allocator)
+	if err != .None || len(data) == 0 { return }
+	v, jerr := json.parse(data, allocator = context.temp_allocator)
+	if jerr.kind != .None { return }
+	sid := strings.trim_space(json.text(v, "session"))
+	if sid == "" { return }
+	host_lbl := strings.trim_space(json.text(v, "host"))
+	heap := os.heap_allocator()
+	app.restore_host, _ = strings.clone(host_lbl, heap)
+	app.restore_session, _ = strings.clone(sid, heap)
+	app.restore_pending = true
+	app.last_saved_host, _ = strings.clone(host_lbl, heap)
+	app.last_saved_session, _ = strings.clone(sid, heap)
+}
+
+// Records the currently focused host and session asynchronously on the worker pool (never blocks the UI thread).
+last_session_note :: proc(app: ^App) {
+	if app == nil || app.last_session_path == "" || app.restore_pending { return }
+	s := shown_session(app)
+	if s == nil || s.rex_id == "" { return }
+	host_lbl := (app.host == nil || app.hosts == nil || app.host == app.hosts.local) ? "" : app.host.label
+	if host_lbl == app.last_saved_host && s.rex_id == app.last_saved_session { return }
+	heap := os.heap_allocator()
+	memory.free(app.last_saved_host, heap)
+	memory.free(app.last_saved_session, heap)
+	app.last_saved_host, _ = strings.clone(host_lbl, heap)
+	app.last_saved_session, _ = strings.clone(s.rex_id, heap)
+
+	Save_Job :: struct { path, body: string }
+	job, _ := memory.new(Save_Job, heap)
+	job.path, _ = strings.clone(app.last_session_path, heap)
+	job.body = fmt.to_string(`{{"host":{},"session":{}}}` + "\n", json_quoted(host_lbl), json_quoted(s.rex_id), allocator = heap)
+	tasks.add(&app.pool, proc(data: rawptr) {
+		j := (^Save_Job)(data)
+		h := os.heap_allocator()
+		defer {
+			memory.free(j.path, h)
+			memory.free(j.body, h)
+			memory.free(j, h)
+		}
+		if slash := strings.last_index_any(j.path, "/\\"); slash > 0 {
+			_ = os.make_directory_all(j.path[:slash])
+		}
+		_ = os.write_entire_file(j.path, transmute([]u8)j.body)
+	}, job)
+}

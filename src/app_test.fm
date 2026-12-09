@@ -661,3 +661,64 @@ no_local_server_shows_empty_state_and_adds_persisted_computer :: proc(t: ^testin
 	testing.expect(t, restored, "house-desktop restored from hosts.json")
 	session.wait_text(s2, "house-desktop")
 }
+
+// Closing and reopening Ardoise restores the last focused session instead of resetting to the first session in the list.
+@(test)
+last_focused_session_restores_across_restarts :: proc(t: ^testing.T) {
+	tr := test_rex_start(t, name = "ardoise-restore")
+	testing.cleanup(t, proc(p: rawptr) { test_rex_stop((^Test_Rex)(p)) }, tr)
+	if !tr.has { return }
+	heap := os.heap_allocator()
+	dir := testkit.temp_folder(t, "ardoise-last-session")
+	lfile := fmt.temp("{}/last_session.json", dir)
+
+	conn1 := conn_start([]string{tr.sock})
+	app1 := app_open({conn = conn1, headless = true, size = {900, 600}, pref_args = test_prefs(nil), last_session_path = lfile})
+	if !testing.expect(t, app1 != nil, "first ardoise opens") { conn_stop(conn1); return }
+	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app1)
+	s1 := session.attach(t, {win = app1.main.win, state = &app1.main.state, renderer = &app1.shared.r, user = app1, allocator = heap,
+		frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) }})
+	session.wait_until(s1, app1, shell_ready, "first session ready")
+	first_id, _ := strings.clone(shown_session(app1).rex_id, context.temp_allocator)
+
+	// Create a second session and switch to it.
+	session_new(app1, "second-work")
+	session.wait_until_with(s1, app1, proc(_s: ^session.Session, app: ^App) -> bool {
+		return app.model != nil && len(app.model.sessions) >= 2
+	}, "second session created")
+	second_u32: u32
+	second_rex_id: string
+	for &cand in app1.model.sessions {
+		if cand.rex_id != first_id {
+			second_u32 = cand.id
+			second_rex_id, _ = strings.clone(cand.rex_id, context.temp_allocator)
+			break
+		}
+	}
+	testing.expect(t, second_u32 != 0, "found second session")
+	session_show(app1, second_u32)
+	session.frames(s1, 3)
+
+	// Wait for background last_session.json save.
+	began := time.monotonic_now()
+	for time.monotonic_since(began) < 3 * time.Second {
+		if data, err := os.read_entire_file(lfile, context.temp_allocator); err == .None && strings.contains(string(data), second_rex_id) {
+			break
+		}
+		thread.sleep(10 * time.Millisecond)
+	}
+
+	// Reopen a fresh Ardoise instance against the same Rex server and state file: it must focus second_rex_id.
+	conn2 := conn_start([]string{tr.sock})
+	app2 := app_open({conn = conn2, headless = true, size = {900, 600}, pref_args = test_prefs(nil), last_session_path = lfile})
+	if !testing.expect(t, app2 != nil, "second ardoise opens") { conn_stop(conn2); return }
+	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app2)
+	s2 := session.attach(t, {win = app2.main.win, state = &app2.main.state, renderer = &app2.shared.r, user = app2, allocator = heap,
+		frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) }})
+	session.wait_until_with(s2, app2, proc(_s: ^session.Session, app: ^App) -> bool {
+		cur := shown_session(app)
+		return cur != nil && len(cur.tabs) > 0
+	}, "restored session loaded")
+	cur := shown_session(app2)
+	testing.expect(t, cur != nil && cur.rex_id == second_rex_id, "reopened ardoise restored the last focused session")
+}

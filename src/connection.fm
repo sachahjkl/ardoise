@@ -15,6 +15,7 @@ fmt :: #import "std:format"
 #import "std:slice"
 #import "std:strings"
 #import "std:sync"
+ascii :: #import "std:text/ascii"
 time :: #import "std:temporal"
 thread :: #import "std:threads"
 rex :: #import "rex"
@@ -803,15 +804,45 @@ model_take :: proc(app: ^App) {
 	hosts_follow(app)
 	list := hosts_shown(app.hosts)
 	for h in list { host_take(app, h) }
+	// Restore the last focused host and session once its model arrives (unless the user already picked another).
+	if app.restore_pending {
+		target: ^Host
+		if app.restore_host == "" {
+			target = app.hosts.local
+		} else {
+			for h in list {
+				if h != app.hosts.local && ascii.equal_fold(h.label, app.restore_host) {
+					target = h
+					break
+				}
+			}
+		}
+		if target != nil && target.model != nil {
+			found_id: u32 = 0
+			for &cand in target.model.sessions {
+				if cand.rex_id == app.restore_session { found_id = cand.id; break }
+			}
+			if found_id != 0 {
+				app.restore_pending = false
+				if app.host != target || app.session != found_id {
+					host_show(app, target, found_id, user_action = false)
+				}
+			} else if target.conn != nil && target.conn.state.load(.Acquire) == .Ready {
+				// Host connected and its session list no longer contains the saved session: stop waiting.
+				app.restore_pending = false
+				last_session_note(app)
+			}
+		}
+	}
 	// On systems with no local Rex server (e.g. Windows), if we are still sitting on the offline local host and a
 	// remote computer is ready, switch to it automatically instead of leaving the window on an empty screen.
-	if app.host == app.hosts.local && shown_tab(app) == nil {
+	if app.host == app.hosts.local && shown_tab(app) == nil && !app.restore_pending {
 		local_ready := app.hosts.local.conn != nil && app.hosts.local.conn.state.load(.Acquire) == .Ready
 		if !local_ready {
 			for h in list {
 				if h == app.hosts.local || h.conn == nil { continue }
 				if h.conn.state.load(.Acquire) == .Ready && h.model != nil && len(h.model.sessions) > 0 {
-					host_show(app, h, h.model.sessions[0].id)
+					host_show(app, h, h.model.sessions[0].id, user_action = false)
 					break
 				}
 			}
@@ -866,14 +897,31 @@ model_reconcile :: proc(app: ^App) {
 	if m == nil || app.conn == nil { return }
 	s := model_session(m, app.session)
 	if s == nil {
-		// Prefer a session that already has tabs loaded (the bootstrapped/attached one), else the first session.
-		for &cand in m.sessions {
-			if len(cand.tabs) > 0 { s = &cand; break }
+		// If restoring a saved session on this host, select it directly on the first model frame without flashing sessions[0].
+		if app.restore_pending {
+			host_matches := (app.restore_host == "" && (app.hosts == nil || app.host == app.hosts.local)) ||
+				(app.host != nil && app.hosts != nil && app.host != app.hosts.local && ascii.equal_fold(app.host.label, app.restore_host))
+			if host_matches {
+				for &cand in m.sessions {
+					if cand.rex_id == app.restore_session {
+						s = &cand
+						app.restore_pending = false
+						break
+					}
+				}
+			}
+		}
+		if s == nil {
+			// Prefer a session that already has tabs loaded (the bootstrapped/attached one), else the first session.
+			for &cand in m.sessions {
+				if len(cand.tabs) > 0 { s = &cand; break }
+			}
 		}
 		if s == nil && len(m.sessions) > 0 { s = &m.sessions[0] }
 		app.session = s != nil ? s.id : 0
 		app.focus = 0
 	}
+	if s != nil { last_session_note(app) }
 	if s != nil && len(s.tabs) == 0 {
 		// Selected session is not yet attached: attach it now.
 		need_attach := false

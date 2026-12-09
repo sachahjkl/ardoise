@@ -126,7 +126,10 @@ size_set :: proc(v: ^View, cols, rows: int, cell: [2]int) {
 // How tall the space the box scrolls over is: the box as many times as the scrollback holds the rows shown.
 @(private)
 scroll_height :: proc(v: ^View, b: ^ui.Box) -> f32 {
-	h := max(b.size.y, 1)
+	h := b.size.y
+	for p := b.parent; h < 1 && p != nil; p = p.parent { h = p.size.y }
+	if h < 1 { h = v.rect.max.y - v.rect.min.y }
+	h = max(h, 1)
 	bar, ok := scrollbar(v)
 	if !ok || bar.total <= bar.len || bar.len == 0 { return h }
 	return h * f32(bar.total) / f32(bar.len)
@@ -137,14 +140,13 @@ scroll_height :: proc(v: ^View, b: ^ui.Box) -> f32 {
 @(private)
 scroll_sync :: proc(v: ^View, b: ^ui.Box, laid: bool) {
 	bar, ok := scrollbar(v)
-	if !ok || bar.total <= bar.len { v.bar_at = 0; v.fine = 0; return }
+	if !ok || bar.total <= bar.len { v.bar_at = 0; v.bar_limit = 0; v.fine = 0; v.bar_set = false; return }
 	limit := ui.view_limit(b)
 	if limit <= 0 { return }
 	room := f32(bar.total - bar.len)
-	// A new box (a pane reparented by a split, or built again after a settings page) starts at view_target.y = 0, and
-	// gets its scroll limit a frame or two later: until scroll_sync put its scroll once, that zero is no bar dragged to
-	// the top, and must not move the scrollback there.
-	if laid && v.bar_set && abs(b.view_target.y - v.bar_at) > 0.5 {
+	// A new box starts at view_target.y = 0, and a resize or rewrap changes `limit` (which .View_Clamp_Y can clamp
+	// view_target.y against): only treat view_target.y != bar_at as a user scrollbar drag when `limit` is unchanged.
+	if laid && v.bar_set && abs(limit - v.bar_limit) <= 0.5 && abs(b.view_target.y - v.bar_at) > 0.5 {
 		want := int(math.round(clamp(b.view_target.y / limit, 0, 1) * room))
 		scroll(v, want - bar.offset)
 		v.fine = 0
@@ -153,7 +155,7 @@ scroll_sync :: proc(v: ^View, b: ^ui.Box, laid: bool) {
 	}
 	y := limit * f32(bar.offset) / room
 	ui.view_jump(b, y)
-	v.bar_at, v.bar_set = y, true
+	v.bar_at, v.bar_limit, v.bar_set = y, limit, true
 }
 
 // Whether the cursor blinks now: asked for by the program, allowed by the style, with the keyboard.
@@ -175,6 +177,9 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		fit(v, b.rect)
 	}
 	if !refresh(v) { return }
+	// Snap a newly laid-out or resized box's scroll offset before draw_box paints its scrollbar, so switching sessions
+	// never flashes the thumb at the top and resizing never detaches the thumb from the terminal's current row.
+	if !v.bar_set || abs(ui.view_limit(b) - v.bar_limit) > 0.5 { scroll_sync(v, b, laid = false) }
 	origin := grid_origin(v, b.rect)   // (this frame's rect: the build's may be a layout old)
 	v.origin = origin
 	v.draws += 1

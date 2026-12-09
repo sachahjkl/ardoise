@@ -95,6 +95,11 @@ views_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
 	return res
 }
 
+last_session_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
+	res, _ := strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/last_session.json"}, allocator)
+	return res
+}
+
 // The server's state folder: its sessions on disk (shellserver's state.json).
 server_state_dir :: proc(allocator: Allocator = context.allocator) -> string {
 	// (a test's server keeps its sessions in its own folder, never in the person's)
