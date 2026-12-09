@@ -159,11 +159,18 @@ pane_live_probe :: proc(c: ^Conn, session_rex_id, block_rex_id: string) {
 		json_quoted(session_rex_id), json_quoted(block_rex_id))
 	Probe :: struct { c: ^Conn, block: string, method: string }
 	heap := os.heap_allocator()
-	for method in ([]string{"title", "process", "program_status", "pwd"}) {
+	Method_Spec :: struct { name, rpc: string }
+	methods := [4]Method_Spec{
+		{"title",          "com.superlogical.terminal.title"},
+		{"process",        "com.superlogical.terminal.process"},
+		{"program_status", "com.superlogical.terminal.program_status"},
+		{"pwd",            "com.superlogical.terminal.pwd"},
+	}
+	for m in methods {
 		pr, _ := memory.new(Probe, heap)
 		block_copy, _ := strings.clone(block_rex_id, heap)
-		pr^ = {c, block_copy, method}
-		conn_call(c, fmt.temp("com.superlogical.terminal.{}", method), args, proc(user: rawptr, res, ec, _em: string) {
+		pr^ = {c, block_copy, m.name}
+		conn_call(c, m.rpc, args, proc(user: rawptr, res, ec, _em: string) {
 			pr := (^Probe)(user)
 			c := pr.c
 			defer {

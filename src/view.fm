@@ -136,7 +136,7 @@ build_title :: proc(app: ^App, em: f32) {
 				t := &ctx.session.tabs[it.index]
 				prog := ""
 				if p := tab_pane(t, t.active); p != nil { prog = p.program }
-				brand := brand_of(prog)
+				brand := tab_brand(t)
 				st := tab_status(t)
 				light := ctx.app.theme_shown.light
 				if it.on && brand != .None {

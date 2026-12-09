@@ -81,6 +81,11 @@ brand_of :: proc(program: string) -> Brand_Icon {
 	if slash := strings.last_index_any(name, "/\\"); slash >= 0 { name = name[slash + 1:] }
 	name = strings.trim_suffix(name, ".exe")
 	low, _ := strings.to_lower(name, context.temp_allocator)
+	// Strip NixOS wrapProgram naming (e.g. ".opencode-wrapped" -> "opencode").
+	if strings.has_suffix(low, "-wrapped") {
+		low = strings.trim_suffix(low, "-wrapped")
+		low = strings.trim_prefix(low, ".")
+	}
 	switch low {
 	// AI & coding agents
 	case "claude", "claude-code":                                                    return .Claude
@@ -165,8 +170,10 @@ brand_of :: proc(program: string) -> Brand_Icon {
 	     "cwebp", "dwebp", "sox", "exiftool", "imagemagick":                         return .Media
 	}
 
-	// Versioned / prefixed binaries (python3.14, clang-21, gcc-16, qemu-system-x86_64, nix-shell, git-*, etc.).
+	// Versioned / prefixed binaries (opencode-linux-x64, python3.14, clang-21, gcc-16, qemu-system-x86_64, etc.).
 	switch {
+	case strings.has_prefix(low, "opencode"):    return .OpenCode
+	case strings.has_prefix(low, "claude"):      return .Claude
 	case strings.has_prefix(low, "python"):      return .Python
 	case strings.has_prefix(low, "qemu"):        return .Qemu
 	case strings.has_prefix(low, "nix-"):        return .Nix
@@ -181,6 +188,35 @@ brand_of :: proc(program: string) -> Brand_Icon {
 	case strings.has_prefix(low, "ssh-"):        return .Ssh
 	}
 	return .None
+}
+
+// Brand icon for a tab: checks foreground program, OSC 7501 effective_app, then terminal title (for tools like
+// opencode or Claude Code that run under a generic runtime or set an identifying title such as "OC | ...").
+tab_brand :: proc(t: ^Tab_M) -> Brand_Icon {
+	if t == nil { return .None }
+	p := tab_pane(t, t.active)
+	if p == nil { return .None }
+	if b := brand_of(p.program); b != .None { return b }
+	if b := brand_of(p.status_app); b != .None { return b }
+	return brand_from_title(p.title)
+}
+
+@(private = "file")
+brand_from_title :: proc(title: string) -> Brand_Icon {
+	if title == "" { return .None }
+	low, _ := strings.to_lower(strings.trim_space(title), context.temp_allocator)
+	if strings.has_prefix(low, "oc |") || strings.has_prefix(low, "oc:") || strings.contains(low, "opencode") { return .OpenCode }
+	if strings.contains(low, "claude code") || strings.has_prefix(low, "claude ") { return .Claude }
+	// Check the first whitespace-delimited token (e.g. "nvim src/main.fm", "htop", "lazygit").
+	first := low
+	for i := 0; i < len(first); i += 1 {
+		c := first[i]
+		if c == ' ' || c == '\t' || c == ':' || c == '|' || c == '-' {
+			first = first[:i]
+			break
+		}
+	}
+	return brand_of(first)
 }
 
 // Primary brand color used for the icon and the active tab's bottom edge bar (deeper in light mode for contrast).

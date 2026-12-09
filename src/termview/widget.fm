@@ -112,7 +112,7 @@ grid_origin :: proc(v: ^View, r: draw.Rect) -> [2]f32 {
 	if h + 2 * v.style.pad > r.max.y - r.min.y { y = v.style.pad }
 	// (a grid smaller than its box because another client's is smaller: at the top left, the rest the background)
 	if v.fixed != {} { x, y = v.style.pad, v.style.pad }
-	return r.min + {x, y}
+	return {math.floor(r.min.x + x), math.floor(r.min.y + y)}
 }
 
 // The grid's size in cells, told to the source (the build does it; a test, or a program that lays the grid out itself).
@@ -184,8 +184,9 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	v.origin = origin
 	v.draws += 1
 	m := &v.metrics
-	// (the fine scroll moves every row down by v.fine pixels; the rows the source gives above the grid show in that room)
-	top := origin.y + v.fine - f32(v.picture.above) * m.cell_h
+	// (the fine scroll moves every row down by v.fine pixels; snapped to whole pixels so cell fills and block
+	// elements land on exact integer pixel boundaries with zero SDF edge seams between rows or columns)
+	top := math.round(origin.y + v.fine) - f32(v.picture.above) * m.cell_h
 	// (a row recorded within one pixel and replayed moved by whole pixels: its glyphs land on the sub-pixel positions a
 	// direct draw gives them)
 	whole := [2]f32{math.floor(origin.x), math.floor(top)}
@@ -324,8 +325,10 @@ row_paint :: proc(v: ^View, dc: ^draw.Context, r: ^Row, pos: [2]f32) {
 	at :: proc(origin: f32, col: u16, w: f32) -> f32 { return origin + f32(col) * w }
 	top := pos.y
 	for f in collections.to_slice(&r.fills) {
-		// Cell fills align to integer pixels: soft = 0 avoids 1 px SDF feathering seams between adjacent rows (e.g. nvim).
-		draw.rect(dc, {{at(pos.x, f.from, m.cell_w), top}, {at(pos.x, f.to, m.cell_w), top + m.cell_h}}, f.selected ? st.selection : f.color, soft = 0)
+		// Snap cell fill bounds to exact integer pixels so adjacent rows and columns meet with 100% coverage.
+		x0, x1 := math.floor(at(pos.x, f.from, m.cell_w)), math.floor(at(pos.x, f.to, m.cell_w))
+		y0, y1 := math.floor(top), math.floor(top + m.cell_h)
+		draw.rect(dc, {{x0, y0}, {x1, y1}}, f.selected ? st.selection : f.color, soft = 0)
 	}
 	t := m.thickness
 	for k in collections.to_slice(&r.marks) {
@@ -400,9 +403,18 @@ paint_run_blocks :: proc(dc: ^draw.Context, face: font.Font_Id, m: ^Metrics, ori
 				draw.text_ex(dc, face, m.font_size, {sx, top + m.ascent}, color, text[seg_start:i], {letter_spacing = spacing})
 			}
 			cp := u32(0x2580) + u32(text[i + 2] - 0x80)
-			draw_block_element(dc, origin_x + f32(col) * m.cell_w, top, m.cell_w, m.cell_h, cp, color)
+			// Merge consecutive identical full-width block elements into one rect so adjacent cells never form vertical seams.
+			run_cols := u16(1)
 			i += 3
-			col += 1
+			if block_merges_horizontally(cp) {
+				b2 := u8(cp - 0x2580) + 0x80
+				for i + 2 < n && text[i] == 0xE2 && text[i + 1] == 0x96 && text[i + 2] == b2 {
+					run_cols += 1
+					i += 3
+				}
+			}
+			draw_block_element(dc, origin_x + f32(col) * m.cell_w, top, f32(run_cols) * m.cell_w, m.cell_h, cp, color)
+			col += run_cols
 			seg_start = i
 			seg_col = col
 			continue
@@ -426,12 +438,19 @@ paint_run_blocks :: proc(dc: ^draw.Context, face: font.Font_Id, m: ^Metrics, ori
 	}
 }
 
-// Pixel-aligned geometry for Unicode Block Elements U+2580..U+259F (soft = 0 for seamless tiling across cells and rows).
+// Full-width horizontal block elements that tile seamlessly across adjacent columns as one rect.
+@(private = "file")
+block_merges_horizontally :: proc(cp: u32) -> bool {
+	return (cp >= 0x2580 && cp <= 0x2588) || (cp >= 0x2591 && cp <= 0x2594)
+}
+
+// Pixel-aligned geometry for Unicode Block Elements U+2580..U+259F (integer-snapped for seamless tiling across cells and rows).
 @(private = "file")
 draw_block_element :: proc(dc: ^draw.Context, x, y, w, h: f32, cp: u32, color: Color) {
-	x0, y0, x1, y1 := x, y, x + w, y + h
-	xm := math.round(x + w * 0.5)
-	ym := math.round(y + h * 0.5)
+	x0, y0 := math.floor(x), math.floor(y)
+	x1, y1 := math.floor(x + w), math.floor(y + h)
+	xm := math.round(x0 + (x1 - x0) * 0.5)
+	ym := math.round(y0 + (y1 - y0) * 0.5)
 	switch cp {
 	case 0x2580: // ▀ upper half
 		draw.rect(dc, {{x0, y0}, {x1, ym}}, color, soft = 0)

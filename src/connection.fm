@@ -571,12 +571,16 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 
 	// 3. Selected session view (already attached by bootstrap)
 	has_selected := false
+	selected_sid := ""
+	var_sel_view: json.Value = nil
 	if sel := json_field(v, "selected_session"); sel != nil {
 		if view_v := json_field(sel, "view"); view_v != nil {
 			sid := json_text(view_v, "session_id")
 			rev := json_int(view_v, "revision")
 			if sid != "" {
 				has_selected = true
+				selected_sid = sid
+				var_sel_view = view_v
 				sid_copy, _ := strings.clone(sid, heap)
 				_ = collections.set(&c.attached_sids, sid_copy, true)
 				if raw_view := extract_view_json(res); raw_view != "" {
@@ -594,7 +598,19 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 		if entry.state != .Occupied { continue }
 		_ = collections.append(&kept, entry.value)
 	}
+	other_sids := collections.array_make(string, c.sessions.count, context.temp_allocator)
+	for entry in collections.to_slice(&c.sessions) {
+		if entry.rex_id != "" && entry.rex_id != selected_sid {
+			sid_dup, _ := strings.clone(entry.rex_id, context.temp_allocator)
+			_ = collections.append(&other_sids, sid_dup)
+		}
+	}
 	sync.mutex_unlock(&c.lock)
+
+	// Non-blocking startup metadata sync: probe the selected session's blocks and fetch views for all other sessions
+	// so every sidebar session restores its tab tree, running program icons, titles, and status dots automatically.
+	if selected_sid != "" && var_sel_view != nil { conn_probe_view_blocks(c, selected_sid, var_sel_view) }
+	for sid in collections.to_slice(&other_sids) { conn_fetch_view(c, sid) }
 
 	// The panes shown before the control connection was lost read streams of that connection: open them again.
 	for pv in collections.to_slice(&kept) { pane_stream_revive(c, pv) }
@@ -639,6 +655,7 @@ conn_attach_session :: proc(c: ^Conn, sid: string) {
 		conn_view_set_locked(c, sid, rev, raw_view)
 		conn_rebuild_model_locked(c)
 		sync.mutex_unlock(&c.lock)
+		conn_probe_view_blocks(c, sid, view_v)
 		conn_wake(c)
 	}, c)
 }
@@ -659,8 +676,28 @@ conn_fetch_view :: proc(c: ^Conn, sid: string) {
 		conn_view_set_locked(c, sid, rev, res)
 		conn_rebuild_model_locked(c)
 		sync.mutex_unlock(&c.lock)
+		conn_probe_view_blocks(c, sid, v)
 		conn_wake(c)
 	}, c)
+}
+
+// Queues non-blocking title/process/status/pwd probes for every block in a session view so sidebar tab icons and
+// status dots populate on startup without attaching PTY streams.
+@(private = "file")
+conn_probe_view_blocks :: proc(c: ^Conn, sid: string, view_v: json.Value) {
+	if c == nil || sid == "" || view_v == nil { return }
+	win_slice, _ := json.as_array(json_field(view_v, "windows"))
+	for wv in win_slice {
+		layer_slice, _ := json.as_array(json_field(wv, "layers"))
+		for lv in layer_slice {
+			block_slice, _ := json.as_array(json_field(lv, "blocks"))
+			for bv in block_slice {
+				if bid := json_text(bv, "block_id"); bid != "" {
+					pane_live_probe(c, sid, bid)
+				}
+			}
+		}
+	}
 }
 
 @(private = "file")

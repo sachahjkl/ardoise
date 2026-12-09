@@ -157,7 +157,7 @@ session_tree :: proc(app: ^App, h: ^Host, s: ^Session_M, em: f32) {
 sidebar_tab_row :: proc(app: ^App, h: ^Host, s: ^Session_M, t: ^Tab_M, active: bool, em: f32) {
 	prog := ""
 	if p := tab_pane(t, t.active); p != nil { prog = p.program }
-	brand := brand_of(prog)
+	brand := tab_brand(t)
 	st := tab_status(t)
 	light := app.theme_shown.light
 	row_h := math.round(ui.dense(em * 1.75))
