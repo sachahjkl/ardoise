@@ -722,3 +722,23 @@ last_focused_session_restores_across_restarts :: proc(t: ^testing.T) {
 	cur := shown_session(app2)
 	testing.expect(t, cur != nil && cur.rex_id == second_rex_id, "reopened ardoise restored the last focused session")
 }
+
+@(test)
+brand_icons_and_status_badges_resolve_cleanly :: proc(t: ^testing.T) {
+	testing.expect_value(t, brand_of("claude"), Brand_Icon.Claude)
+	testing.expect_value(t, brand_of("pi"), Brand_Icon.Pi)
+	testing.expect_value(t, brand_of("opencode"), Brand_Icon.OpenCode)
+	testing.expect_value(t, brand_of("nvim"), Brand_Icon.Nvim)
+	testing.expect_value(t, brand_of("ssh"), Brand_Icon.Ssh)
+	testing.expect_value(t, brand_of("formula"), Brand_Icon.Formula)
+	testing.expect_value(t, brand_of(""), Brand_Icon.None)
+	testing.expect(t, brand_color(.Claude, false).a > 0.9, "claude dark brand color non-zero")
+	testing.expect(t, brand_color(.Pi, true).a > 0.9, "pi light brand color non-zero")
+
+	panes := [2]Pane_M{{id = 1, program = "claude", status = "working", progress = -1}, {id = 2, program = "pi", status = "blocked", progress = -1}}
+	tab := Tab_M{id = 1, active = 1, panes = panes[:]}
+	testing.expect_value(t, tab_status(&tab), Tab_Status.Blocked)
+	tabs := [1]Tab_M{tab}
+	sess := Session_M{id = 1, name = "work", tabs = tabs[:]}
+	testing.expect_value(t, session_status(&sess), Tab_Status.Blocked)
+}

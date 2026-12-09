@@ -4,12 +4,13 @@
 // it; a host's row makes a session there, and its menu removes it. Built from what the interface holds: each host's
 // model and its connection's state, read atomically.
 
+#import "std:math"
 fmt :: #import "std:format"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 #import "trame:ui"
 
-SIDEBAR_EM :: 15
+SIDEBAR_EM :: 14.5
 HOST_MENU  :: "###host_menu"
 
 sidebar_build :: proc(app: ^App, em: f32) {
@@ -21,15 +22,18 @@ sidebar_build :: proc(app: ^App, em: f32) {
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		if ui.column() {
 			ui.space(ui.SPACE_2)
-			for h in hosts_shown(app.hosts) {
-				host_row(app, h)
+			for h, hi in hosts_shown(app.hosts) {
+				if hi > 0 { ui.space(ui.SPACE_3) }
+				host_row(app, h, em)
 				if h.model == nil { continue }
 				for &s in h.model.sessions { session_row(app, h, &s, em) }
 			}
 			ui.next({width = ui.fill(), height = ui.fill()})
 			ui.build_box({}, "###sidebar_room")
+			ui.hline(ui.fill())
+			ui.space(ui.SPACE_2)
 			c := ACTIONS[.Add_Host]
-			sig := ui.button("###add_host", text = i18n.tr(c.label), icon = c.icon, o = {face = .Ghost, quiet = true, left = true, icon_font = ui.lucide_icons()})
+			sig := ui.button("###add_host", text = i18n.tr(c.label), icon = c.icon, o = {face = .Ghost, quiet = true, left = true, width = ui.fill(), icon_font = ui.lucide_icons()})
 			ui.act_command(sig.box, c.id)
 			if sig.clicked { action_run(app, .Add_Host) }
 			ui.space(ui.SPACE_2)
@@ -40,10 +44,10 @@ sidebar_build :: proc(app: ^App, em: f32) {
 	ui.build_box({.Draw_Background}, "###sidebar_rule")
 }
 
-// A host: its state as its icon, its address and what went wrong in its tip. A click makes a session when ready, or
+// A host: quiet section header with its connection state in its icon and tip. A click makes a session when ready, or
 // selects the host so the main pane shows its connection status and error details.
 @(private = "file")
-host_row :: proc(app: ^App, h: ^Host) {
+host_row :: proc(app: ^App, h: ^Host, em: f32) {
 	state := h.conn != nil ? h.conn.state.load(.Acquire) : Conn_State.Lost
 	icon := h == app.hosts.local ? lucide.LAPTOP : lucide.SERVER
 	tip: string
@@ -55,8 +59,9 @@ host_row :: proc(app: ^App, h: ^Host) {
 	}
 	if len(h.endpoints) > 0 { tip = fmt.temp("{} · {}", h.endpoints[0], tip) }
 	selected := app.host == h && shown_tab(app) == nil
+	ui.next({font_size = math.round(em * 0.88)})
 	sig := ui.button(fmt.temp("###host_{:x}", uintptr(h)), text = h.label, icon = icon,
-		o = {face = .Ghost, left = true, width = ui.fill(), tip = tip, icon_font = ui.lucide_icons(),
+		o = {face = .Ghost, quiet = !selected, left = true, width = ui.fill(), tip = tip, icon_font = ui.lucide_icons(),
 			selected = selected, lit = app.menu_host == h && ui.menu_is_open(HOST_MENU)})
 	if sig.clicked {
 		if state == .Ready { host_new_session(app, h) } else { host_show(app, h, 0) }
@@ -70,17 +75,20 @@ host_row :: proc(app: ^App, h: ^Host) {
 @(private = "file")
 session_row :: proc(app: ^App, h: ^Host, s: ^Session_M, em: f32) {
 	shown := app.host == h && app.session == s.id
-	// (under its host, a step in)
+	st := session_status(s)
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOOL_EM))})
 	if ui.row(.Center) {
-		ui.space(ui.SPACE_4)
-		sig := ui.button(fmt.temp("###sess_{:x}_{}", uintptr(h), s.id), text = s.name, icon = lucide.LAYERS_2,
+		sig := ui.button(fmt.temp("###sess_{:x}_{}", uintptr(h), s.id), text = s.name, icon = lucide.TERMINAL,
 			o = {face = .Row, left = true, width = ui.fill(), selected = shown, icon_font = ui.lucide_icons()})
 		if sig.clicked { host_show(app, h, s.id) }
 		// (its menu acts on the session shown: it is shown first)
 		if sig.right_clicked {
 			host_show(app, h, s.id)
 			ui.menu_open(SESSION_MENU, ui.mouse_pos())
+		}
+		if st != .None {
+			ui.spacer(ui.px(math.round(em * 0.25)))
+			status_dot_box(fmt.temp("###sess_st_{:x}_{}", uintptr(h), s.id), st, math.round(em * 0.52), app.theme_shown.light)
 		}
 	}
 }

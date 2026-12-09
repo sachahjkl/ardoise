@@ -122,15 +122,44 @@ build_title :: proc(app: ^App, em: f32) {
 		}
 		if s != nil && !app.settings_open {
 			labels, _ := memory.make_slice(string, len(s.tabs), context.temp_allocator)
-			icons, _ := memory.make_slice(string, len(s.tabs), context.temp_allocator)
 			selected := 0
 			for &t, i in s.tabs {
 				labels[i] = fmt.temp("{}###tab{}", tab_label(&t), t.id)
-				icons[i] = tab_icon(&t)
 				if t.id == s.active { selected = i }
 			}
+			Tab_Draw_Ctx :: struct { app: ^App, session: ^Session_M }
+			tctx := Tab_Draw_Ctx{app = app, session = s}
 			ui.next({height = ui.pct(1)})
-			res := ui.tabs_ex("###tabs", labels, icons, &selected, {style = .Underline})
+			res := ui.tabs_ex("###tabs", labels, nil, &selected, {style = .Underline, content = proc(user: rawptr, it: ui.Tab_Content) {
+				ctx := (^Tab_Draw_Ctx)(user)
+				if it.index < 0 || it.index >= len(ctx.session.tabs) { return }
+				t := &ctx.session.tabs[it.index]
+				prog := ""
+				if p := tab_pane(t, t.active); p != nil { prog = p.program }
+				brand := brand_of(prog)
+				st := tab_status(t)
+				light := ctx.app.theme_shown.light
+				if it.on && brand != .None {
+					// Color the rectangular underline tab's bottom edge with the active tool's brand color.
+					ui.tab_face(it.box, true, mark = brand_color(brand, light))
+				}
+				te := ui.font_size()
+				pad := math.round(te * 0.6)
+				ui.spacer(ui.px(pad))
+				if brand != .None {
+					brand_icon_box(fmt.temp("###tab_brand_{}", t.id), brand, math.round(te * 1.08), light)
+				} else {
+					ui.icon(program_icon(prog), te * 1.15)
+				}
+				ui.spacer(ui.px(math.round(te * 0.35)))
+				ui.next({width = ui.tab_title_width(it.label, 0, 0), height = ui.pct(1), text_pad = 0, font_size = te})
+				ui.build_box({.Draw_Text}, it.label)
+				if st != .None {
+					ui.spacer(ui.px(math.round(te * 0.35)))
+					status_dot_box(fmt.temp("###tab_st_{}", t.id), st, math.round(te * 0.52), light)
+				}
+				ui.spacer(ui.px(pad))
+			}, user = &tctx})
 			if res.changed { tab_select(app, s.tabs[selected].id) }
 			if res.closed >= 0 { tab_close_id(app, s.tabs[res.closed].rex_id) }
 			if res.menu >= 0 {
@@ -183,11 +212,11 @@ tab_icon :: proc(t: ^Tab_M) -> string {
 // The icon of a program in the foreground (its name as program_name gives it); a shell at its prompt has none.
 program_icon :: proc(program: string) -> string {
 	switch program {
-	case "":                                                               return lucide.TERMINAL
-	case "claude", "opencode", "codex", "aider", "gemini", "goose", "amp":   return lucide.BOT
-	case "nvim", "vim", "vi", "hx", "helix", "nano", "emacs", "kak", "micro": return lucide.PENCIL
-	case "ssh", "mosh":                                                    return lucide.SERVER
-	case "htop", "btop", "top", "atop":                                     return lucide.ACTIVITY
+	case "":                                                                       return lucide.TERMINAL
+	case "claude", "pi", "opencode", "codex", "aider", "gemini", "goose", "amp":   return lucide.BOT
+	case "nvim", "vim", "vi", "hx", "helix", "nano", "emacs", "kak", "micro":      return lucide.PENCIL
+	case "ssh", "mosh":                                                            return lucide.SERVER
+	case "htop", "btop", "top", "atop":                                            return lucide.ACTIVITY
 	}
 	return lucide.PLAY
 }

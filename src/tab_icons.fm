@@ -1,0 +1,329 @@
+#module ardoise
+
+// Colored vector brand icons and status badges for tabs and sidebar rows.
+// Drawn directly with trame:draw primitives so every icon stays razor-sharp at any DPI scale with zero asset files
+// or texture uploads. Status badges are separated from program icons so an active status never hides which tool runs.
+
+#import "std:math"
+#import "trame:draw"
+#import "trame:ui"
+
+Brand_Icon :: enum u8 {
+	None,
+	Claude,
+	Pi,
+	OpenCode,
+	Codex,
+	Gemini,
+	Nvim,
+	Helix,
+	Ssh,
+	Git,
+	Nix,
+	Cargo,
+	Formula,
+	Python,
+	Docker,
+	Monitor,
+}
+
+Tab_Status :: enum u8 {
+	None,
+	Working,
+	Blocked,
+	Done,
+	Error,
+}
+
+brand_of :: proc(program: string) -> Brand_Icon {
+	switch program {
+	case "claude":                                 return .Claude
+	case "pi":                                     return .Pi
+	case "opencode":                               return .OpenCode
+	case "codex":                                  return .Codex
+	case "gemini":                                 return .Gemini
+	case "nvim", "vim", "vi":                      return .Nvim
+	case "hx", "helix":                            return .Helix
+	case "ssh", "mosh":                            return .Ssh
+	case "git", "lazygit", "jj", "tig":            return .Git
+	case "nix", "nh", "nixos-rebuild":             return .Nix
+	case "cargo", "rustc":                         return .Cargo
+	case "formula":                                return .Formula
+	case "python", "python3", "uv", "ipython":     return .Python
+	case "docker", "podman", "lazydocker":         return .Docker
+	case "btop", "htop", "top", "atop":            return .Monitor
+	}
+	return .None
+}
+
+// Primary brand color used for the icon and the active tab's bottom edge bar (deeper in light mode for contrast).
+brand_color :: proc(b: Brand_Icon, light: bool) -> draw.Color {
+	switch b {
+	case .Claude:   return draw.hex(light ? 0xc45a38ff : 0xd97757ff)
+	case .Pi:       return draw.hex(light ? 0x7e22ceff : 0xa855f7ff)
+	case .OpenCode: return draw.hex(light ? 0x2563ebff : 0x60a5faff)
+	case .Codex:    return draw.hex(light ? 0x059669ff : 0x10b981ff)
+	case .Gemini:   return draw.hex(light ? 0x2563ebff : 0x60a5faff)
+	case .Nvim:     return draw.hex(light ? 0x3b7d2bff : 0x57a143ff)
+	case .Helix:    return draw.hex(light ? 0x7c3aedff : 0xa78bfaff)
+	case .Ssh:      return draw.hex(light ? 0x0d9488ff : 0x2dd4bfff)
+	case .Git:      return draw.hex(light ? 0xd9381eff : 0xf05032ff)
+	case .Nix:      return draw.hex(light ? 0x3b62b0ff : 0x7ebae4ff)
+	case .Cargo:    return draw.hex(light ? 0xb45309ff : 0xdea584ff)
+	case .Formula:  return draw.hex(light ? 0xa77a10ff : 0xe3b77aff)
+	case .Python:   return draw.hex(light ? 0x2b5b84ff : 0x4b8bbeff)
+	case .Docker:   return draw.hex(light ? 0x0284c7ff : 0x2496edff)
+	case .Monitor:  return draw.hex(light ? 0x16a34aff : 0x4ade80ff)
+	case .None:     return {}
+	}
+	return {}
+}
+
+status_color :: proc(st: Tab_Status, light: bool) -> draw.Color {
+	switch st {
+	case .Working: return draw.hex(light ? 0x2563ebff : 0x5b9bf0ff)
+	case .Blocked: return draw.hex(light ? 0xc27803ff : 0xf0b429ff)
+	case .Done:    return draw.hex(light ? 0x1e7a40ff : 0x46c97bff)
+	case .Error:   return draw.hex(light ? 0xc23b2bff : 0xef5350ff)
+	case .None:    return {}
+	}
+	return {}
+}
+
+// Highest-priority live status across all panes of a tab.
+tab_status :: proc(t: ^Tab_M) -> Tab_Status {
+	if t == nil { return .None }
+	rank := 0
+	best := Tab_Status.None
+	for &p in t.panes {
+		r := 0
+		st := Tab_Status.None
+		switch {
+		case p.status == "blocked":                       r, st = 5, .Blocked
+		case p.status == "error" || p.progress_error:     r, st = 4, .Error
+		case p.status == "working" || p.progress != -1:   r, st = 3, .Working
+		case p.status == "done":                          r, st = 2, .Done
+		case p.bell:                                      r, st = 2, .Blocked
+		case p.last_exit > 0:                             r, st = 1, .Error
+		}
+		if r > rank { rank, best = r, st }
+	}
+	return best
+}
+
+// Highest-priority live status across all tabs of a session (for the sidebar indicator dot).
+session_status :: proc(s: ^Session_M) -> Tab_Status {
+	if s == nil { return .None }
+	rank_of :: proc(st: Tab_Status) -> int {
+		switch st {
+		case .Blocked: return 4
+		case .Error:   return 3
+		case .Working: return 2
+		case .Done:    return 1
+		case .None:    return 0
+		}
+		return 0
+	}
+	best := Tab_Status.None
+	for &t in s.tabs {
+		st := tab_status(&t)
+		if rank_of(st) > rank_of(best) { best = st }
+	}
+	return best
+}
+
+// Draws a crisp vector brand icon centered inside `box.rect`.
+// `user` packs `u64(brand) | (light ? 0x100 : 0)` so no per-frame heap allocation is needed.
+brand_icon_box :: proc(id: string, brand: Brand_Icon, size: f32, light: bool) {
+	ui.next({width = ui.px(size), height = ui.px(size)})
+	b := ui.build_box({}, id)
+	packed := uintptr(u8(brand)) | (light ? uintptr(0x100) : 0)
+	b.custom, b.custom_user = brand_icon_draw, rawptr(packed)
+}
+
+// Draws a crisp circular status dot centered inside a small box.
+status_dot_box :: proc(id: string, st: Tab_Status, size: f32, light: bool) {
+	ui.next({width = ui.px(size), height = ui.px(size)})
+	b := ui.build_box({}, id)
+	packed := uintptr(u8(st)) | (light ? uintptr(0x100) : 0)
+	b.custom, b.custom_user = status_dot_draw, rawptr(packed)
+}
+
+@(private = "file")
+status_dot_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	packed := uintptr(user)
+	st := Tab_Status(packed & 0xff)
+	light := (packed & 0x100) != 0
+	if st == .None { return }
+	c := status_color(st, light)
+	cx := (b.rect.min.x + b.rect.max.x) * 0.5
+	cy := (b.rect.min.y + b.rect.max.y) * 0.5
+	rad := min(b.rect.max.x - b.rect.min.x, b.rect.max.y - b.rect.min.y) * 0.42
+	draw.rect(dc, {{cx - rad, cy - rad}, {cx + rad, cy + rad}}, c, radius = rad)
+}
+
+@(private = "file")
+brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	packed := uintptr(user)
+	brand := Brand_Icon(packed & 0xff)
+	light := (packed & 0x100) != 0
+	r := b.rect
+	w := r.max.x - r.min.x
+	h := r.max.y - r.min.y
+	s := min(w, h)
+	if s < 2 { return }
+	ox := (r.min.x + r.max.x - s) * 0.5
+	oy := (r.min.y + r.max.y - s) * 0.5
+	pt :: #force_inline proc(ox, oy, s, u, v: f32) -> draw.Vec2 { return {ox + u * s, oy + v * s} }
+	col := brand_color(brand, light)
+
+	switch brand {
+	case .None:
+
+	case .Claude:
+		// Iconic terracotta starburst: 10 radial rays around a warm core.
+		c := pt(ox, oy, s, 0.5, 0.5)
+		lw := max(1.2, s * 0.115)
+		for i in 0 ..< 10 {
+			ang := f32(i) * (2 * math.PI / 10) - math.PI * 0.5
+			r1 := (i % 2 == 0) ? 0.44 * s : 0.34 * s
+			p1 := draw.Vec2{c.x + math.cos(ang) * r1, c.y + math.sin(ang) * r1}
+			draw.line(dc, c, p1, lw, col)
+		}
+		cr := s * 0.13
+		draw.rect(dc, {{c.x - cr, c.y - cr}, {c.x + cr, c.y + cr}}, col, radius = cr)
+
+	case .Pi:
+		// Clean geometric π symbol in violet.
+		lw := max(1.3, s * 0.13)
+		draw.line(dc, pt(ox, oy, s, 0.14, 0.24), pt(ox, oy, s, 0.86, 0.24), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.34, 0.24), pt(ox, oy, s, 0.28, 0.82), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.66, 0.24), pt(ox, oy, s, 0.66, 0.72), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.66, 0.72), pt(ox, oy, s, 0.78, 0.80), lw, col)
+
+	case .OpenCode:
+		// Crisp nested frame mark (slate outer square + blue inner block).
+		frame := draw.hex(light ? 0x334155ff : 0xe2e8f0ff)
+		bw := max(1.3, s * 0.14)
+		draw.rect(dc, {pt(ox, oy, s, 0.14, 0.14), pt(ox, oy, s, 0.86, 0.86)}, frame, radius = s * 0.14, border = bw)
+		draw.rect(dc, {pt(ox, oy, s, 0.36, 0.38), pt(ox, oy, s, 0.64, 0.66)}, col, radius = s * 0.06)
+
+	case .Codex:
+		// Emerald rounded badge with `>_` chevron.
+		bw := max(1.2, s * 0.12)
+		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.16), pt(ox, oy, s, 0.88, 0.84)}, col, radius = s * 0.18, border = bw)
+		draw.line(dc, pt(ox, oy, s, 0.30, 0.38), pt(ox, oy, s, 0.48, 0.50), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.48, 0.50), pt(ox, oy, s, 0.30, 0.62), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.54, 0.62), pt(ox, oy, s, 0.72, 0.62), bw, col)
+
+	case .Gemini:
+		// 4-point concave sparkle star.
+		p := draw.path_make(allocator = context.temp_allocator)
+		defer draw.path_destroy(&p)
+		draw.path_move_to(&p, pt(ox, oy, s, 0.50, 0.08))
+		draw.path_quad_to(&p, pt(ox, oy, s, 0.50, 0.50), pt(ox, oy, s, 0.92, 0.50))
+		draw.path_quad_to(&p, pt(ox, oy, s, 0.50, 0.50), pt(ox, oy, s, 0.50, 0.92))
+		draw.path_quad_to(&p, pt(ox, oy, s, 0.50, 0.50), pt(ox, oy, s, 0.08, 0.50))
+		draw.path_quad_to(&p, pt(ox, oy, s, 0.50, 0.50), pt(ox, oy, s, 0.50, 0.08))
+		draw.path_close(&p)
+		draw.path_fill(dc, &p, col)
+
+	case .Nvim:
+		// Iconic Neovim two-tone `N` ribbon (blue left bar, green right bar + diagonal).
+		blue := draw.hex(light ? 0x2f6cb0ff : 0x4f8fd0ff)
+		lw := max(1.5, s * 0.17)
+		draw.line(dc, pt(ox, oy, s, 0.24, 0.16), pt(ox, oy, s, 0.24, 0.84), lw, blue)
+		draw.line(dc, pt(ox, oy, s, 0.76, 0.16), pt(ox, oy, s, 0.76, 0.84), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.26, 0.18), pt(ox, oy, s, 0.74, 0.82), lw, col)
+
+	case .Helix:
+		// Violet + pink double-strand chevron.
+		pink := draw.hex(light ? 0xdb2777ff : 0xf472b6ff)
+		lw := max(1.3, s * 0.14)
+		draw.line(dc, pt(ox, oy, s, 0.22, 0.20), pt(ox, oy, s, 0.78, 0.80), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.78, 0.20), pt(ox, oy, s, 0.22, 0.80), lw, pink)
+		draw.line(dc, pt(ox, oy, s, 0.30, 0.50), pt(ox, oy, s, 0.70, 0.50), max(1.0, s * 0.09), col)
+
+	case .Ssh:
+		// Teal stacked server blades with status LEDs.
+		bw := max(1.1, s * 0.11)
+		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.16), pt(ox, oy, s, 0.88, 0.45)}, col, radius = s * 0.10, border = bw)
+		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.55), pt(ox, oy, s, 0.88, 0.84)}, col, radius = s * 0.10, border = bw)
+		d := s * 0.07
+		draw.rect(dc, {{ox + 0.28 * s - d, oy + 0.305 * s - d}, {ox + 0.28 * s + d, oy + 0.305 * s + d}}, col, radius = d)
+		draw.rect(dc, {{ox + 0.28 * s - d, oy + 0.695 * s - d}, {ox + 0.28 * s + d, oy + 0.695 * s + d}}, col, radius = d)
+
+	case .Git:
+		// Git branch fork with 3 nodes.
+		lw := max(1.2, s * 0.12)
+		draw.line(dc, pt(ox, oy, s, 0.30, 0.22), pt(ox, oy, s, 0.30, 0.78), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.30, 0.70), pt(ox, oy, s, 0.72, 0.34), lw, col)
+		nr := s * 0.12
+		for n in ([3]draw.Vec2{pt(ox, oy, s, 0.30, 0.22), pt(ox, oy, s, 0.30, 0.78), pt(ox, oy, s, 0.72, 0.32)}) {
+			draw.rect(dc, {{n.x - nr, n.y - nr}, {n.x + nr, n.y + nr}}, col, radius = nr)
+		}
+
+	case .Nix:
+		// 6-arm Nix snowflake in alternating blues.
+		alt := draw.hex(light ? 0x5277c3ff : 0x5277c3ff)
+		c := pt(ox, oy, s, 0.5, 0.5)
+		lw := max(1.2, s * 0.115)
+		for i in 0 ..< 6 {
+			ang := f32(i) * (math.PI / 3)
+			p1 := draw.Vec2{c.x + math.cos(ang) * 0.42 * s, c.y + math.sin(ang) * 0.42 * s}
+			draw.line(dc, c, p1, lw, i % 2 == 0 ? col : alt)
+		}
+
+	case .Cargo:
+		// Rust crate / cube outline.
+		bw := max(1.2, s * 0.12)
+		draw.rect(dc, {pt(ox, oy, s, 0.16, 0.16), pt(ox, oy, s, 0.84, 0.84)}, col, radius = s * 0.12, border = bw)
+		draw.line(dc, pt(ox, oy, s, 0.18, 0.48), pt(ox, oy, s, 0.82, 0.48), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.50, 0.18), pt(ox, oy, s, 0.50, 0.82), bw, col)
+
+	case .Formula:
+		// Gold diamond mark.
+		p := draw.path_make(allocator = context.temp_allocator)
+		defer draw.path_destroy(&p)
+		draw.path_move_to(&p, pt(ox, oy, s, 0.50, 0.12))
+		draw.path_line_to(&p, pt(ox, oy, s, 0.86, 0.50))
+		draw.path_line_to(&p, pt(ox, oy, s, 0.50, 0.88))
+		draw.path_line_to(&p, pt(ox, oy, s, 0.14, 0.50))
+		draw.path_close(&p)
+		draw.path_stroke(dc, &p, max(1.3, s * 0.13), col)
+		cr := s * 0.12
+		c := pt(ox, oy, s, 0.5, 0.5)
+		draw.rect(dc, {{c.x - cr, c.y - cr}, {c.x + cr, c.y + cr}}, col, radius = cr)
+
+	case .Python:
+		// Two-tone blue + yellow interlocked blocks.
+		yellow := draw.hex(light ? 0xd99b00ff : 0xffd43bff)
+		draw.rect(dc, {pt(ox, oy, s, 0.18, 0.14), pt(ox, oy, s, 0.66, 0.52)}, col, radius = s * 0.14)
+		draw.rect(dc, {pt(ox, oy, s, 0.34, 0.48), pt(ox, oy, s, 0.82, 0.86)}, yellow, radius = s * 0.14)
+
+	case .Docker:
+		// Cyan container grid.
+		g := s * 0.22
+		for row in 0 ..< 2 {
+			for col_i in 0 ..< 3 {
+				if row == 0 && col_i == 0 { continue }
+				x := ox + (0.14 + f32(col_i) * 0.25) * s
+				y := oy + (0.24 + f32(row) * 0.26) * s
+				draw.rect(dc, {{x, y}, {x + g, y + g}}, col, radius = s * 0.04)
+			}
+		}
+		draw.line(dc, pt(ox, oy, s, 0.10, 0.78), pt(ox, oy, s, 0.90, 0.78), max(1.3, s * 0.12), col)
+
+	case .Monitor:
+		// Green activity waveform.
+		lw := max(1.2, s * 0.12)
+		pts := [5]draw.Vec2{
+			pt(ox, oy, s, 0.10, 0.56),
+			pt(ox, oy, s, 0.30, 0.56),
+			pt(ox, oy, s, 0.44, 0.20),
+			pt(ox, oy, s, 0.62, 0.80),
+			pt(ox, oy, s, 0.90, 0.48),
+		}
+		draw.polyline(dc, pts[:], lw, col)
+	}
+}
