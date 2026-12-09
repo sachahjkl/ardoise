@@ -1,3 +1,3 @@
 type: Fixed
 
-**Runtime libcurl on NixOS**: package  in the Nix runtime library path so  remote hosts work without failing on missing libcurl.
+**Runtime libcurl on NixOS**: package `curl.out` in the Nix runtime library path so `wss://` remote hosts work without failing on missing libcurl.
