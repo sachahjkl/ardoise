@@ -135,6 +135,36 @@ a_hyperlink_is_found_under_its_cells :: proc(t: ^testing.T) {
 }
 
 @(test)
+plain_text_urls_are_detected_and_clickable :: proc(t: ^testing.T) {
+	s: Screen
+	v: View
+	screen_view(&s, &v, 80, 5)
+	defer { destroy(&v); screen_destroy(&s) }
+	feed(&s, "listening on http://127.0.0.1:8080\r\n")
+	feed(&s, "see (https://example.org/wiki/Foo_(bar)).\r\n")
+	feed(&s, "ws: \x1b[32mws://\x1b[36mlocalhost:9000/ws\x1b[0m ok")
+	_ = refresh(&v)
+
+	r0 := row_shown(&v, 0)
+	testing.expect(t, r0 != nil && r0.links.count == 1)
+	testing.expect_value(t, plain_link_at(&v, {15, 0}, context.temp_allocator), "http://127.0.0.1:8080")
+	testing.expect_value(t, plain_link_at(&v, {2, 0}, context.temp_allocator), "")
+
+	r1 := row_shown(&v, 1)
+	testing.expect(t, r1 != nil && r1.links.count == 1)
+	testing.expect_value(t, plain_link_at(&v, {10, 1}, context.temp_allocator), "https://example.org/wiki/Foo_(bar)")
+
+	r2 := row_shown(&v, 2)
+	testing.expect(t, r2 != nil && r2.links.count == 1)
+	testing.expect_value(t, plain_link_at(&v, {12, 2}, context.temp_allocator), "ws://localhost:9000/ws")
+
+	// Ctrl+Click on the plain-text URL returns Open_Link with the full URL.
+	out := event(&v, {kind = .Mouse_Press, button = .Left, mods = {.Ctrl}, pos = {15 * 8 + 4, 8}})
+	testing.expect_value(t, out, Outcome.Open_Link)
+	testing.expect_value(t, v.link_uri, "http://127.0.0.1:8080")
+}
+
+@(test)
 a_double_click_selects_a_word :: proc(t: ^testing.T) {
 	s: Screen
 	v: View

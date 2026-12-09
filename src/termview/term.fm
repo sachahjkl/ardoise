@@ -411,9 +411,145 @@ sink_cell :: proc(s: ^Sink, c: Cell) {
 sink_close :: proc(s: ^Sink) {
 	if r := s.row; r != nil {
 		run_close(r, s.run_from, s.run_col, s.run_color, s.run_bold, s.run_italic)
+		row_detect_urls(r)
 		r.sum = row_sum(r)
 	}
 	s.row = nil
+}
+
+// Fast-path byte scan: detects plain-text URLs (`http://`, `https://`, `ws://`, `wss://`, `file://`) across
+// all runs in `r` (even when syntax-highlighted across color changes) and appends them to `r.links` with
+// high-bit IDs (`0x8000_0000 | ...`) so hover underline and Ctrl+Click work identically to OSC 8 hyperlinks.
+@(private)
+row_detect_urls :: proc(r: ^Row) {
+	if r.text.count < 10 { return }
+	// Fast reject: almost no terminal row contains "://".
+	has_scheme := false
+	raw := collections.to_slice(&r.text)
+	for i := 0; i + 2 < len(raw); i += 1 {
+		if raw[i] == ':' && raw[i + 1] == '/' && raw[i + 2] == '/' {
+			has_scheme = true
+			break
+		}
+	}
+	if !has_scheme { return }
+
+	// Reconstruct column-indexed ASCII text across all runs on this row so colored URLs stay contiguous.
+	max_col := 0
+	for run in collections.to_slice(&r.runs) {
+		if run.wide { continue }
+		end_c := int(run.col) + (run.to - run.from)
+		if end_c > max_col { max_col = end_c }
+	}
+	if max_col < 10 { return }
+	if max_col > 4096 { max_col = 4096 }
+	cols, _ := memory.make_slice(u8, max_col, context.temp_allocator)
+	for i in 0 ..< max_col { cols[i] = ' ' }
+	for run in collections.to_slice(&r.runs) {
+		if run.wide { continue }
+		col := int(run.col)
+		for b in r.text.data[run.from:run.to] {
+			if col >= max_col { break }
+			cols[col] = b < 0x80 ? b : ' '
+			col += 1
+		}
+	}
+
+	url_char :: proc(b: u8) -> bool {
+		if b <= 0x20 || b >= 0x7F { return false }
+		switch b {
+		case '<', '>', '"', '`', '{', '}', '|', '\\', '^': return false
+		}
+		return true
+	}
+
+	schemes := [5]string{"https://", "http://", "wss://", "ws://", "file://"}
+	col := 0
+	for col < max_col {
+		matched_len := 0
+		for sc in schemes {
+			sl := len(sc)
+			if col + sl < max_col {
+				ok := true
+				for k in 0 ..< sl {
+					if cols[col + k] != sc[k] { ok = false; break }
+				}
+				if ok { matched_len = sl; break }
+			}
+		}
+		if matched_len == 0 { col += 1; continue }
+		start := col
+		end := col + matched_len
+		for end < max_col && url_char(cols[end]) { end += 1 }
+		// Trim trailing sentence punctuation while keeping balanced parentheses/brackets (e.g. Wikipedia URLs).
+		for end > start + matched_len {
+			last := cols[end - 1]
+			trim := false
+			switch last {
+			case '.', ',', ';', ':', '!', '?', '\'':
+				trim = true
+			case ')':
+				opens, closes := 0, 0
+				for k in start ..< end {
+					if cols[k] == '(' { opens += 1 } else if cols[k] == ')' { closes += 1 }
+				}
+				trim = closes > opens
+			case ']':
+				opens, closes := 0, 0
+				for k in start ..< end {
+					if cols[k] == '[' { opens += 1 } else if cols[k] == ']' { closes += 1 }
+				}
+				trim = closes > opens
+			}
+			if !trim { break }
+			end -= 1
+		}
+		if end > start + matched_len {
+			// Skip if an explicit OSC 8 link already covers this span.
+			overlaps := false
+			for existing in collections.to_slice(&r.links) {
+				if int(existing.from) < end && int(existing.to) > start { overlaps = true; break }
+			}
+			if !overlaps {
+				h := u32(hash.fnv64a(cols[start:end]) & 0x7FFF_FFFF)
+				if h == 0 { h = 1 }
+				_ = collections.append(&r.links, Link_Span{from = u16(start), to = u16(end), id = 0x8000_0000 | h})
+			}
+		}
+		col = end
+	}
+}
+
+// Extracts the plain-text URL covered by a detected `Link_Span` at `cell` (when `source.link_at` has no OSC 8 link).
+@(private)
+plain_link_at :: proc(v: ^View, cell: [2]int, allocator: Allocator) -> string {
+	y := cell.y + v.picture.above
+	if y < 0 || y >= v.lines.count || cell.x < 0 { return "" }
+	r := &v.lines.data[y]
+	span: Link_Span
+	found := false
+	for l in collections.to_slice(&r.links) {
+		if (l.id & 0x8000_0000) != 0 && cell.x >= int(l.from) && cell.x < int(l.to) {
+			span = l
+			found = true
+			break
+		}
+	}
+	if !found || span.to <= span.from { return "" }
+	width := int(span.to - span.from)
+	out, _ := memory.make_slice(u8, width, allocator)
+	for i in 0 ..< width { out[i] = ' ' }
+	for run in collections.to_slice(&r.runs) {
+		if run.wide { continue }
+		col := int(run.col)
+		for b in r.text.data[run.from:run.to] {
+			if col >= int(span.from) && col < int(span.to) {
+				out[col - int(span.from)] = b
+			}
+			col += 1
+		}
+	}
+	return string(out)
 }
 
 // Field by field: the padding of a struct is no part of what a row draws.

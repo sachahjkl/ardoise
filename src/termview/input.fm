@@ -30,6 +30,7 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 	#partial switch e.kind {
 	case .Key_Press:   return key_event(v, e)
 	case .Key_Release:
+		v.hover_ctrl = .Ctrl in e.mods && e.key != .Ctrl
 		if !typed(v) { return .Ignored }
 		// (the kitty keyboard protocol reports a key let go, when the program asked: its encoder says nothing else)
 		if v.source.encode_key != nil && !modifier_key(e.key) {
@@ -73,7 +74,9 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 			mouse_send(v, .Press, mouse_button_of(e.button), e.pos, e.mods, true)
 			if v.press == .None { v.press, v.press_button, v.press_pos = .Program, e.button, e.pos }
 		case e.button == .Left && .Ctrl in e.mods && link_under(v, e.pos) != 0:
-			v.link_uri = v.source.link_at != nil ? v.source.link_at(v.source.data, cell_at(v, e.pos), context.temp_allocator) : ""
+			c := cell_at(v, e.pos)
+			v.link_uri = v.source.link_at != nil ? v.source.link_at(v.source.data, c, context.temp_allocator) : ""
+			if v.link_uri == "" { v.link_uri = plain_link_at(v, c, context.temp_allocator) }
 			if v.link_uri != "" { return .Open_Link }
 		case e.button == .Left && v.press == .None:
 			cell := cell_at(v, e.pos)
@@ -121,7 +124,7 @@ modifier_key :: proc(k: platform.Key) -> bool { return k == .Shift || k == .Ctrl
 @(private)
 key_event :: proc(v: ^View, e: platform.Event) -> Outcome {
 	v.last_key, v.last_mods = e.key, e.mods
-	v.hover_ctrl = .Ctrl in e.mods
+	v.hover_ctrl = .Ctrl in e.mods || e.key == .Ctrl
 	// (the zoom keys are never the shell's: the interface routes them to the grid's zone, which has the keyboard)
 	if ui.zoom_key_action(e.key, e.mods) != .None { return .Ignored }
 	switch {
