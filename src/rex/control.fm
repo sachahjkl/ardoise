@@ -49,8 +49,9 @@ Wait :: struct {
 
 Control :: struct {
 	ws:              ^WS,
-	tunnel:          ^Ssh_Tunnel, // owned when connected over ssh:// or bare-host SSH fallback
-	endpoint:        string,      // owned (resolved dialable endpoint for /api/data streams)
+	tunnel:          ^Ssh_Tunnel,  // owned when connected via system `ssh` tunnel
+	ssh_sess:        ^Ssh_Session, // retained ref when connected via built-in std:net/ssh
+	endpoint:        string,       // owned (resolved dialable endpoint for /api/data streams)
 	hooks:           Control_Hooks,
 	lock:            sync.Mutex,
 	next_id:         i64,
@@ -64,32 +65,49 @@ Control :: struct {
 }
 
 // Opens a control connection to the Rex server at `endpoint` (empty: local default socket), completes hello/welcome,
-// and starts the reader thread.
-control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_Hooks, reconnect_token: string = "", autostart: bool = true) -> (c: ^Control, why: string) {
+// and starts the reader thread. `ssh_transport` selects built-in `std:net/ssh` (default) or the system `ssh` command.
+control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_Hooks, reconnect_token: string = "", autostart: bool = true, ssh_transport: Ssh_Transport = .Internal) -> (c: ^Control, why: string) {
 	ws: ^WS
 	wwhy: string
 	tunnel: ^Ssh_Tunnel
+	ssh_sess: ^Ssh_Session
 	dial_ep := endpoint
 
+	open_ssh :: proc(dest, rsock: string, mode: Ssh_Transport) -> (ws: ^WS, tunnel: ^Ssh_Tunnel, sess: ^Ssh_Session, ep: string, why: string) {
+		if mode == .Internal {
+			sess, ws, why = ssh_internal_open(dest, rsock)
+			return ws, nil, sess, "", why
+		}
+		tunnel, why = ssh_tunnel_open(dest, rsock)
+		if tunnel == nil { return nil, nil, nil, "", why }
+		ep = tunnel.local_endpoint
+		ws, why = ws_connect_endpoint(ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
+		return ws, tunnel, nil, ep, why
+	}
+
 	if dest, rsock, is_ssh := parse_ssh_endpoint(endpoint); is_ssh {
-		tunnel, wwhy = ssh_tunnel_open(dest, rsock)
-		if tunnel == nil { return nil, wwhy }
-		dial_ep = tunnel.local_endpoint
-		ws, wwhy = ws_connect_endpoint(dial_ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
+		ws, tunnel, ssh_sess, dial_ep, wwhy = open_ssh(dest, rsock, ssh_transport)
+		if ws == nil {
+			ssh_tunnel_close(tunnel)
+			ssh_session_release(ssh_sess)
+			return nil, wwhy
+		}
 	} else {
 		ws, wwhy = ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL, autostart)
 		if ws == nil && is_bare_host(endpoint) {
-			if t, swhy := ssh_tunnel_open(strings.trim_space(endpoint), DEFAULT_REMOTE_REX_SOCK); t != nil {
-				tunnel = t
-				dial_ep = t.local_endpoint
-				ws, wwhy = ws_connect_endpoint(dial_ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
-			} else if swhy != "" {
-				wwhy = fmt.temp("{}; {}", wwhy, swhy)
+			sws, st, ss, sep, swhy := open_ssh(strings.trim_space(endpoint), DEFAULT_REMOTE_REX_SOCK, ssh_transport)
+			if sws != nil {
+				ws, tunnel, ssh_sess, dial_ep, wwhy = sws, st, ss, sep, ""
+			} else {
+				ssh_tunnel_close(st)
+				ssh_session_release(ss)
+				if swhy != "" { wwhy = fmt.temp("{}; {}", wwhy, swhy) }
 			}
 		}
 	}
 	if ws == nil {
 		ssh_tunnel_close(tunnel)
+		ssh_session_release(ssh_sess)
 		return nil, wwhy
 	}
 
@@ -108,29 +126,34 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 	if !ws_send(ws, .Text, transmute([]u8)hello) {
 		ws_destroy(ws)
 		ssh_tunnel_close(tunnel)
+		ssh_session_release(ssh_sess)
 		return nil, "failed to send Rex hello"
 	}
 	op, data, ok := ws_recv(ws, context.temp_allocator)
 	if !ok || op != .Text {
 		ws_destroy(ws)
 		ssh_tunnel_close(tunnel)
+		ssh_session_release(ssh_sess)
 		return nil, "Rex server did not answer hello"
 	}
 	v, err := json.parse(data, allocator = context.temp_allocator)
 	if err.kind != .None {
 		ws_destroy(ws)
 		ssh_tunnel_close(tunnel)
+		ssh_session_release(ssh_sess)
 		return nil, "Rex welcome is not JSON"
 	}
 	if jstr(v, "type") != "welcome" || jstr(v, "protocol") != CONTROL_SUBPROTOCOL {
 		ws_destroy(ws)
 		ssh_tunnel_close(tunnel)
+		ssh_session_release(ssh_sess)
 		return nil, "unexpected Rex welcome protocol"
 	}
 	heap := os.heap_allocator()
 	c, _ = memory.new(Control, heap)
 	c.ws = ws
 	c.tunnel = tunnel
+	c.ssh_sess = ssh_sess
 	c.endpoint, _ = strings.clone(dial_ep, heap)
 	c.hooks = hooks
 	c.pending = collections.map_make(string, Pending, 16, heap)
@@ -159,6 +182,7 @@ control_destroy :: proc(c: ^Control) {
 	}
 	ws_destroy(c.ws)
 	ssh_tunnel_close(c.tunnel)
+	ssh_session_release(c.ssh_sess)
 	heap := os.heap_allocator()
 	for entry in c.pending.entries {
 		if entry.state != .Occupied { continue }

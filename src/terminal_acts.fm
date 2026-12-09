@@ -284,10 +284,11 @@ host_add_set_error :: proc(app: ^App, msg: string) {
 	app.host_add_error = msg != "" ? fmt_heap("{}", msg) : ""
 }
 
-// "Add a computer": clean two-field dialog (required Host + optional Name), with inline validation.
+// "Add a computer": Host (required), Name (optional), and per-host SSH client selector, with inline validation.
 host_add_ask :: proc(app: ^App) {
 	ui.line_edit_set(&app.host_addr_field, "")
 	ui.line_edit_set(&app.host_name_field, "")
+	app.host_ssh_mode = .Default
 	host_add_set_error(app, "")
 	app.host_add_focus = true
 	ui.view_open(&app.views, HOST_ADD_VIEW, app)
@@ -295,7 +296,7 @@ host_add_ask :: proc(app: ^App) {
 
 @(private = "file")
 host_add_submit :: proc(app: ^App, v: ^ui.View) {
-	ok, err := host_add(app, ui.line_edit_string(&app.host_addr_field), ui.line_edit_string(&app.host_name_field))
+	ok, err := host_add(app, ui.line_edit_string(&app.host_addr_field), ui.line_edit_string(&app.host_name_field), app.host_ssh_mode)
 	if !ok {
 		host_add_set_error(app, err)
 		return
@@ -332,6 +333,26 @@ host_add_view :: proc(v: ^ui.View, app: ^App) {
 		if name_res.changed { host_add_set_error(app, "") }
 		if name_res.committed { submit = true }
 		if name_res.cancelled { cancel = true }
+
+		ui.space(ui.SPACE_3)
+		ui.next({width = ui.fill()})
+		ui.label(fmt.temp("{}###host_ssh_label", i18n.tr("SSH client")))
+		ui.space(ui.SPACE_1)
+		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.1))})
+		if ui.row(.Center) {
+			modes := [3]struct{ mode: Ssh_Mode, label: string, id: string }{
+				{.Default,  i18n.tr("Default"),  "###host_ssh_default"},
+				{.Internal, i18n.tr("Built-in"), "###host_ssh_internal"},
+				{.System,   i18n.tr("System"),   "###host_ssh_system"},
+			}
+			for m, i in modes {
+				if i > 0 { ui.space(ui.SPACE_1) }
+				sel := app.host_ssh_mode == m.mode
+				if ui.button(m.id, m.label, o = {face = sel ? ui.Button_Face.Toggled : ui.Button_Face.Ghost, width = ui.fill(), selected = sel}).clicked {
+					app.host_ssh_mode = m.mode
+				}
+			}
+		}
 
 		if app.host_add_error != "" {
 			ui.space(ui.SPACE_2)

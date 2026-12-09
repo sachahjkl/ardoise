@@ -316,6 +316,18 @@ fr Les ordinateurs et leurs sessions
 en The side panel: this computer and each other one, with its sessions.
 fr Le panneau latéral : cet ordinateur et chacun des autres, avec ses sessions.
 
+en SSH client
+fr Client SSH
+
+en Use Ardoise's built-in SSH client (no subprocess or local port) or the system ssh command.
+fr Utilise le client SSH intégré d'Ardoise (sans sous-processus ni port local) ou la commande ssh du système.
+
+en Built-in
+fr Intégré
+
+en System
+fr Système
+
 en Width
 fr Largeur
 
@@ -333,6 +345,9 @@ fr Général
 
 en Shells
 fr Shells
+
+en SSH
+fr SSH
 
 en Scrolling
 fr Défilement
@@ -367,6 +382,15 @@ fr Refusé
 en New session here
 fr Nouvelle session ici
 
+en SSH: Default
+fr SSH : Par défaut
+
+en SSH: Built-in
+fr SSH : Intégré
+
+en SSH: System
+fr SSH : Système
+
 en Remove this computer…
 fr Retirer cet ordinateur…
 
@@ -390,6 +414,9 @@ fr Nom
 
 en Optional (defaults to host)
 fr Facultatif (utilise l'hôte par défaut)
+
+en Default
+fr Par défaut
 
 en Cancel
 fr Annuler

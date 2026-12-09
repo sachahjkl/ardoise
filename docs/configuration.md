@@ -19,5 +19,6 @@ a neutral light version); `Ardoise` (slate and chalk) and the toolkit's built-in
 | `terminal.shell` | "" | the program of a new pane with its arguments (empty: the account's shell; PowerShell on Windows); the server reads it at its start |
 | `sessions.resume_programs` | "" | the programs that may start again after the server restarts (OSC 7577), one name a line; none by default |
 | `sessions.sidebar` | true | the side panel: this computer and each other one (Rex's host list), with its sessions |
+| `ssh.transport` | internal | use Ardoise's built-in SSH client (`internal`) or the system `ssh` command (`system`) |
 | `window.width` | 1100 | the window's width at its first start |
 | `window.height` | 700 | the window's height at its first start |

@@ -22,10 +22,16 @@ local one.
 - **Endpoints are tried in the list's order** until one answers; the next try starts again at the first. The forms are
   those of `rex -S`:
   - `unix:///path` or a path: a Unix socket (the local end of an `ssh -L` forward). Ardoise's own WebSocket framing.
-  - `ssh://[user@]host[/remote/socket]`: an SSH tunnel (`ssh -N -T -L <local>:<remote> -- <dest>`, defaulting the
-    remote socket to `/run/rex/server.sock`; local Unix socket on Linux, ephemeral `127.0.0.1:<port>` loopback port on
-    Windows), owned by the control connection so every pane's data stream reuses the same tunnel and closing the
-    connection stops the `ssh` process and cleans up.
+  - `ssh://[user@]host[/remote/socket]`: connects over SSH to the remote Rex Unix socket (defaulting to
+    `/run/rex/server.sock`). Two transports are selectable globally via `ssh.transport` and overridable per host in the
+    "Add a computer" dialog and host context menu (`Default`, `Built-in`, `System`, persisted in `hosts.json`):
+    - **Built-in (`internal`, default)**: Ardoise's in-process pure-Formula SSHv2 client (`std:net/ssh`). One
+      reference-counted `Ssh_Session` (single TCP connection) multiplexes the control WebSocket and every pane's data
+      stream directly over `direct-streamlocal@openssh.com` channels — zero `ssh` subprocesses, zero local Unix sockets,
+      and zero ephemeral loopback ports, on both Linux and Windows.
+    - **System (`system`)**: spawns the system `ssh -N -T -L <local>:<remote> -- <dest>` command (local Unix socket on
+      Linux, ephemeral `127.0.0.1:<port>` loopback port on Windows), owned by the control connection so every pane's
+      data stream reuses the same tunnel.
   - `host:port`: `ws://` over TCP, dialed directly with OS hostname resolution (`getaddrinfo` on Linux, `GetAddrInfoW`
     on Windows, IPv4 and IPv6) and Ardoise's WebSocket framing.
   - a name with no port, such as `workhorse` or `studio.tail1234.ts.net`: tries `wss://` on 443 first (for servers

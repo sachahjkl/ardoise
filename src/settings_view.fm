@@ -25,10 +25,11 @@ settings_keys :: proc(app: ^App) {
 // The pages, their order and their icons: each a group of the registry (a name's first segment). The toolkit adds its
 // own: the licence, the installation, What's new, the diagnostics.
 @(private = "file")
-SETTINGS_PAGES := [11]prefs_page.Page_Info{
+SETTINGS_PAGES := [12]prefs_page.Page_Info{
 	{category = "general",    title = i18n.later("General"),          icon = lucide.SETTINGS},
 	{category = "terminal",   title = i18n.later("Shells"),           icon = lucide.TERMINAL},
 	{category = "sessions",   title = i18n.later("Sessions"),         icon = lucide.LAYERS_2},
+	{category = "ssh",        title = i18n.later("SSH"),              icon = lucide.KEY_ROUND},
 	{category = "appearance", title = i18n.later("Appearance"),       icon = lucide.PALETTE},
 	{category = "window",     title = i18n.later("Window"),           icon = lucide.APP_WINDOW},
 	{category = "scrolling",  title = i18n.later("Scrolling"),        icon = lucide.MOUSE},
@@ -74,6 +75,7 @@ settings_reread :: proc(app: ^App) {
 	app.settings = prefs_read(&app.prefs)
 	app.announcer.mode = announce_mode(app)
 	app_title_follow(app)
+	hosts_set_ssh_transport(app.hosts, app.settings.ssh_transport)
 	resume_rules_send(app)
 }
 

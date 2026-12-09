@@ -1,0 +1,215 @@
+#module rex
+
+// In-process SSHv2 transport (`std:net/ssh`) for `ssh://[user@]host[/remote/sock]` endpoints and bare-host SSH
+// fallback. One `Ssh_Session` (owning a single `ssh.Ssh_Client` TCP connection) is held by `Control` and retained by
+// every active pane `Stream`, multiplexing `Control` and every pane stream over `direct-streamlocal@openssh.com`
+// channels with zero `ssh` subprocesses, zero local Unix sockets, and zero ephemeral loopback ports.
+
+fmt :: #import "std:format"
+#import "std:memory"
+ssh :: #import "std:net/ssh"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+strconv :: #import "std:text/strconv"
+
+Ssh_Transport :: enum u8 {
+	Internal = 0, // Built-in pure-Formula SSHv2 client (std:net/ssh)
+	System   = 1, // External system `ssh` command tunnel
+}
+
+// Reference-counted handle to an authenticated `ssh.Ssh_Client` and its target Rex Unix socket path.
+// Stays alive until `Control` and every multiplexed `Stream` channel opened on it have been destroyed.
+Ssh_Session :: struct {
+	client:      ^ssh.Ssh_Client,
+	remote_sock: string,        // owned
+	mu:          sync.Mutex,
+	refs:        int,
+}
+
+ssh_session_retain :: proc(s: ^Ssh_Session) -> ^Ssh_Session {
+	if s == nil { return nil }
+	sync.mutex_lock(&s.mu)
+	if s.refs <= 0 {
+		sync.mutex_unlock(&s.mu)
+		return nil
+	}
+	s.refs += 1
+	sync.mutex_unlock(&s.mu)
+	return s
+}
+
+ssh_session_release :: proc(s: ^Ssh_Session) {
+	if s == nil { return }
+	sync.mutex_lock(&s.mu)
+	s.refs -= 1
+	drop := s.refs == 0
+	sync.mutex_unlock(&s.mu)
+	if drop {
+		ssh.ssh_close(s.client)
+		heap := os.heap_allocator()
+		memory.free(s.remote_sock, heap)
+		memory.free(s, heap)
+	}
+}
+
+@(private = "file")
+Ssh_Channel_Transport :: struct {
+	base: Transport,
+	sess: ^Ssh_Session,
+	ch:   ^ssh.Ssh_Channel,
+}
+
+@(private = "file")
+ssh_tr_read :: proc(t: ^Transport, buf: []u8) -> (int, bool) {
+	st := (^Ssh_Channel_Transport)(t)
+	if st == nil || st.ch == nil { return 0, false }
+	n, err := ssh.ssh_channel_read(st.ch, buf)
+	if err != .None || n <= 0 { return 0, false }
+	return n, true
+}
+
+@(private = "file")
+ssh_tr_write :: proc(t: ^Transport, data: []u8) -> bool {
+	st := (^Ssh_Channel_Transport)(t)
+	if st == nil || st.ch == nil { return false }
+	return ssh.ssh_channel_write(st.ch, data) == .None
+}
+
+// Wakes any blocked `ssh_channel_read` without freeing `ch` (the reader thread is joined before `ssh_tr_free` runs).
+@(private = "file")
+ssh_tr_close :: proc(t: ^Transport) {
+	st := (^Ssh_Channel_Transport)(t)
+	if st == nil || st.ch == nil { return }
+	ssh.ssh_channel_send_eof(st.ch)
+	sync.mutex_lock(&st.ch.mu)
+	st.ch.close_received = true
+	sync.cond_broadcast(&st.ch.cv)
+	sync.mutex_unlock(&st.ch.mu)
+}
+
+@(private = "file")
+ssh_tr_free :: proc(t: ^Transport) {
+	st := (^Ssh_Channel_Transport)(t)
+	if st == nil { return }
+	if st.ch != nil {
+		ssh.ssh_channel_close(st.ch)
+		st.ch = nil
+	}
+	ssh_session_release(st.sess)
+	memory.free(st, os.heap_allocator())
+}
+
+// Parses `[user@]host[:port]` (including `[::1]:port`) into user, host, and port (0 = default / ~/.ssh/config).
+@(private)
+parse_ssh_dest :: proc(dest: string) -> (user, host: string, port: u16) {
+	s := strings.trim_space(dest)
+	if at := strings.last_index_byte(s, '@'); at >= 0 {
+		user = s[:at]
+		s = s[at + 1:]
+	}
+	if strings.has_prefix(s, "[") {
+		if close := strings.index_byte(s, ']'); close > 1 {
+			host = s[1:close]
+			after := s[close + 1:]
+			if len(after) > 1 && after[0] == ':' {
+				if p, ok := strconv.parse_int(after[1:], 10); ok && p > 0 && p <= 65535 {
+					port = u16(p)
+				}
+			}
+			return
+		}
+	}
+	if colon := strings.last_index_byte(s, ':'); colon > 0 && strings.index_byte(s[:colon], ':') < 0 {
+		if p, ok := strconv.parse_int(s[colon + 1:], 10); ok && p > 0 && p <= 65535 {
+			host = s[:colon]
+			port = u16(p)
+			return
+		}
+	}
+	host = s
+	return
+}
+
+@(private = "file")
+ssh_error_text :: proc(err: ssh.Error) -> string {
+	switch err {
+	case .None:                  return ""
+	case .Invalid_Argument:      return "invalid ssh destination"
+	case .Buffer_Too_Small:      return "SSH buffer too small"
+	case .Truncated:             return "truncated SSH packet"
+	case .Malformed_Packet:      return "malformed SSH packet"
+	case .Authentication_Failed: return "SSH packet authentication failed"
+	case .Unsupported_Algorithm: return "unsupported SSH algorithm"
+	case .Protocol_Error:        return "SSH protocol error"
+	case .Host_Key_Mismatch:     return "host key mismatch"
+	case .Host_Key_Unknown:      return "unknown host key"
+	case .Dns_Failed:            return "host not found"
+	case .Connect_Failed:        return "connection failed"
+	case .Io_Error:              return "network I/O error"
+	case .Timed_Out:             return "connection timed out"
+	case .Closed:                return "connection closed"
+	case .Auth_Denied:           return "SSH authentication denied"
+	case .Channel_Open_Failed:   return "failed to open remote Rex socket"
+	case .Key_Parse_Failed:      return "failed to parse SSH key"
+	case .Key_Encrypted:         return "SSH key requires passphrase (use ssh-agent)"
+	case .Agent_Unavailable:     return "SSH agent unavailable"
+	case .Out_Of_Memory:         return "out of memory"
+	case .Unsupported:           return "unsupported SSH feature"
+	}
+	return "SSH error"
+}
+
+// Opens a new WebSocket over a multiplexed `direct-streamlocal@openssh.com` channel on an existing `Ssh_Session`.
+@(private)
+ssh_session_open_ws :: proc(sess: ^Ssh_Session, path, subprotocol: string) -> (ws: ^WS, why: string) {
+	if ssh_session_retain(sess) == nil { return nil, "SSH session closed" }
+	ch, err := ssh.ssh_open_streamlocal(sess.client, sess.remote_sock)
+	if err != .None || ch == nil {
+		ssh_session_release(sess)
+		return nil, fmt.temp("ssh streamlocal {}: {}", sess.remote_sock, ssh_error_text(err))
+	}
+	heap := os.heap_allocator()
+	tr, _ := memory.new(Ssh_Channel_Transport, heap)
+	tr.base = Transport{
+		read  = ssh_tr_read,
+		write = ssh_tr_write,
+		close = ssh_tr_close,
+		free  = ssh_tr_free,
+	}
+	tr.sess = sess
+	tr.ch = ch
+	return ws_open(&tr.base, "rex", path, subprotocol)
+}
+
+// Dials `dest` with the built-in `std:net/ssh` client and opens the initial control WebSocket to `remote_sock`.
+@(private)
+ssh_internal_open :: proc(dest, remote_sock: string) -> (sess: ^Ssh_Session, ws: ^WS, why: string) {
+	user, host, port := parse_ssh_dest(dest)
+	if host == "" { return nil, nil, "empty ssh destination" }
+	rsock := remote_sock != "" ? remote_sock : DEFAULT_REMOTE_REX_SOCK
+	heap := os.heap_allocator()
+	client, err := ssh.ssh_connect({
+		host            = host,
+		port            = port,
+		user            = user,
+		use_ssh_config  = true,
+		host_key_policy = .Trust_On_First_Use,
+		timeout         = 8 * time.Second,
+	}, heap)
+	if err != .None || client == nil {
+		return nil, nil, fmt.temp("ssh to {}: {}", dest, ssh_error_text(err))
+	}
+	sess, _ = memory.new(Ssh_Session, heap)
+	sess.client = client
+	sess.remote_sock, _ = strings.clone(rsock, heap)
+	sess.refs = 1
+
+	ws, why = ssh_session_open_ws(sess, CONTROL_PATH, CONTROL_SUBPROTOCOL)
+	if ws == nil {
+		ssh_session_release(sess)
+		return nil, nil, why
+	}
+	return sess, ws, ""
+}

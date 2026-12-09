@@ -85,3 +85,26 @@ ssh_endpoints_and_bare_hosts_parse_cleanly :: proc(t: ^testing.T) {
 	testing.expect(t, !is_bare_host("/run/rex/server.sock"))
 	testing.expect(t, !is_bare_host("::1"))
 }
+
+@(test)
+ssh_dest_parses_user_host_and_port :: proc(t: ^testing.T) {
+	u1, h1, p1 := parse_ssh_dest("workhorse")
+	testing.expect_value(t, u1, "")
+	testing.expect_value(t, h1, "workhorse")
+	testing.expect_value(t, p1, u16(0))
+
+	u2, h2, p2 := parse_ssh_dest("sacha@workhorse")
+	testing.expect_value(t, u2, "sacha")
+	testing.expect_value(t, h2, "workhorse")
+	testing.expect_value(t, p2, u16(0))
+
+	u3, h3, p3 := parse_ssh_dest("sacha@workhorse:2222")
+	testing.expect_value(t, u3, "sacha")
+	testing.expect_value(t, h3, "workhorse")
+	testing.expect_value(t, p3, u16(2222))
+
+	u4, h4, p4 := parse_ssh_dest("sacha@[::1]:2200")
+	testing.expect_value(t, u4, "sacha")
+	testing.expect_value(t, h4, "::1")
+	testing.expect_value(t, p4, u16(2200))
+}

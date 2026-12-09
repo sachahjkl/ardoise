@@ -334,7 +334,9 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 			pane_unhold(pv)
 		},
 	}
-	st, why := rex.stream_open(conn_endpoint(c), ticket, hooks)
+	ep, ssh_sess := conn_stream_target(c)
+	defer rex.ssh_session_release(ssh_sess)
+	st, why := rex.stream_open(ep, ticket, hooks, ssh_sess)
 	if st == nil {
 		_ = why
 		pane_unhold(pv)   // release the reader hold since stream never started

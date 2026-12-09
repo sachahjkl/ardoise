@@ -256,6 +256,10 @@ host_menu_build :: proc(app: ^App, em: f32) {
 		if ui.menu_item(i18n.tr("New session here"), "", disabled = !ready, icon = lucide.FOLDER_PLUS).clicked { host_new_session(app, h) }
 		if h != nil && h != app.hosts.local {
 			ui.menu_separator()
+			if ui.menu_item(i18n.tr("SSH: Default"), "", checked = h.ssh_mode == .Default).clicked { host_set_ssh_mode(app, h, .Default) }
+			if ui.menu_item(i18n.tr("SSH: Built-in"), "", checked = h.ssh_mode == .Internal).clicked { host_set_ssh_mode(app, h, .Internal) }
+			if ui.menu_item(i18n.tr("SSH: System"), "", checked = h.ssh_mode == .System).clicked { host_set_ssh_mode(app, h, .System) }
+			ui.menu_separator()
 			if ui.menu_item(i18n.tr("Remove this computer…"), "", icon = lucide.TRASH_2).clicked { host_remove_ask(app, h) }
 		}
 	}

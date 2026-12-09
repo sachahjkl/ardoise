@@ -1,8 +1,10 @@
 #module ardoise
 
 fmt :: #import "std:format"
+#import "std:os"
 #import "std:strings"
 #import "std:testing"
+rex :: #import "rex"
 
 // Every preference of ardoise's own has its line in docs/configuration.md.
 @(test)
@@ -20,5 +22,38 @@ every_action_is_defined :: proc(t: ^testing.T) {
 	actions_init()
 	for a in Action {
 		testing.expectf(t, ACTIONS[a].id != "", "ACTIONS[{}] has no id", int(a))
+	}
+}
+
+@(test)
+ssh_mode_resolution_and_hosts_json_persistence :: proc(t: ^testing.T) {
+	testing.expect_value(t, ssh_transport_resolve(.Internal, .Default), rex.Ssh_Transport.Internal)
+	testing.expect_value(t, ssh_transport_resolve(.System, .Default), rex.Ssh_Transport.System)
+	testing.expect_value(t, ssh_transport_resolve(.Internal, .System), rex.Ssh_Transport.System)
+	testing.expect_value(t, ssh_transport_resolve(.System, .Internal), rex.Ssh_Transport.Internal)
+	testing.expect_value(t, ssh_mode_parse("internal"), Ssh_Mode.Internal)
+	testing.expect_value(t, ssh_mode_parse("system"), Ssh_Mode.System)
+	testing.expect_value(t, ssh_mode_parse("default"), Ssh_Mode.Default)
+	testing.expect_value(t, ssh_mode_parse("unknown"), Ssh_Mode.Default)
+	testing.expect_value(t, ssh_mode_name(.Internal), "internal")
+	testing.expect_value(t, ssh_mode_name(.System), "system")
+
+	tmp := fmt.temp("/tmp/ardoise-hosts-ssh-test.json")
+	defer _ = os.remove(tmp)
+	payload := `{"hosts":[{"id":"local:workhorse","label":"workhorse","endpoints":["ssh://workhorse"]}],"ssh_modes":{"workhorse":"system"}}`
+	_ = os.write_entire_file(tmp, transmute([]u8)payload)
+
+	hs := hosts_make(nil, tmp)
+	defer hosts_free(hs)
+	hosts_load_saved(hs)
+	shown := hosts_shown(hs)
+	testing.expect_value(t, len(shown), 2)
+	if len(shown) == 2 {
+		testing.expect_value(t, shown[1].label, "workhorse")
+		testing.expect_value(t, shown[1].ssh_mode, Ssh_Mode.System)
+		testing.expect(t, shown[1].conn != nil)
+		if shown[1].conn != nil {
+			testing.expect_value(t, shown[1].conn.ssh_transport.load(.Acquire), rex.Ssh_Transport.System)
+		}
 	}
 }

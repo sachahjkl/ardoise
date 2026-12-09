@@ -55,10 +55,17 @@ decode_ticket :: proc(b64url: string) -> (out: [16]u8, ok: bool) {
 }
 
 // Opens a rex.data.terminal.v1 stream using a one-time base64url ticket from data.connect / session.bootstrap.
-stream_open :: proc(endpoint, ticket_b64: string, hooks: Stream_Hooks) -> (st: ^Stream, why: string) {
+// When `ssh_sess` is non-nil, multiplexes the stream over a new `direct-streamlocal@openssh.com` channel on that session.
+stream_open :: proc(endpoint, ticket_b64: string, hooks: Stream_Hooks, ssh_sess: ^Ssh_Session = nil) -> (st: ^Stream, why: string) {
 	ticket, tok_ok := decode_ticket(ticket_b64)
 	if !tok_ok { return nil, "malformed Rex data ticket" }
-	ws, wwhy := ws_connect_endpoint(endpoint, DATA_PATH, DATA_SUBPROTOCOL)
+	ws: ^WS
+	wwhy: string
+	if ssh_sess != nil {
+		ws, wwhy = ssh_session_open_ws(ssh_sess, DATA_PATH, DATA_SUBPROTOCOL)
+	} else {
+		ws, wwhy = ws_connect_endpoint(endpoint, DATA_PATH, DATA_SUBPROTOCOL)
+	}
 	if ws == nil { return nil, wwhy }
 
 	hello: [17]u8

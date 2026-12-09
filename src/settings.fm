@@ -14,6 +14,7 @@ i18n :: #import "trame:i18n"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
+rex :: #import "rex"
 
 TERM_SIZE_PREF     :: "terminal.font_size"
 LINE_HEIGHT_PREF   :: "terminal.line_height"
@@ -26,6 +27,7 @@ SHELL_PREF         :: "terminal.shell"
 RESUME_PREF        :: "sessions.resume_programs"
 SIDEBAR_PREF       :: "sessions.sidebar"
 CLIPBOARD_PREF     :: "terminal.clipboard_write"
+SSH_TRANSPORT_PREF :: "ssh.transport"
 
 @(private = "file")
 standard_defaults :: proc() -> prefs_page.Standard_Defaults {
@@ -35,7 +37,7 @@ standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 }
 
 // Registered in English before the language is known: the settings page translates them where it shows them.
-PREF_DEFS := [13]config.Def{
+PREF_DEFS := [14]config.Def{
 	{name = TERM_SIZE_PREF, title = i18n.later("Text size of the shells"), description = i18n.later("The size of the shells' text, in points. Ctrl and the wheel, or Ctrl+= and Ctrl+-, zoom a pane alone."), kind = .Float, default = {f = 14}, min = 6, max = 48, bounded = true, tags = {"font", "zoom", "size", "points"}},
 	{name = LINE_HEIGHT_PREF, title = i18n.later("Line height"), description = i18n.later("The height of a row of the shells, times the face's own."), kind = .Float, default = {f = 1.0}, min = 0.8, max = 2, bounded = true, tags = {"spacing", "leading", "rows"}},
 	{name = SCROLLBACK_PREF, title = i18n.later("History"), description = i18n.later("The lines a pane keeps above its screen. The server keeps them, and a window that attaches gets them all."), kind = .Int, default = {i = 10000}, min = 100, max = 1000000, bounded = true, tags = {"scrollback", "history", "lines", "buffer"}},
@@ -47,6 +49,7 @@ PREF_DEFS := [13]config.Def{
 	{name = SHELL_PREF, title = i18n.later("Shell"), description = i18n.later("The program of a new pane, with its arguments (empty: your account's shell; PowerShell on Windows)."), kind = .String, default = {s = ""}, tags = {"shell", "bash", "zsh", "fish", "powershell", "command"}},
 	{name = RESUME_PREF, title = i18n.later("Programs that come back"), description = i18n.later("The programs that may start again by themselves after the server restarts, one name a line (OSC 7577). None by default."), kind = .String, default = {s = ""}, tags = {"resume", "restore", "osc 7577", "restart", "trust"}},
 	{name = SIDEBAR_PREF, title = i18n.later("Computers and their sessions"), description = i18n.later("The side panel: this computer and each other one, with its sessions."), kind = .Bool, default = {b = true}, tags = {"sidebar", "hosts", "computers", "remote", "servers", "sessions"}},
+	{name = SSH_TRANSPORT_PREF, title = i18n.later("SSH client"), description = i18n.later("Use Ardoise's built-in SSH client (no subprocess or local port) or the system ssh command."), kind = .String, default = {s = "internal"}, choices = {"internal", "system"}, choice_labels = {i18n.later("Built-in"), i18n.later("System")}, tags = {"ssh", "remote", "tunnel", "transport", "network"}},
 	{name = "window.width", title = i18n.later("Width"), description = i18n.later("The window's width at its first start, in logical pixels."), kind = .Int, default = {i = 1100}, min = 320, max = 6000, bounded = true, value_kind = .Length, unit = .Pixel, tags = {"size", "window"}},
 	{name = "window.height", title = i18n.later("Height"), description = i18n.later("The window's height at its first start, in logical pixels."), kind = .Int, default = {i = 700}, min = 240, max = 6000, bounded = true, value_kind = .Length, unit = .Pixel, tags = {"size", "window"}},
 }
@@ -63,8 +66,9 @@ Settings :: struct {
 	clipboard:    bool,
 	shell:        string,                    // owned
 	resume:       collections.Array(string), // owned
-	sidebar:      bool,
-	look:         prefs_page.Appearance,
+	sidebar:       bool,
+	ssh_transport: rex.Ssh_Transport,
+	look:          prefs_page.Appearance,
 	size:         [2]int,
 	system_title: bool,
 	messages:     ui.Announce_Mode,
@@ -135,6 +139,7 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 	s.shell, _ = strings.clone(config.string_of(p, SHELL_PREF), allocator)
 	s.resume = lines_of(config.string_of(p, RESUME_PREF), allocator)
 	s.sidebar = config.bool_of(p, SIDEBAR_PREF)
+	s.ssh_transport = config.string_of(p, SSH_TRANSPORT_PREF) == "system" ? .System : .Internal
 	s.look = prefs_page.appearance_read(p, allocator)
 	s.system_title = config.bool_of(p, prefs_page.SYSTEM_TITLE_PREF)
 	s.size = {int(config.int_of(p, "window.width")), int(config.int_of(p, "window.height"))}

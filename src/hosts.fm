@@ -18,6 +18,39 @@ ascii :: #import "std:text/ascii"
 i18n :: #import "trame:i18n"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
+rex :: #import "rex"
+
+Ssh_Mode :: enum u8 {
+	Default  = 0, // Follow the global `ssh.transport` preference
+	Internal = 1, // Built-in pure-Formula SSHv2 client
+	System   = 2, // System `ssh` command tunnel
+}
+
+ssh_mode_name :: proc(m: Ssh_Mode) -> string {
+	switch m {
+	case .Default:  return "default"
+	case .Internal: return "internal"
+	case .System:   return "system"
+	}
+	return "default"
+}
+
+ssh_mode_parse :: proc(s: string) -> Ssh_Mode {
+	switch strings.trim_space(s) {
+	case "internal": return .Internal
+	case "system":   return .System
+	}
+	return .Default
+}
+
+ssh_transport_resolve :: proc(global: rex.Ssh_Transport, mode: Ssh_Mode) -> rex.Ssh_Transport {
+	switch mode {
+	case .Default:  return global
+	case .Internal: return .Internal
+	case .System:   return .System
+	}
+	return global
+}
 
 Host_Entry :: struct {
 	id:        string,   // owned (Rex host id, or "local:<label>")
@@ -32,6 +65,7 @@ Host :: struct {
 	endpoints:    []string,   // owned
 	from_rex:     bool,       // listed by the local Rex server
 	from_saved:   bool,       // saved in Ardoise's hosts.json
+	ssh_mode:     Ssh_Mode,   // per-host SSH transport override (.Default follows global `ssh.transport`)
 	conn:         ^Conn,
 	// the interface's side
 	model:        ^Model,     // this host's latest model (model_take)
@@ -45,8 +79,10 @@ Hosts :: struct {
 	gone:       collections.Array(^Host),  // dropped by the list, for the interface to let go
 	rex_list:   collections.Array(Host_Entry), // hosts reported by local Rex server
 	saved_list: collections.Array(Host_Entry), // hosts saved locally in hosts.json
-	saved_path: string,                    // path to hosts.json (owned; "": do not touch disk)
-	hash:       string,                    // of the Rex list last applied (owned)
+	saved_path:    string,                    // path to hosts.json (owned; "": do not touch disk)
+	ssh_transport: rex.Ssh_Transport,         // global SSH transport preference
+	ssh_modes:     collections.Map(string, Ssh_Mode), // lowercase label -> non-Default per-host override (keys owned)
+	hash:          string,                    // of the Rex list last applied (owned)
 	local_id:   string,                    // this computer's host_id (owned)
 	wake:       proc(user: rawptr),        // window wake hook copied onto every remote Conn
 	wake_user:  rawptr,
@@ -69,6 +105,7 @@ hosts_make :: proc(local: ^Conn, saved_path: string = "") -> ^Hosts {
 	hs.gone = collections.array_make(^Host, 0, heap)
 	hs.rex_list = collections.array_make(Host_Entry, 0, heap)
 	hs.saved_list = collections.array_make(Host_Entry, 0, heap)
+	hs.ssh_modes = collections.map_make(string, Ssh_Mode, 8, heap)
 	if saved_path != "" { hs.saved_path, _ = strings.clone(saved_path, heap) }
 	h, _ := memory.new(Host, heap)
 	h.label, _ = strings.clone(i18n.tr("This computer"), heap)
@@ -98,45 +135,117 @@ hosts_set_wake :: proc(hs: ^Hosts, wake: proc(user: rawptr), user: rawptr) {
 	sync.mutex_unlock(&hs.lock)
 }
 
-// Loads saved remote computers from `hs.saved_path` (called once at startup before the window is shown).
+@(private = "file")
+hosts_mode_key :: proc(label: string, allocator: Allocator = context.temp_allocator) -> string {
+	res, _ := strings.to_lower(strings.trim_space(label), allocator)
+	return res
+}
+
+@(private = "file")
+hosts_ssh_mode_locked :: proc(hs: ^Hosts, label: string) -> Ssh_Mode {
+	if m, ok := collections.get(&hs.ssh_modes, hosts_mode_key(label)); ok { return m }
+	return .Default
+}
+
+@(private = "file")
+hosts_set_mode_locked :: proc(hs: ^Hosts, label: string, mode: Ssh_Mode) {
+	heap := os.heap_allocator()
+	key := hosts_mode_key(label)
+	if key == "" { return }
+	if mode == .Default {
+		if old_k, _, existed := collections.remove_kv(&hs.ssh_modes, key); existed {
+			memory.free(old_k, heap)
+		}
+		return
+	}
+	if collections.has(&hs.ssh_modes, key) {
+		_ = collections.set(&hs.ssh_modes, key, mode)
+	} else {
+		k_copy, _ := strings.clone(key, heap)
+		_ = collections.set(&hs.ssh_modes, k_copy, mode)
+	}
+}
+
+// Updates the global SSH transport preference and reconnects any remote host whose effective transport changed.
+hosts_set_ssh_transport :: proc(hs: ^Hosts, transport: rex.Ssh_Transport) {
+	if hs == nil { return }
+	sync.mutex_lock(&hs.lock)
+	hs.ssh_transport = transport
+	for h in collections.to_slice(&hs.list)[1:] {
+		conn_set_ssh_transport(h.conn, ssh_transport_resolve(transport, h.ssh_mode))
+	}
+	sync.mutex_unlock(&hs.lock)
+}
+
+// Sets a per-host SSH transport override, persists it to `hosts.json`, and reconnects the host if needed.
+host_set_ssh_mode :: proc(app: ^App, h: ^Host, mode: Ssh_Mode) {
+	if app == nil || app.hosts == nil || h == nil || h == app.hosts.local { return }
+	hs := app.hosts
+	sync.mutex_lock(&hs.lock)
+	hosts_set_mode_locked(hs, h.label, mode)
+	h.ssh_mode = mode
+	eff := ssh_transport_resolve(hs.ssh_transport, mode)
+	sync.mutex_unlock(&hs.lock)
+	conn_set_ssh_transport(h.conn, eff)
+	hosts_save_async(app)
+	host_settle(app)
+}
+
+// Loads saved remote computers and per-host SSH overrides from `hs.saved_path` (called once at startup before the window is shown).
 hosts_load_saved :: proc(hs: ^Hosts) {
 	if hs == nil || hs.saved_path == "" { return }
 	data, err := os.read_entire_file(hs.saved_path, context.temp_allocator)
 	if err != .None || len(data) == 0 { return }
 	v, jerr := json.parse(data, allocator = context.temp_allocator)
 	if jerr.kind != .None { return }
-	arr, ok := json.as_array(json_field(v, "hosts"))
-	if !ok { return }
 	heap := os.heap_allocator()
 	sync.mutex_lock(&hs.lock)
 	defer sync.mutex_unlock(&hs.lock)
-	for e in collections.to_slice(&hs.saved_list) { host_entry_free(e) }
-	collections.clear(&hs.saved_list)
-	for hv in arr {
-		label := strings.trim_space(json_text(hv, "label"))
-		if label == "" { continue }
-		eps := collections.array_make(string, 0, context.temp_allocator)
-		if earr, eok := json.as_array(json_field(hv, "endpoints")); eok {
-			for ev in earr {
-				if s, is := ev.(json.String); is && strings.trim_space(s) != "" {
-					_ = collections.append(&eps, strings.trim_space(s))
-				}
+	for entry in hs.ssh_modes.entries {
+		if entry.state != .Occupied { continue }
+		memory.free(entry.key, heap)
+	}
+	collections.clear(&hs.ssh_modes)
+	if modes_obj, mok := json_field(v, "ssh_modes").(json.Object); mok && modes_obj.members != nil {
+		for entry in modes_obj.members.entries {
+			if entry.state != .Occupied { continue }
+			if s, is := entry.value.(json.String); is {
+				hosts_set_mode_locked(hs, entry.key, ssh_mode_parse(s))
 			}
 		}
-		if eps.count == 0 { continue }
-		id := json_text(hv, "id")
-		if id == "" { id = fmt.temp("local:{}", label) }
-		entry := Host_Entry{}
-		entry.id, _ = strings.clone(id, heap)
-		entry.label, _ = strings.clone(label, heap)
-		entry.endpoints, _ = memory.make_slice(string, eps.count, heap)
-		for ep, i in collections.to_slice(&eps) { entry.endpoints[i], _ = strings.clone(ep, heap) }
-		_ = collections.append(&hs.saved_list, entry)
+	}
+	for e in collections.to_slice(&hs.saved_list) { host_entry_free(e) }
+	collections.clear(&hs.saved_list)
+	if arr, ok := json.as_array(json_field(v, "hosts")); ok {
+		for hv in arr {
+			label := strings.trim_space(json_text(hv, "label"))
+			if label == "" { continue }
+			eps := collections.array_make(string, 0, context.temp_allocator)
+			if earr, eok := json.as_array(json_field(hv, "endpoints")); eok {
+				for ev in earr {
+					if s, is := ev.(json.String); is && strings.trim_space(s) != "" {
+						_ = collections.append(&eps, strings.trim_space(s))
+					}
+				}
+			}
+			if eps.count == 0 { continue }
+			id := json_text(hv, "id")
+			if id == "" { id = fmt.temp("local:{}", label) }
+			if mstr := json_text(hv, "ssh_mode"); mstr != "" {
+				hosts_set_mode_locked(hs, label, ssh_mode_parse(mstr))
+			}
+			entry := Host_Entry{}
+			entry.id, _ = strings.clone(id, heap)
+			entry.label, _ = strings.clone(label, heap)
+			entry.endpoints, _ = memory.make_slice(string, eps.count, heap)
+			for ep, i in collections.to_slice(&eps) { entry.endpoints[i], _ = strings.clone(ep, heap) }
+			_ = collections.append(&hs.saved_list, entry)
+		}
 	}
 	hosts_rebuild_locked(hs)
 }
 
-// Serializes `hs.saved_list` to JSON (caller holds `hs.lock`) and writes it asynchronously on `pool`.
+// Serializes `hs.saved_list` and `hs.ssh_modes` to JSON and writes it asynchronously on `pool`.
 @(private = "file")
 hosts_save_async :: proc(app: ^App) {
 	hs := app.hosts
@@ -154,7 +263,19 @@ hosts_save_async :: proc(app: ^App) {
 		}
 		_, _ = strings.builder_write_string(&b, "]}")
 	}
-	_, _ = strings.builder_write_string(&b, "]}\n")
+	_, _ = strings.builder_write_string(&b, "]")
+	if hs.ssh_modes.count > 0 {
+		_, _ = strings.builder_write_string(&b, `,"ssh_modes":{`)
+		first := true
+		for entry in hs.ssh_modes.entries {
+			if entry.state != .Occupied || entry.value == .Default { continue }
+			if !first { _ = strings.builder_write_byte(&b, ',') }
+			first = false
+			_, _ = fmt.write(&b, `{}:{}`, json_quoted(entry.key), json_quoted(ssh_mode_name(entry.value)))
+		}
+		_, _ = strings.builder_write_string(&b, "}")
+	}
+	_, _ = strings.builder_write_string(&b, "}\n")
 	payload := strings.to_string(&b)
 	target, _ := strings.clone(hs.saved_path, heap)
 	sync.mutex_unlock(&hs.lock)
@@ -270,9 +391,13 @@ hosts_rebuild_locked :: proc(hs: ^Hosts) {
 				break
 			}
 		}
+		mode := hosts_ssh_mode_locked(hs, e.label)
+		eff := ssh_transport_resolve(hs.ssh_transport, mode)
 		if old != nil && old.label == e.label && slice.equal(old.endpoints, e.endpoints) {
 			old.from_rex = from_rex
 			old.from_saved = from_saved
+			old.ssh_mode = mode
+			conn_set_ssh_transport(old.conn, eff)
 			_ = collections.append(kept, old)
 			return
 		}
@@ -283,7 +408,8 @@ hosts_rebuild_locked :: proc(hs: ^Hosts) {
 		for ep, i in e.endpoints { h.endpoints[i], _ = strings.clone(ep, heap) }
 		h.from_rex = from_rex
 		h.from_saved = from_saved
-		h.conn = conn_start(h.endpoints, e.label, local = false)
+		h.ssh_mode = mode
+		h.conn = conn_start(h.endpoints, e.label, local = false, ssh_transport = eff)
 		wake := hs.wake
 		wake_user := hs.wake_user
 		if wake == nil && hs.local != nil && hs.local.conn != nil {
@@ -350,6 +476,11 @@ hosts_free :: proc(hs: ^Hosts) {
 	collections.destroy(&hs.gone)
 	collections.destroy(&hs.rex_list)
 	collections.destroy(&hs.saved_list)
+	for entry in hs.ssh_modes.entries {
+		if entry.state != .Occupied { continue }
+		memory.free(entry.key, heap)
+	}
+	collections.destroy(&hs.ssh_modes)
 	memory.free(hs.saved_path, heap)
 	memory.free(hs.hash, heap)
 	memory.free(hs.local_id, heap)
@@ -505,17 +636,23 @@ hosts_local_add :: proc(app: ^App, label: string, endpoints: []string) -> ^Host 
 	return added
 }
 
-// Adds a computer from the two-field dialog (`host_raw`: hostname/IP/URL, `name_raw`: optional label).
+// Adds a computer from the dialog (`host_raw`: hostname/IP/URL, `name_raw`: optional label, `ssh_mode`: per-host SSH override).
 // When the local Rex server is ready, sends `hosts.put` and falls back to local persistence if the server refuses it
 // for non-conflict reasons (e.g. read-only system server). When no local server is running (e.g. Windows), saves and
 // connects immediately via Ardoise's local host list.
-host_add :: proc(app: ^App, host_raw, name_raw: string) -> (ok: bool, err: string) {
+host_add :: proc(app: ^App, host_raw, name_raw: string, ssh_mode: Ssh_Mode = .Default) -> (ok: bool, err: string) {
 	label, endpoints, perr := host_parse_input(host_raw, name_raw, context.temp_allocator)
 	if perr != "" { return false, perr }
 	for h in hosts_shown(app.hosts) {
 		if h != app.hosts.local && ascii.equal_fold(h.label, label) {
 			return false, i18n.tr("A computer with this name already exists")
 		}
+	}
+	if ssh_mode != .Default {
+		sync.mutex_lock(&app.hosts.lock)
+		hosts_set_mode_locked(app.hosts, label, ssh_mode)
+		sync.mutex_unlock(&app.hosts.lock)
+		hosts_save_async(app)
 	}
 	local := app.hosts.local.conn
 	if local != nil && local.state.load(.Acquire) == .Ready {
@@ -579,9 +716,11 @@ host_remove :: proc(app: ^App, h: ^Host) {
 			if ec != "" { refused_post((^App)(user), em != "" ? em : ec) }
 		}, app)
 	}
+	hs := app.hosts
+	sync.mutex_lock(&hs.lock)
+	had_mode := hosts_ssh_mode_locked(hs, h.label) != .Default
+	if had_mode { hosts_set_mode_locked(hs, h.label, .Default) }
 	if h.from_saved {
-		hs := app.hosts
-		sync.mutex_lock(&hs.lock)
 		for i := hs.saved_list.count - 1; i >= 0; i -= 1 {
 			if ascii.equal_fold(hs.saved_list.data[i].label, h.label) {
 				host_entry_free(hs.saved_list.data[i])
@@ -589,7 +728,9 @@ host_remove :: proc(app: ^App, h: ^Host) {
 			}
 		}
 		hosts_rebuild_locked(hs)
-		sync.mutex_unlock(&hs.lock)
+	}
+	sync.mutex_unlock(&hs.lock)
+	if h.from_saved || had_mode {
 		hosts_save_async(app)
 		host_settle(app)
 	}

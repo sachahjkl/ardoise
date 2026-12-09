@@ -101,6 +101,7 @@ App :: struct {
 	rename_field:     ui.Line_Edit,
 	host_addr_field:  ui.Line_Edit,              // "Add a computer": Host (required)
 	host_name_field:  ui.Line_Edit,              // "Add a computer": Name (optional)
+	host_ssh_mode:    Ssh_Mode,                  // "Add a computer": per-host SSH client override
 	host_add_error:   string,                    // inline validation error inside the dialog (owned)
 	host_add_focus:   bool,                      // focus the Host field on the first frame after opening
 	host_asked:       ^Host,                     // the host whose removal is asked
@@ -204,7 +205,8 @@ app_open :: proc(o: App_Options) -> ^App {
 	host_add_register(app)
 	app.ratios = collections.map_make(u32, f32, 8, heap)
 	app.collapsed_sessions = collections.map_make(u64, bool, 8, heap)
-	// Load locally saved remote computers and wire the window wake hook onto every host's connection.
+	// Apply global SSH transport preference, load locally saved remote computers, and wire the window wake hook.
+	hosts_set_ssh_transport(app.hosts, app.settings.ssh_transport)
 	hosts_load_saved(app.hosts)
 	hosts_set_wake(app.hosts, proc(user: rawptr) {
 		app := (^App)(user)
