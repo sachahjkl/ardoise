@@ -194,7 +194,7 @@ Apache-2.0) and `unicode-ident` ((MIT or Apache-2.0) and Unicode-3.0). Exact ver
 ## Shokado (shader compiler and standard library)
 
 The renderer and application SPIR-V and DXIL blobs (`src/render/shaders/`, `src/ui/shaders/`, `tests/appshaders/shaders/`)
-are compiled from Bento sources by Shokado 0.1.0-alpha (<https://shokado.org>), built from its source release by the flake or
+are compiled from Bento sources by Shokado 0.1.1-alpha (<https://shokado.org>), built from its source release by the flake or
 fetched by `tools/trame fetch_shokado`. The compiler tools run at build time only, while each compiled shader blob links code from
 Shokado's MIT-licensed standard library (`std.sbc`), which is embedded in executables with those blobs. Shokado is MIT licensed:
 
