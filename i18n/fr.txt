@@ -430,6 +430,9 @@ fr Ouvrir
 en Back to the shells
 fr Retour aux shells
 
+en Reset zoom
+fr Réinitialiser le zoom
+
 en No computer connected
 fr Aucun ordinateur connecté
 
@@ -468,4 +471,3 @@ fr Le serveur ne répond pas : nouvel essai (les shells continuent)
 
 en Close the other tabs
 fr Fermer les autres onglets
-Reset zoom = Réinitialiser le zoom
