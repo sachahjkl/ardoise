@@ -731,9 +731,20 @@ brand_icons_and_status_badges_resolve_cleanly :: proc(t: ^testing.T) {
 	testing.expect_value(t, brand_of("nvim"), Brand_Icon.Nvim)
 	testing.expect_value(t, brand_of("ssh"), Brand_Icon.Ssh)
 	testing.expect_value(t, brand_of("formula"), Brand_Icon.Formula)
+	testing.expect_value(t, brand_of("zig"), Brand_Icon.Zig)
+	testing.expect_value(t, brand_of("tailscale"), Brand_Icon.Tailscale)
+	testing.expect_value(t, brand_of("psql"), Brand_Icon.Database)
+	testing.expect_value(t, brand_of("rg"), Brand_Icon.Search)
+	testing.expect_value(t, brand_of("yazi"), Brand_Icon.Files)
+	testing.expect_value(t, brand_of("journalctl"), Brand_Icon.Systemd)
+	testing.expect_value(t, brand_of("/usr/bin/python3.14"), Brand_Icon.Python)
+	testing.expect_value(t, brand_of("qemu-system-x86_64"), Brand_Icon.Qemu)
+	testing.expect_value(t, brand_of("clang-21"), Brand_Icon.C_Cpp)
+	testing.expect_value(t, brand_of("kubectl-ctx"), Brand_Icon.Kube)
 	testing.expect_value(t, brand_of(""), Brand_Icon.None)
 	testing.expect(t, brand_color(.Claude, false).a > 0.9, "claude dark brand color non-zero")
 	testing.expect(t, brand_color(.Pi, true).a > 0.9, "pi light brand color non-zero")
+	testing.expect(t, brand_color(.Tailscale, false).a > 0.9, "tailscale brand color non-zero")
 
 	panes := [2]Pane_M{{id = 1, program = "claude", status = "working", progress = -1}, {id = 2, program = "pi", status = "blocked", progress = -1}}
 	tab := Tab_M{id = 1, active = 1, panes = panes[:]}

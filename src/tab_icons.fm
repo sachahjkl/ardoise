@@ -5,26 +5,66 @@
 // or texture uploads. Status badges are separated from program icons so an active status never hides which tool runs.
 
 #import "std:math"
+#import "std:strings"
 #import "trame:draw"
 #import "trame:ui"
 
 Brand_Icon :: enum u8 {
 	None,
+	// AI & coding agents
 	Claude,
 	Pi,
 	OpenCode,
 	Codex,
 	Gemini,
+	Aider,
+	Ollama,
+	// Editors & pagers
 	Nvim,
 	Helix,
-	Ssh,
-	Git,
-	Nix,
-	Cargo,
+	Emacs,
+	Editor,
+	Pager,
+	// Languages & runtimes
 	Formula,
+	Rust,
+	Zig,
+	Go,
 	Python,
+	Node,
+	Bun,
+	Deno,
+	C_Cpp,
+	Lua,
+	Ruby,
+	Java,
+	Odin,
+	// Nix, containers & VMs
+	Nix,
 	Docker,
+	Kube,
+	Qemu,
+	// Version control & forges
+	Git,
+	Jj,
+	Github,
+	// Remote, network & HTTP
+	Ssh,
+	Tailscale,
+	Http,
+	Net,
+	// Data & databases
+	Database,
+	Json,
+	// Search, files & archives
+	Search,
+	Files,
+	Archive,
+	// Monitoring, system, security & media
 	Monitor,
+	Systemd,
+	Crypto,
+	Media,
 }
 
 Tab_Status :: enum u8 {
@@ -36,22 +76,109 @@ Tab_Status :: enum u8 {
 }
 
 brand_of :: proc(program: string) -> Brand_Icon {
-	switch program {
-	case "claude":                                 return .Claude
-	case "pi":                                     return .Pi
-	case "opencode":                               return .OpenCode
-	case "codex":                                  return .Codex
-	case "gemini":                                 return .Gemini
-	case "nvim", "vim", "vi":                      return .Nvim
-	case "hx", "helix":                            return .Helix
-	case "ssh", "mosh":                            return .Ssh
-	case "git", "lazygit", "jj", "tig":            return .Git
-	case "nix", "nh", "nixos-rebuild":             return .Nix
-	case "cargo", "rustc":                         return .Cargo
-	case "formula":                                return .Formula
-	case "python", "python3", "uv", "ipython":     return .Python
-	case "docker", "podman", "lazydocker":         return .Docker
-	case "btop", "htop", "top", "atop":            return .Monitor
+	if program == "" { return .None }
+	name := program
+	if slash := strings.last_index_any(name, "/\\"); slash >= 0 { name = name[slash + 1:] }
+	name = strings.trim_suffix(name, ".exe")
+	low, _ := strings.to_lower(name, context.temp_allocator)
+	switch low {
+	// AI & coding agents
+	case "claude", "claude-code":                                                    return .Claude
+	case "pi":                                                                       return .Pi
+	case "opencode":                                                                 return .OpenCode
+	case "codex":                                                                    return .Codex
+	case "gemini", "gemini-cli":                                                     return .Gemini
+	case "aider", "goose", "amp", "copilot", "cursor-agent", "cody", "cline":        return .Aider
+	case "ollama", "llama-cli", "llama-server", "mlx_lm":                            return .Ollama
+
+	// Editors & pagers
+	case "nvim", "vim", "vi", "view", "vimdiff", "gvim":                             return .Nvim
+	case "hx", "helix":                                                              return .Helix
+	case "emacs", "emacsclient":                                                     return .Emacs
+	case "nano", "micro", "kak", "kakoune", "zed", "edit", "joe", "vis", "fresh":    return .Editor
+	case "less", "more", "most", "bat", "delta", "glow", "man", "info", "ov":        return .Pager
+
+	// Languages & runtimes
+	case "formula", "formulatool", "ardoisetool", "trame", "plume", "shokado":       return .Formula
+	case "cargo", "rustc", "rustup", "rust-analyzer", "clippy", "bacon", "miri":     return .Rust
+	case "zig", "zls":                                                               return .Zig
+	case "go", "gofmt", "gopls", "golangci-lint", "dlv", "air":                      return .Go
+	case "python", "python3", "python2", "uv", "pip", "pip3", "pytest", "ipython",
+	     "ruff", "mypy", "pyright", "poetry", "pdm", "hatch", "conda", "mamba":      return .Python
+	case "node", "npm", "npx", "pnpm", "yarn", "tsx", "tsc", "ts-node", "vitest",
+	     "jest", "eslint", "prettier", "biome", "vite", "next", "astro", "esbuild":  return .Node
+	case "bun", "bunx":                                                              return .Bun
+	case "deno":                                                                     return .Deno
+	case "gcc", "g++", "clang", "clang++", "cc", "c++", "ld", "lld", "mold", "gdb",
+	     "lldb", "valgrind", "cmake", "ctest", "meson", "ninja", "make", "gmake",
+	     "autoconf", "automake", "objdump", "readelf", "nm", "ar":                   return .C_Cpp
+	case "lua", "luajit", "luarocks", "stylua":                                      return .Lua
+	case "ruby", "irb", "bundle", "bundler", "rails", "rake", "gem", "rspec":        return .Ruby
+	case "java", "javac", "mvn", "gradle", "gradlew", "kotlin", "kotlinc", "scala",
+	     "sbt", "clojure", "lein":                                                   return .Java
+	case "odin", "ols":                                                              return .Odin
+
+	// Nix, containers & VMs
+	case "nix", "nh", "nixos-rebuild", "home-manager", "nixfmt", "alejandra",
+	     "statix", "deadnix", "nil", "nixd", "cachix", "attic", "tack", "devenv":    return .Nix
+	case "docker", "podman", "lazydocker", "nerdctl", "buildah", "skopeo", "compose": return .Docker
+	case "kubectl", "k9s", "helm", "kubectx", "kubens", "kustomize", "minikube",
+	     "kind", "flux", "argocd", "stern", "cilium", "talosctl":                    return .Kube
+	case "qemu", "virsh", "virt-manager", "vagrant", "incus", "lxc", "limactl":      return .Qemu
+
+	// Version control & forges
+	case "git", "lazygit", "tig", "gitui", "diff", "difft", "git-cliff", "gitleaks": return .Git
+	case "jj", "jjui":                                                               return .Jj
+	case "gh", "glab", "tea", "act", "hub", "fj":                                    return .Github
+
+	// Remote, network & HTTP
+	case "ssh", "mosh", "scp", "sftp", "rsync", "autossh", "tmux", "screen", "rex",
+	     "zellij", "et":                                                             return .Ssh
+	case "tailscale", "tailscaled", "wg", "wg-quick":                                return .Tailscale
+	case "curl", "http", "https", "xh", "wget", "aria2c", "grpcurl", "websocat",
+	     "caddy", "nginx", "hurl", "wrk", "oha", "hey", "vegeta":                    return .Http
+	case "ping", "dig", "nslookup", "host", "nmap", "ss", "ip", "tcpdump", "tshark",
+	     "mtr", "iperf", "iperf3", "nc", "ncat", "socat", "whois", "traceroute":     return .Net
+
+	// Data & databases
+	case "psql", "pgcli", "pg_dump", "sqlite3", "sqlite", "litecli", "mysql",
+	     "mariadb", "mycli", "redis-cli", "valkey-cli", "mongosh", "duckdb",
+	     "clickhouse-client", "usql", "dblab", "harlequin":                          return .Database
+	case "jq", "yq", "fx", "gron", "jless", "mlr", "miller", "xsv", "qsv", "visidata", "vd": return .Json
+
+	// Search, files & archives
+	case "rg", "ripgrep", "grep", "egrep", "fgrep", "ag", "fd", "fdfind", "find",
+	     "fzf", "sk", "skim", "locate", "ast-grep", "sg", "sd", "sed", "awk", "gawk": return .Search
+	case "yazi", "lf", "ranger", "nnn", "mc", "broot", "eza", "exa", "lsd", "tree",
+	     "ncdu", "dua", "dust", "duf", "gdu", "vifm":                                return .Files
+	case "tar", "zip", "unzip", "7z", "7za", "zstd", "unzstd", "gzip", "gunzip",
+	     "xz", "bzip2", "pigz", "ouch", "bsdtar":                                    return .Archive
+
+	// Monitoring, system, security & media
+	case "btop", "htop", "top", "atop", "glances", "nvtop", "iotop", "powertop",
+	     "bandwhich", "btm", "bottom", "nmon", "vmstat", "iostat", "watch", "procs": return .Monitor
+	case "journalctl", "systemctl", "dmesg", "strace", "ltrace", "perf", "bpftrace",
+	     "lsof", "systemd-analyze", "loginctl", "coredumpctl", "udevadm":            return .Systemd
+	case "gpg", "gpg2", "age", "rage", "sops", "openssl", "ssh-keygen", "pass",
+	     "bw", "op", "vault", "bao", "step", "mkcert", "minisign", "cosign":         return .Crypto
+	case "ffmpeg", "ffprobe", "ffplay", "mpv", "vlc", "yt-dlp", "magick", "convert",
+	     "cwebp", "dwebp", "sox", "exiftool", "imagemagick":                         return .Media
+	}
+
+	// Versioned / prefixed binaries (python3.14, clang-21, gcc-16, qemu-system-x86_64, nix-shell, git-*, etc.).
+	switch {
+	case strings.has_prefix(low, "python"):      return .Python
+	case strings.has_prefix(low, "qemu"):        return .Qemu
+	case strings.has_prefix(low, "nix-"):        return .Nix
+	case strings.has_prefix(low, "git-"):        return .Git
+	case strings.has_prefix(low, "clang"), strings.has_prefix(low, "gcc-"), strings.has_prefix(low, "g++-"): return .C_Cpp
+	case strings.has_prefix(low, "lua"):         return .Lua
+	case strings.has_prefix(low, "node"):        return .Node
+	case strings.has_prefix(low, "go1."):        return .Go
+	case strings.has_prefix(low, "cargo-"):      return .Rust
+	case strings.has_prefix(low, "docker-"):     return .Docker
+	case strings.has_prefix(low, "kubectl-"):    return .Kube
+	case strings.has_prefix(low, "ssh-"):        return .Ssh
 	}
 	return .None
 }
@@ -59,22 +186,52 @@ brand_of :: proc(program: string) -> Brand_Icon {
 // Primary brand color used for the icon and the active tab's bottom edge bar (deeper in light mode for contrast).
 brand_color :: proc(b: Brand_Icon, light: bool) -> draw.Color {
 	switch b {
-	case .Claude:   return draw.hex(light ? 0xc45a38ff : 0xd97757ff)
-	case .Pi:       return draw.hex(light ? 0x7e22ceff : 0xa855f7ff)
-	case .OpenCode: return draw.hex(light ? 0x2563ebff : 0x60a5faff)
-	case .Codex:    return draw.hex(light ? 0x059669ff : 0x10b981ff)
-	case .Gemini:   return draw.hex(light ? 0x2563ebff : 0x60a5faff)
-	case .Nvim:     return draw.hex(light ? 0x3b7d2bff : 0x57a143ff)
-	case .Helix:    return draw.hex(light ? 0x7c3aedff : 0xa78bfaff)
-	case .Ssh:      return draw.hex(light ? 0x0d9488ff : 0x2dd4bfff)
-	case .Git:      return draw.hex(light ? 0xd9381eff : 0xf05032ff)
-	case .Nix:      return draw.hex(light ? 0x3b62b0ff : 0x7ebae4ff)
-	case .Cargo:    return draw.hex(light ? 0xb45309ff : 0xdea584ff)
-	case .Formula:  return draw.hex(light ? 0xa77a10ff : 0xe3b77aff)
-	case .Python:   return draw.hex(light ? 0x2b5b84ff : 0x4b8bbeff)
-	case .Docker:   return draw.hex(light ? 0x0284c7ff : 0x2496edff)
-	case .Monitor:  return draw.hex(light ? 0x16a34aff : 0x4ade80ff)
-	case .None:     return {}
+	case .Claude:    return draw.hex(light ? 0xc45a38ff : 0xd97757ff)
+	case .Pi:        return draw.hex(light ? 0x7e22ceff : 0xa855f7ff)
+	case .OpenCode:  return draw.hex(light ? 0x2563ebff : 0x60a5faff)
+	case .Codex:     return draw.hex(light ? 0x059669ff : 0x10b981ff)
+	case .Gemini:    return draw.hex(light ? 0x2563ebff : 0x60a5faff)
+	case .Aider:     return draw.hex(light ? 0x4f46e5ff : 0x818cf8ff)
+	case .Ollama:    return draw.hex(light ? 0x475569ff : 0xcbd5e1ff)
+	case .Nvim:      return draw.hex(light ? 0x3b7d2bff : 0x57a143ff)
+	case .Helix:     return draw.hex(light ? 0x7c3aedff : 0xa78bfaff)
+	case .Emacs:     return draw.hex(light ? 0x6d28d9ff : 0x9f7aeaff)
+	case .Editor:    return draw.hex(light ? 0x0284c7ff : 0x38bdf8ff)
+	case .Pager:     return draw.hex(light ? 0xb45309ff : 0xf59e0bff)
+	case .Formula:   return draw.hex(light ? 0xa77a10ff : 0xe3b77aff)
+	case .Rust:      return draw.hex(light ? 0xc2410cff : 0xea7a48ff)
+	case .Zig:       return draw.hex(light ? 0xc27803ff : 0xf7a41dff)
+	case .Go:        return draw.hex(light ? 0x0891b2ff : 0x00add8ff)
+	case .Python:    return draw.hex(light ? 0x2b5b84ff : 0x4b8bbeff)
+	case .Node:      return draw.hex(light ? 0x2f7d32ff : 0x68a063ff)
+	case .Bun:       return draw.hex(light ? 0xc26d47ff : 0xfbf0dfff)
+	case .Deno:      return draw.hex(light ? 0x0f766eff : 0x70ffafff)
+	case .C_Cpp:     return draw.hex(light ? 0x2563ebff : 0x659ad2ff)
+	case .Lua:       return draw.hex(light ? 0x1d4ed8ff : 0x5c7ceaff)
+	case .Ruby:      return draw.hex(light ? 0xb91c1cff : 0xe11d48ff)
+	case .Java:      return draw.hex(light ? 0xc2410cff : 0xf89820ff)
+	case .Odin:      return draw.hex(light ? 0x1d4ed8ff : 0x3882d2ff)
+	case .Nix:       return draw.hex(light ? 0x3b62b0ff : 0x7ebae4ff)
+	case .Docker:    return draw.hex(light ? 0x0284c7ff : 0x2496edff)
+	case .Kube:      return draw.hex(light ? 0x1d4ed8ff : 0x326ce5ff)
+	case .Qemu:      return draw.hex(light ? 0xc2410cff : 0xff6600ff)
+	case .Git:       return draw.hex(light ? 0xd9381eff : 0xf05032ff)
+	case .Jj:        return draw.hex(light ? 0xa21cafff : 0xe879f9ff)
+	case .Github:    return draw.hex(light ? 0x334155ff : 0xe2e8f0ff)
+	case .Ssh:       return draw.hex(light ? 0x0d9488ff : 0x2dd4bfff)
+	case .Tailscale: return draw.hex(light ? 0x0284c7ff : 0x67e8f9ff)
+	case .Http:      return draw.hex(light ? 0x0284c7ff : 0x38bdf8ff)
+	case .Net:       return draw.hex(light ? 0x0891b2ff : 0x22d3eeff)
+	case .Database:  return draw.hex(light ? 0x4338caff : 0x818cf8ff)
+	case .Json:      return draw.hex(light ? 0xb45309ff : 0xfbbf24ff)
+	case .Search:    return draw.hex(light ? 0xca8a04ff : 0xfacc15ff)
+	case .Files:     return draw.hex(light ? 0xb45309ff : 0xf59e0bff)
+	case .Archive:   return draw.hex(light ? 0x9a6526ff : 0xd99b52ff)
+	case .Monitor:   return draw.hex(light ? 0x16a34aff : 0x4ade80ff)
+	case .Systemd:   return draw.hex(light ? 0x15803dff : 0x30d158ff)
+	case .Crypto:    return draw.hex(light ? 0x059669ff : 0x34d399ff)
+	case .Media:     return draw.hex(light ? 0xdb2777ff : 0xf43f5eff)
+	case .None:      return {}
 	}
 	return {}
 }
@@ -99,12 +256,12 @@ tab_status :: proc(t: ^Tab_M) -> Tab_Status {
 		r := 0
 		st := Tab_Status.None
 		switch {
-		case p.status == "blocked":                       r, st = 5, .Blocked
-		case p.status == "error" || p.progress_error:     r, st = 4, .Error
-		case p.status == "working" || p.progress != -1:   r, st = 3, .Working
-		case p.status == "done":                          r, st = 2, .Done
-		case p.bell:                                      r, st = 2, .Blocked
-		case p.last_exit > 0:                             r, st = 1, .Error
+		case p.status == "blocked":                     r, st = 5, .Blocked
+		case p.status == "error" || p.progress_error:   r, st = 4, .Error
+		case p.status == "working" || p.progress != -1: r, st = 3, .Working
+		case p.status == "done":                        r, st = 2, .Done
+		case p.bell:                                    r, st = 2, .Blocked
+		case p.last_exit > 0:                           r, st = 1, .Error
 		}
 		if r > rank { rank, best = r, st }
 	}
@@ -175,26 +332,25 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	ox := (r.min.x + r.max.x - s) * 0.5
 	oy := (r.min.y + r.max.y - s) * 0.5
 	pt :: #force_inline proc(ox, oy, s, u, v: f32) -> draw.Vec2 { return {ox + u * s, oy + v * s} }
+	dot :: #force_inline proc(dc: ^draw.Context, c: draw.Vec2, rad: f32, col: draw.Color) {
+		draw.rect(dc, {{c.x - rad, c.y - rad}, {c.x + rad, c.y + rad}}, col, radius = rad)
+	}
 	col := brand_color(brand, light)
 
 	switch brand {
 	case .None:
 
 	case .Claude:
-		// Iconic terracotta starburst: 10 radial rays around a warm core.
 		c := pt(ox, oy, s, 0.5, 0.5)
 		lw := max(1.2, s * 0.115)
 		for i in 0 ..< 10 {
 			ang := f32(i) * (2 * math.PI / 10) - math.PI * 0.5
 			r1 := (i % 2 == 0) ? 0.44 * s : 0.34 * s
-			p1 := draw.Vec2{c.x + math.cos(ang) * r1, c.y + math.sin(ang) * r1}
-			draw.line(dc, c, p1, lw, col)
+			draw.line(dc, c, {c.x + math.cos(ang) * r1, c.y + math.sin(ang) * r1}, lw, col)
 		}
-		cr := s * 0.13
-		draw.rect(dc, {{c.x - cr, c.y - cr}, {c.x + cr, c.y + cr}}, col, radius = cr)
+		dot(dc, c, s * 0.13, col)
 
 	case .Pi:
-		// Clean geometric π symbol in violet.
 		lw := max(1.3, s * 0.13)
 		draw.line(dc, pt(ox, oy, s, 0.14, 0.24), pt(ox, oy, s, 0.86, 0.24), lw, col)
 		draw.line(dc, pt(ox, oy, s, 0.34, 0.24), pt(ox, oy, s, 0.28, 0.82), lw, col)
@@ -202,14 +358,12 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		draw.line(dc, pt(ox, oy, s, 0.66, 0.72), pt(ox, oy, s, 0.78, 0.80), lw, col)
 
 	case .OpenCode:
-		// Crisp nested frame mark (slate outer square + blue inner block).
 		frame := draw.hex(light ? 0x334155ff : 0xe2e8f0ff)
 		bw := max(1.3, s * 0.14)
 		draw.rect(dc, {pt(ox, oy, s, 0.14, 0.14), pt(ox, oy, s, 0.86, 0.86)}, frame, radius = s * 0.14, border = bw)
 		draw.rect(dc, {pt(ox, oy, s, 0.36, 0.38), pt(ox, oy, s, 0.64, 0.66)}, col, radius = s * 0.06)
 
 	case .Codex:
-		// Emerald rounded badge with `>_` chevron.
 		bw := max(1.2, s * 0.12)
 		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.16), pt(ox, oy, s, 0.88, 0.84)}, col, radius = s * 0.18, border = bw)
 		draw.line(dc, pt(ox, oy, s, 0.30, 0.38), pt(ox, oy, s, 0.48, 0.50), bw, col)
@@ -217,7 +371,6 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		draw.line(dc, pt(ox, oy, s, 0.54, 0.62), pt(ox, oy, s, 0.72, 0.62), bw, col)
 
 	case .Gemini:
-		// 4-point concave sparkle star.
 		p := draw.path_make(allocator = context.temp_allocator)
 		defer draw.path_destroy(&p)
 		draw.path_move_to(&p, pt(ox, oy, s, 0.50, 0.08))
@@ -228,8 +381,24 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		draw.path_close(&p)
 		draw.path_fill(dc, &p, col)
 
+	case .Aider:
+		// Friendly bot head with two eyes and antenna.
+		bw := max(1.1, s * 0.11)
+		draw.line(dc, pt(ox, oy, s, 0.50, 0.12), pt(ox, oy, s, 0.50, 0.28), bw, col)
+		draw.rect(dc, {pt(ox, oy, s, 0.16, 0.28), pt(ox, oy, s, 0.84, 0.82)}, col, radius = s * 0.18, border = bw)
+		dot(dc, pt(ox, oy, s, 0.38, 0.54), s * 0.075, col)
+		dot(dc, pt(ox, oy, s, 0.62, 0.54), s * 0.075, col)
+
+	case .Ollama:
+		// Minimal llama head silhouette (two ears + rounded face + eyes).
+		bw := max(1.1, s * 0.11)
+		draw.rect(dc, {pt(ox, oy, s, 0.22, 0.34), pt(ox, oy, s, 0.78, 0.84)}, col, radius = s * 0.20, border = bw)
+		draw.line(dc, pt(ox, oy, s, 0.34, 0.14), pt(ox, oy, s, 0.34, 0.36), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.66, 0.14), pt(ox, oy, s, 0.66, 0.36), bw, col)
+		dot(dc, pt(ox, oy, s, 0.40, 0.56), s * 0.06, col)
+		dot(dc, pt(ox, oy, s, 0.60, 0.56), s * 0.06, col)
+
 	case .Nvim:
-		// Iconic Neovim two-tone `N` ribbon (blue left bar, green right bar + diagonal).
 		blue := draw.hex(light ? 0x2f6cb0ff : 0x4f8fd0ff)
 		lw := max(1.5, s * 0.17)
 		draw.line(dc, pt(ox, oy, s, 0.24, 0.16), pt(ox, oy, s, 0.24, 0.84), lw, blue)
@@ -237,52 +406,36 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		draw.line(dc, pt(ox, oy, s, 0.26, 0.18), pt(ox, oy, s, 0.74, 0.82), lw, col)
 
 	case .Helix:
-		// Violet + pink double-strand chevron.
 		pink := draw.hex(light ? 0xdb2777ff : 0xf472b6ff)
 		lw := max(1.3, s * 0.14)
 		draw.line(dc, pt(ox, oy, s, 0.22, 0.20), pt(ox, oy, s, 0.78, 0.80), lw, col)
 		draw.line(dc, pt(ox, oy, s, 0.78, 0.20), pt(ox, oy, s, 0.22, 0.80), lw, pink)
 		draw.line(dc, pt(ox, oy, s, 0.30, 0.50), pt(ox, oy, s, 0.70, 0.50), max(1.0, s * 0.09), col)
 
-	case .Ssh:
-		// Teal stacked server blades with status LEDs.
+	case .Emacs:
+		// Stylized Emacs E inside a circle.
 		bw := max(1.1, s * 0.11)
-		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.16), pt(ox, oy, s, 0.88, 0.45)}, col, radius = s * 0.10, border = bw)
-		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.55), pt(ox, oy, s, 0.88, 0.84)}, col, radius = s * 0.10, border = bw)
-		d := s * 0.07
-		draw.rect(dc, {{ox + 0.28 * s - d, oy + 0.305 * s - d}, {ox + 0.28 * s + d, oy + 0.305 * s + d}}, col, radius = d)
-		draw.rect(dc, {{ox + 0.28 * s - d, oy + 0.695 * s - d}, {ox + 0.28 * s + d, oy + 0.695 * s + d}}, col, radius = d)
+		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.12), pt(ox, oy, s, 0.88, 0.88)}, col, radius = s * 0.38, border = bw)
+		draw.line(dc, pt(ox, oy, s, 0.36, 0.32), pt(ox, oy, s, 0.66, 0.32), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.36, 0.50), pt(ox, oy, s, 0.60, 0.50), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.36, 0.68), pt(ox, oy, s, 0.66, 0.68), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.36, 0.32), pt(ox, oy, s, 0.36, 0.68), bw, col)
 
-	case .Git:
-		// Git branch fork with 3 nodes.
-		lw := max(1.2, s * 0.12)
-		draw.line(dc, pt(ox, oy, s, 0.30, 0.22), pt(ox, oy, s, 0.30, 0.78), lw, col)
-		draw.line(dc, pt(ox, oy, s, 0.30, 0.70), pt(ox, oy, s, 0.72, 0.34), lw, col)
-		nr := s * 0.12
-		for n in ([3]draw.Vec2{pt(ox, oy, s, 0.30, 0.22), pt(ox, oy, s, 0.30, 0.78), pt(ox, oy, s, 0.72, 0.32)}) {
-			draw.rect(dc, {{n.x - nr, n.y - nr}, {n.x + nr, n.y + nr}}, col, radius = nr)
-		}
+	case .Editor:
+		// Diagonal pencil stroke.
+		lw := max(1.3, s * 0.14)
+		draw.line(dc, pt(ox, oy, s, 0.22, 0.78), pt(ox, oy, s, 0.78, 0.22), lw, col)
+		dot(dc, pt(ox, oy, s, 0.20, 0.80), s * 0.07, col)
 
-	case .Nix:
-		// 6-arm Nix snowflake in alternating blues.
-		alt := draw.hex(light ? 0x5277c3ff : 0x5277c3ff)
-		c := pt(ox, oy, s, 0.5, 0.5)
-		lw := max(1.2, s * 0.115)
-		for i in 0 ..< 6 {
-			ang := f32(i) * (math.PI / 3)
-			p1 := draw.Vec2{c.x + math.cos(ang) * 0.42 * s, c.y + math.sin(ang) * 0.42 * s}
-			draw.line(dc, c, p1, lw, i % 2 == 0 ? col : alt)
-		}
-
-	case .Cargo:
-		// Rust crate / cube outline.
-		bw := max(1.2, s * 0.12)
-		draw.rect(dc, {pt(ox, oy, s, 0.16, 0.16), pt(ox, oy, s, 0.84, 0.84)}, col, radius = s * 0.12, border = bw)
-		draw.line(dc, pt(ox, oy, s, 0.18, 0.48), pt(ox, oy, s, 0.82, 0.48), bw, col)
-		draw.line(dc, pt(ox, oy, s, 0.50, 0.18), pt(ox, oy, s, 0.50, 0.82), bw, col)
+	case .Pager:
+		// Document page with text lines.
+		bw := max(1.1, s * 0.11)
+		draw.rect(dc, {pt(ox, oy, s, 0.18, 0.12), pt(ox, oy, s, 0.82, 0.88)}, col, radius = s * 0.10, border = bw)
+		draw.line(dc, pt(ox, oy, s, 0.32, 0.36), pt(ox, oy, s, 0.68, 0.36), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.32, 0.54), pt(ox, oy, s, 0.68, 0.54), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.32, 0.70), pt(ox, oy, s, 0.54, 0.70), bw, col)
 
 	case .Formula:
-		// Gold diamond mark.
 		p := draw.path_make(allocator = context.temp_allocator)
 		defer draw.path_destroy(&p)
 		draw.path_move_to(&p, pt(ox, oy, s, 0.50, 0.12))
@@ -291,18 +444,115 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		draw.path_line_to(&p, pt(ox, oy, s, 0.14, 0.50))
 		draw.path_close(&p)
 		draw.path_stroke(dc, &p, max(1.3, s * 0.13), col)
-		cr := s * 0.12
+		dot(dc, pt(ox, oy, s, 0.5, 0.5), s * 0.12, col)
+
+	case .Rust:
+		// Gear ring with 6 teeth.
 		c := pt(ox, oy, s, 0.5, 0.5)
-		draw.rect(dc, {{c.x - cr, c.y - cr}, {c.x + cr, c.y + cr}}, col, radius = cr)
+		bw := max(1.2, s * 0.12)
+		draw.rect(dc, {pt(ox, oy, s, 0.22, 0.22), pt(ox, oy, s, 0.78, 0.78)}, col, radius = s * 0.28, border = bw)
+		for i in 0 ..< 6 {
+			ang := f32(i) * (math.PI / 3)
+			p0 := draw.Vec2{c.x + math.cos(ang) * 0.28 * s, c.y + math.sin(ang) * 0.28 * s}
+			p1 := draw.Vec2{c.x + math.cos(ang) * 0.44 * s, c.y + math.sin(ang) * 0.44 * s}
+			draw.line(dc, p0, p1, bw, col)
+		}
+
+	case .Zig:
+		// Iconic Zig lightning Z.
+		lw := max(1.4, s * 0.15)
+		draw.line(dc, pt(ox, oy, s, 0.18, 0.22), pt(ox, oy, s, 0.82, 0.22), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.78, 0.22), pt(ox, oy, s, 0.22, 0.78), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.18, 0.78), pt(ox, oy, s, 0.82, 0.78), lw, col)
+
+	case .Go:
+		// Cyan Go speed lines + oval G.
+		lw := max(1.2, s * 0.12)
+		draw.line(dc, pt(ox, oy, s, 0.10, 0.36), pt(ox, oy, s, 0.30, 0.36), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.14, 0.52), pt(ox, oy, s, 0.32, 0.52), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.10, 0.68), pt(ox, oy, s, 0.28, 0.68), lw, col)
+		draw.rect(dc, {pt(ox, oy, s, 0.38, 0.24), pt(ox, oy, s, 0.88, 0.76)}, col, radius = s * 0.24, border = lw)
 
 	case .Python:
-		// Two-tone blue + yellow interlocked blocks.
 		yellow := draw.hex(light ? 0xd99b00ff : 0xffd43bff)
 		draw.rect(dc, {pt(ox, oy, s, 0.18, 0.14), pt(ox, oy, s, 0.66, 0.52)}, col, radius = s * 0.14)
 		draw.rect(dc, {pt(ox, oy, s, 0.34, 0.48), pt(ox, oy, s, 0.82, 0.86)}, yellow, radius = s * 0.14)
 
+	case .Node:
+		// Green hexagon.
+		p := draw.path_make(allocator = context.temp_allocator)
+		defer draw.path_destroy(&p)
+		c := pt(ox, oy, s, 0.5, 0.5)
+		for i in 0 ..< 6 {
+			ang := f32(i) * (math.PI / 3) - math.PI * 0.5
+			v := draw.Vec2{c.x + math.cos(ang) * 0.40 * s, c.y + math.sin(ang) * 0.40 * s}
+			if i == 0 { draw.path_move_to(&p, v) } else { draw.path_line_to(&p, v) }
+		}
+		draw.path_close(&p)
+		draw.path_stroke(dc, &p, max(1.3, s * 0.13), col)
+
+	case .Bun:
+		// Warm rounded bun + two eyes.
+		draw.rect(dc, {pt(ox, oy, s, 0.14, 0.24), pt(ox, oy, s, 0.86, 0.78)}, col, radius = s * 0.26)
+		eye := draw.hex(0x1e293bff)
+		dot(dc, pt(ox, oy, s, 0.38, 0.52), s * 0.065, eye)
+		dot(dc, pt(ox, oy, s, 0.62, 0.52), s * 0.065, eye)
+
+	case .Deno:
+		// Clean circle ring with inner dot.
+		bw := max(1.3, s * 0.13)
+		draw.rect(dc, {pt(ox, oy, s, 0.14, 0.14), pt(ox, oy, s, 0.86, 0.86)}, col, radius = s * 0.36, border = bw)
+		dot(dc, pt(ox, oy, s, 0.56, 0.44), s * 0.10, col)
+
+	case .C_Cpp:
+		// Steel-blue C arc + plus mark.
+		bw := max(1.3, s * 0.13)
+		draw.rect(dc, {pt(ox, oy, s, 0.14, 0.20), pt(ox, oy, s, 0.66, 0.80)}, col, radius = s * 0.26, border = bw)
+		draw.line(dc, pt(ox, oy, s, 0.72, 0.50), pt(ox, oy, s, 0.92, 0.50), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.82, 0.40), pt(ox, oy, s, 0.82, 0.60), bw, col)
+
+	case .Lua:
+		// Deep blue planet + white highlight + orbiting moon.
+		draw.rect(dc, {pt(ox, oy, s, 0.18, 0.24), pt(ox, oy, s, 0.78, 0.84)}, col, radius = s * 0.30)
+		dot(dc, pt(ox, oy, s, 0.58, 0.44), s * 0.08, draw.hex(0xffffffff))
+		dot(dc, pt(ox, oy, s, 0.80, 0.20), s * 0.09, col)
+
+	case .Ruby:
+		// Faceted crimson diamond gem.
+		p := draw.path_make(allocator = context.temp_allocator)
+		defer draw.path_destroy(&p)
+		draw.path_move_to(&p, pt(ox, oy, s, 0.26, 0.18))
+		draw.path_line_to(&p, pt(ox, oy, s, 0.74, 0.18))
+		draw.path_line_to(&p, pt(ox, oy, s, 0.88, 0.42))
+		draw.path_line_to(&p, pt(ox, oy, s, 0.50, 0.86))
+		draw.path_line_to(&p, pt(ox, oy, s, 0.12, 0.42))
+		draw.path_close(&p)
+		draw.path_fill(dc, &p, col)
+
+	case .Java:
+		// Warm cup + saucer.
+		bw := max(1.2, s * 0.12)
+		draw.rect(dc, {pt(ox, oy, s, 0.20, 0.30), pt(ox, oy, s, 0.74, 0.72)}, col, radius = s * 0.12, border = bw)
+		draw.line(dc, pt(ox, oy, s, 0.16, 0.84), pt(ox, oy, s, 0.84, 0.84), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.40, 0.14), pt(ox, oy, s, 0.40, 0.24), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.56, 0.14), pt(ox, oy, s, 0.56, 0.24), bw, col)
+
+	case .Odin:
+		// Royal blue double ring.
+		bw := max(1.4, s * 0.15)
+		draw.rect(dc, {pt(ox, oy, s, 0.14, 0.14), pt(ox, oy, s, 0.86, 0.86)}, col, radius = s * 0.36, border = bw)
+		dot(dc, pt(ox, oy, s, 0.50, 0.50), s * 0.12, col)
+
+	case .Nix:
+		alt := draw.hex(0x5277c3ff)
+		c := pt(ox, oy, s, 0.5, 0.5)
+		lw := max(1.2, s * 0.115)
+		for i in 0 ..< 6 {
+			ang := f32(i) * (math.PI / 3)
+			draw.line(dc, c, {c.x + math.cos(ang) * 0.42 * s, c.y + math.sin(ang) * 0.42 * s}, lw, i % 2 == 0 ? col : alt)
+		}
+
 	case .Docker:
-		// Cyan container grid.
 		g := s * 0.22
 		for row in 0 ..< 2 {
 			for col_i in 0 ..< 3 {
@@ -314,8 +564,122 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		}
 		draw.line(dc, pt(ox, oy, s, 0.10, 0.78), pt(ox, oy, s, 0.90, 0.78), max(1.3, s * 0.12), col)
 
+	case .Kube:
+		// 7-spoke Kubernetes helm wheel.
+		c := pt(ox, oy, s, 0.5, 0.5)
+		bw := max(1.1, s * 0.11)
+		draw.rect(dc, {pt(ox, oy, s, 0.20, 0.20), pt(ox, oy, s, 0.80, 0.80)}, col, radius = s * 0.30, border = bw)
+		for i in 0 ..< 7 {
+			ang := f32(i) * (2 * math.PI / 7) - math.PI * 0.5
+			draw.line(dc, c, {c.x + math.cos(ang) * 0.44 * s, c.y + math.sin(ang) * 0.44 * s}, bw, col)
+		}
+
+	case .Qemu:
+		// Orange VM nested box.
+		bw := max(1.2, s * 0.12)
+		draw.rect(dc, {pt(ox, oy, s, 0.14, 0.14), pt(ox, oy, s, 0.86, 0.86)}, col, radius = s * 0.14, border = bw)
+		draw.rect(dc, {pt(ox, oy, s, 0.34, 0.34), pt(ox, oy, s, 0.66, 0.66)}, col, radius = s * 0.06, border = bw)
+
+	case .Git:
+		lw := max(1.2, s * 0.12)
+		draw.line(dc, pt(ox, oy, s, 0.30, 0.22), pt(ox, oy, s, 0.30, 0.78), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.30, 0.70), pt(ox, oy, s, 0.72, 0.34), lw, col)
+		nr := s * 0.12
+		for n in ([3]draw.Vec2{pt(ox, oy, s, 0.30, 0.22), pt(ox, oy, s, 0.30, 0.78), pt(ox, oy, s, 0.72, 0.32)}) {
+			dot(dc, n, nr, col)
+		}
+
+	case .Jj:
+		// Parallel J-curve commit graph.
+		lw := max(1.2, s * 0.12)
+		draw.line(dc, pt(ox, oy, s, 0.34, 0.20), pt(ox, oy, s, 0.34, 0.72), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.34, 0.72), pt(ox, oy, s, 0.20, 0.82), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.68, 0.20), pt(ox, oy, s, 0.68, 0.72), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.68, 0.72), pt(ox, oy, s, 0.54, 0.82), lw, col)
+		dot(dc, pt(ox, oy, s, 0.34, 0.22), s * 0.09, col)
+		dot(dc, pt(ox, oy, s, 0.68, 0.22), s * 0.09, col)
+
+	case .Github:
+		// Crisp repo/PR badge circle with two eyes.
+		bw := max(1.2, s * 0.12)
+		draw.rect(dc, {pt(ox, oy, s, 0.14, 0.16), pt(ox, oy, s, 0.86, 0.84)}, col, radius = s * 0.34, border = bw)
+		dot(dc, pt(ox, oy, s, 0.38, 0.48), s * 0.08, col)
+		dot(dc, pt(ox, oy, s, 0.62, 0.48), s * 0.08, col)
+
+	case .Ssh:
+		bw := max(1.1, s * 0.11)
+		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.16), pt(ox, oy, s, 0.88, 0.45)}, col, radius = s * 0.10, border = bw)
+		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.55), pt(ox, oy, s, 0.88, 0.84)}, col, radius = s * 0.10, border = bw)
+		dot(dc, pt(ox, oy, s, 0.28, 0.305), s * 0.07, col)
+		dot(dc, pt(ox, oy, s, 0.28, 0.695), s * 0.07, col)
+
+	case .Tailscale:
+		// Iconic 3x3 Tailscale dot grid (center + bottom row bright, top dim).
+		dim := draw.Color{col.r, col.g, col.b, col.a * 0.35}
+		dr := s * 0.09
+		for row in 0 ..< 3 {
+			for ci in 0 ..< 3 {
+				c := pt(ox, oy, s, 0.22 + f32(ci) * 0.28, 0.22 + f32(row) * 0.28)
+				bright := row == 1 || (row == 2 && ci == 1)
+				dot(dc, c, dr, bright ? col : dim)
+			}
+		}
+
+	case .Http:
+		// Sky globe with equator and meridian.
+		bw := max(1.1, s * 0.11)
+		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.12), pt(ox, oy, s, 0.88, 0.88)}, col, radius = s * 0.38, border = bw)
+		draw.line(dc, pt(ox, oy, s, 0.14, 0.50), pt(ox, oy, s, 0.86, 0.50), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.50, 0.14), pt(ox, oy, s, 0.50, 0.86), bw, col)
+
+	case .Net:
+		// Concentric signal/radar rings.
+		bw := max(1.1, s * 0.11)
+		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.12), pt(ox, oy, s, 0.88, 0.88)}, col, radius = s * 0.38, border = bw)
+		draw.rect(dc, {pt(ox, oy, s, 0.30, 0.30), pt(ox, oy, s, 0.70, 0.70)}, col, radius = s * 0.20, border = bw)
+		dot(dc, pt(ox, oy, s, 0.50, 0.50), s * 0.08, col)
+
+	case .Database:
+		// Stacked database cylinder.
+		bw := max(1.1, s * 0.11)
+		draw.rect(dc, {pt(ox, oy, s, 0.18, 0.14), pt(ox, oy, s, 0.82, 0.38)}, col, radius = s * 0.12, border = bw)
+		draw.line(dc, pt(ox, oy, s, 0.18, 0.26), pt(ox, oy, s, 0.18, 0.76), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.82, 0.26), pt(ox, oy, s, 0.82, 0.76), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.18, 0.54), pt(ox, oy, s, 0.82, 0.54), bw, col)
+		draw.line(dc, pt(ox, oy, s, 0.18, 0.76), pt(ox, oy, s, 0.82, 0.76), bw, col)
+
+	case .Json:
+		// Amber curly braces `{}`.
+		lw := max(1.2, s * 0.12)
+		draw.line(dc, pt(ox, oy, s, 0.38, 0.18), pt(ox, oy, s, 0.24, 0.34), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.24, 0.34), pt(ox, oy, s, 0.16, 0.50), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.16, 0.50), pt(ox, oy, s, 0.24, 0.66), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.24, 0.66), pt(ox, oy, s, 0.38, 0.82), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.62, 0.18), pt(ox, oy, s, 0.76, 0.34), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.76, 0.34), pt(ox, oy, s, 0.84, 0.50), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.84, 0.50), pt(ox, oy, s, 0.76, 0.66), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.76, 0.66), pt(ox, oy, s, 0.62, 0.82), lw, col)
+
+	case .Search:
+		// Magnifying glass.
+		bw := max(1.3, s * 0.13)
+		draw.rect(dc, {pt(ox, oy, s, 0.14, 0.14), pt(ox, oy, s, 0.68, 0.68)}, col, radius = s * 0.27, border = bw)
+		draw.line(dc, pt(ox, oy, s, 0.60, 0.60), pt(ox, oy, s, 0.86, 0.86), bw, col)
+
+	case .Files:
+		// Folder silhouette.
+		bw := max(1.1, s * 0.11)
+		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.26), pt(ox, oy, s, 0.88, 0.82)}, col, radius = s * 0.10, border = bw)
+		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.16), pt(ox, oy, s, 0.46, 0.32)}, col, radius = s * 0.06)
+
+	case .Archive:
+		// Archive box with lid and clasp.
+		bw := max(1.1, s * 0.11)
+		draw.rect(dc, {pt(ox, oy, s, 0.12, 0.18), pt(ox, oy, s, 0.88, 0.36)}, col, radius = s * 0.06, border = bw)
+		draw.rect(dc, {pt(ox, oy, s, 0.18, 0.36), pt(ox, oy, s, 0.82, 0.84)}, col, radius = s * 0.08, border = bw)
+		draw.line(dc, pt(ox, oy, s, 0.40, 0.54), pt(ox, oy, s, 0.60, 0.54), bw, col)
+
 	case .Monitor:
-		// Green activity waveform.
 		lw := max(1.2, s * 0.12)
 		pts := [5]draw.Vec2{
 			pt(ox, oy, s, 0.10, 0.56),
@@ -325,5 +689,32 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			pt(ox, oy, s, 0.90, 0.48),
 		}
 		draw.polyline(dc, pts[:], lw, col)
+
+	case .Systemd:
+		// Systemd-style `[ ... ]` brackets with central dot.
+		lw := max(1.2, s * 0.12)
+		draw.line(dc, pt(ox, oy, s, 0.28, 0.20), pt(ox, oy, s, 0.16, 0.20), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.16, 0.20), pt(ox, oy, s, 0.16, 0.80), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.16, 0.80), pt(ox, oy, s, 0.28, 0.80), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.72, 0.20), pt(ox, oy, s, 0.84, 0.20), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.84, 0.20), pt(ox, oy, s, 0.84, 0.80), lw, col)
+		draw.line(dc, pt(ox, oy, s, 0.84, 0.80), pt(ox, oy, s, 0.72, 0.80), lw, col)
+		dot(dc, pt(ox, oy, s, 0.50, 0.50), s * 0.13, col)
+
+	case .Crypto:
+		// Padlock.
+		bw := max(1.2, s * 0.12)
+		draw.rect(dc, {pt(ox, oy, s, 0.20, 0.44), pt(ox, oy, s, 0.80, 0.86)}, col, radius = s * 0.10, border = bw)
+		draw.rect(dc, {pt(ox, oy, s, 0.32, 0.16), pt(ox, oy, s, 0.68, 0.50)}, col, radius = s * 0.16, border = bw)
+
+	case .Media:
+		// Play triangle inside frame.
+		p := draw.path_make(allocator = context.temp_allocator)
+		defer draw.path_destroy(&p)
+		draw.path_move_to(&p, pt(ox, oy, s, 0.28, 0.20))
+		draw.path_line_to(&p, pt(ox, oy, s, 0.82, 0.50))
+		draw.path_line_to(&p, pt(ox, oy, s, 0.28, 0.80))
+		draw.path_close(&p)
+		draw.path_fill(dc, &p, col)
 	}
 }
