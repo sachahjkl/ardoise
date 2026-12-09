@@ -373,14 +373,15 @@ sink_cell :: proc(s: ^Sink, c: Cell) {
 	s.x += 1
 	p := &s.view.picture
 	fg, bg, has_bg := c.fg, c.bg, c.has_bg
-	if .Inverse in c.flags { fg, bg, has_bg = has_bg ? bg : p.background, fg, true }
-	if .Selected in c.flags {
-		row_fill(r, x, {}, true)
-	} else if has_bg {
+	// Invert foreground and background on selected cells (XOR with Inverse) so selection always has full contrast.
+	if (.Inverse in c.flags) != (.Selected in c.flags) {
+		fg, bg, has_bg = has_bg ? bg : p.background, fg, true
+	}
+	if has_bg {
 		row_fill(r, x, bg, false)
 	}
 	color := fg
-	if .Faint in c.flags { color.a *= s.view.style.faint > 0 ? s.view.style.faint : 1 }
+	if .Faint in c.flags && .Selected not_in c.flags { color.a *= s.view.style.faint > 0 ? s.view.style.faint : 1 }
 	if c.underline != .None {
 		kinds := [Underline]Mark_Kind{.None = .Single, .Single = .Single, .Double = .Double, .Curly = .Curly, .Dotted = .Dotted, .Dashed = .Dashed}
 		row_mark(r, x, c.has_underline_color ? c.underline_color : color, kinds[c.underline])
