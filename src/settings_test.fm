@@ -38,7 +38,11 @@ ssh_mode_resolution_and_hosts_json_persistence :: proc(t: ^testing.T) {
 	testing.expect_value(t, ssh_mode_name(.Internal), "internal")
 	testing.expect_value(t, ssh_mode_name(.System), "system")
 
-	tmp := fmt.temp("/tmp/ardoise-hosts-ssh-test.json")
+	dir := os.get_env("TMPDIR", context.temp_allocator)
+	if dir == "" { dir = os.get_env("TEMP", context.temp_allocator) }
+	if dir == "" { dir = os.get_env("TMP", context.temp_allocator) }
+	if dir == "" { dir = "." }
+	tmp := fmt.temp("{}/ardoise-hosts-ssh-test.json", dir)
 	defer _ = os.remove(tmp)
 	payload := `{"hosts":[{"id":"local:workhorse","label":"workhorse","endpoints":["ssh://workhorse"]}],"ssh_modes":{"workhorse":"system"}}`
 	_ = os.write_entire_file(tmp, transmute([]u8)payload)
