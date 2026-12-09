@@ -6,6 +6,7 @@
 endpoints_take_the_forms_of_rex_s :: proc(t: ^testing.T) {
 	testing.expect_value(t, endpoint_url("", "/api/control"), "")
 	testing.expect_value(t, endpoint_url("unix:///tmp/rex.sock", "/api/control"), "")
+	testing.expect_value(t, endpoint_url("ssh://workhorse", "/api/control"), "")
 	testing.expect_value(t, endpoint_url("/run/rex/server.sock", "/api/control"), "")
 	testing.expect_value(t, endpoint_url("192.168.1.20:7297", "/api/control"), "ws://192.168.1.20:7297/api/control")
 	testing.expect_value(t, endpoint_url("house-desktop:7297", "/api/control"), "ws://house-desktop:7297/api/control")
@@ -59,4 +60,28 @@ os_resolver_resolves_localhost_and_ip_literals :: proc(t: ^testing.T) {
 	if len(ip_addrs) > 0 { testing.expect_value(t, ip_addrs[0], "127.0.0.1") }
 	_, empty_why := resolve_host("", 7297, context.temp_allocator)
 	testing.expect(t, empty_why != "", "empty host fails resolution")
+}
+
+@(test)
+ssh_endpoints_and_bare_hosts_parse_cleanly :: proc(t: ^testing.T) {
+	d1, s1, ok1 := parse_ssh_endpoint("ssh://workhorse")
+	testing.expect(t, ok1)
+	testing.expect_value(t, d1, "workhorse")
+	testing.expect_value(t, s1, DEFAULT_REMOTE_REX_SOCK)
+
+	d2, s2, ok2 := parse_ssh_endpoint("ssh://sacha@workhorse/run/user/1000/rex/server.sock")
+	testing.expect(t, ok2)
+	testing.expect_value(t, d2, "sacha@workhorse")
+	testing.expect_value(t, s2, "/run/user/1000/rex/server.sock")
+
+	_, _, bad := parse_ssh_endpoint("ssh://")
+	testing.expect(t, !bad)
+
+	testing.expect(t, is_bare_host("workhorse"))
+	testing.expect(t, is_bare_host("studio.tail1234.ts.net"))
+	testing.expect(t, !is_bare_host("workhorse:7297"))
+	testing.expect(t, !is_bare_host("ssh://workhorse"))
+	testing.expect(t, !is_bare_host("wss://workhorse"))
+	testing.expect(t, !is_bare_host("/run/rex/server.sock"))
+	testing.expect(t, !is_bare_host("::1"))
 }

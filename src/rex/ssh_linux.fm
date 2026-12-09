@@ -1,0 +1,87 @@
+#+build linux
+#module rex
+
+// SSH Unix-socket tunnel for `ssh://[user@]host[/remote/sock]` endpoints (and bare-hostname fallback when a remote
+// Rex server listens only on `/run/rex/server.sock`). One tunnel is owned by a `Control` connection so every pane's
+// data stream dials the same local Unix socket without spawning extra `ssh` processes.
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+thread :: #import "std:threads"
+process :: #import "trame:process"
+
+Ssh_Tunnel :: struct {
+	child:      os.Process,
+	local_sock: string,   // owned
+}
+
+@(private = "file")
+ssh_seq: Atomic(u64)
+
+// Opens an SSH local Unix-socket forward to `remote_sock` on `dest` and waits until the local socket appears.
+@(private)
+ssh_tunnel_open :: proc(dest, remote_sock: string, timeout: time.Duration = 8 * time.Second) -> (t: ^Ssh_Tunnel, why: string) {
+	if dest == "" { return nil, "empty ssh destination" }
+	rsock := remote_sock != "" ? remote_sock : DEFAULT_REMOTE_REX_SOCK
+	rt := os.get_env("XDG_RUNTIME_DIR", context.temp_allocator)
+	dir := rt != "" ? fmt.temp("{}/ardoise-ssh", rt) : fmt.temp("/tmp/ardoise-ssh-{}", int(linux.getuid()))
+	_ = os.make_directory_all(dir)
+	seq := ssh_seq.add(1, .Relaxed) + 1
+	local_sock := fmt.temp("{}/rex-{}-{}.sock", dir, int(posix.getpid()), seq)
+	_ = os.remove(local_sock)
+	fwd := fmt.temp("{}:{}", local_sock, rsock)
+	cmd := [?]string{
+		"ssh", "-N", "-T",
+		"-o", "ExitOnForwardFailure=yes",
+		"-o", "StreamLocalBindUnlink=yes",
+		"-o", "StreamLocalBindMask=0177",
+		"-o", "ServerAliveInterval=15",
+		"-o", "ServerAliveCountMax=3",
+		"-o", "ControlMaster=no",
+		"-o", "ControlPath=none",
+		"-o", "BatchMode=yes",
+		"-o", "ConnectTimeout=5",
+		"-L", fwd,
+		"--", dest,
+	}
+	p, err := process.start({command = cmd[:]})
+	if err != .None {
+		return nil, fmt.temp("cannot start ssh for {}", dest)
+	}
+	began := time.monotonic_now()
+	for time.monotonic_since(began) < timeout {
+		if os.exists(local_sock) {
+			heap := os.heap_allocator()
+			t, _ = memory.new(Ssh_Tunnel, heap)
+			t.child = p
+			t.local_sock, _ = strings.clone(local_sock, heap)
+			return t, ""
+		}
+		state, werr := os.process_wait(&p, 0)
+		if werr == .None && state.exited {
+			_ = os.remove(local_sock)
+			return nil, fmt.temp("ssh to {} exited (status {})", dest, state.exit_code)
+		}
+		thread.sleep(15 * time.Millisecond)
+	}
+	_ = os.process_kill(&p)
+	_, _ = os.process_wait(&p)
+	_ = os.remove(local_sock)
+	return nil, fmt.temp("ssh tunnel to {} timed out", dest)
+}
+
+@(private)
+ssh_tunnel_close :: proc(t: ^Ssh_Tunnel) {
+	if t == nil { return }
+	_ = os.process_kill(&t.child)
+	_, _ = os.process_wait(&t.child)
+	if t.local_sock != "" { _ = os.remove(t.local_sock) }
+	heap := os.heap_allocator()
+	memory.free(t.local_sock, heap)
+	memory.free(t, heap)
+}

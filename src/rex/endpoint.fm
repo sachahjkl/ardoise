@@ -12,13 +12,46 @@ time :: #import "std:temporal"
 strconv :: #import "std:text/strconv"
 http :: #import "trame:http"
 
-// The URL of a network endpoint with `path` (such as /api/control), or "" for a local one: none (the default server), a
-// path, unix://, or a named pipe. A name with a port is ws://; a name with none is wss:// (a server's Tailscale HTTPS).
+DEFAULT_REMOTE_REX_SOCK :: "/run/rex/server.sock"
+
+// Parses `ssh://[user@]host[/remote/sock]`; defaults `remote_sock` to `/run/rex/server.sock`.
+parse_ssh_endpoint :: proc(endpoint: string) -> (dest, remote_sock: string, ok: bool) {
+	e := strings.trim_space(endpoint)
+	if !strings.has_prefix(e, "ssh://") { return }
+	rest := e[len("ssh://"):]
+	if rest == "" { return }
+	if slash := strings.index_byte(rest, '/'); slash >= 0 {
+		dest = rest[:slash]
+		remote_sock = rest[slash:]
+		if remote_sock == "/" { remote_sock = DEFAULT_REMOTE_REX_SOCK }
+	} else {
+		dest = rest
+		remote_sock = DEFAULT_REMOTE_REX_SOCK
+	}
+	if dest == "" { return }
+	return dest, remote_sock, true
+}
+
+// Whether `endpoint` is a bare hostname (no scheme, no port, no path), eligible for SSH fallback if HTTPS does not answer.
+is_bare_host :: proc(endpoint: string) -> bool {
+	e := strings.trim_space(endpoint)
+	if e == "" { return false }
+	for prefix in ([]string{"unix://", "ssh://", "ws://", "wss://", "http://", "https://", "npipe:", "/", "\\"}) {
+		if strings.has_prefix(e, prefix) { return false }
+	}
+	if strings.index_any(e, "/?#") >= 0 { return false }
+	if has_port(e) { return false }
+	if strings.count(e, ":") > 1 { return false }
+	return true
+}
+
+// The URL of a network endpoint with `path` (such as /api/control), or "" for a local/SSH one: none (the default server), a
+// path, unix://, ssh://, or a named pipe. A name with a port is ws://; a name with none is wss:// (a server's Tailscale HTTPS).
 endpoint_url :: proc(endpoint, path: string, allocator: Allocator = context.temp_allocator) -> string {
 	e := strings.trim_space(endpoint)
 	base: string
 	switch {
-	case e == "", strings.has_prefix(e, "unix://"), strings.has_prefix(e, "/"), strings.has_prefix(e, "\\"), strings.has_prefix(e, "npipe:"):
+	case e == "", strings.has_prefix(e, "unix://"), strings.has_prefix(e, "ssh://"), strings.has_prefix(e, "/"), strings.has_prefix(e, "\\"), strings.has_prefix(e, "npipe:"):
 		return ""
 	case strings.has_prefix(e, "ws://"), strings.has_prefix(e, "wss://"):
 		base = e
@@ -113,7 +146,7 @@ ws_connect_endpoint :: proc(endpoint, path, subprotocol: string, autostart: bool
 		return ws_open(tr, host_hdr, req_path, subprotocol)
 	}
 	headers := [1]http.Header{{"Sec-WebSocket-Protocol", subprotocol}}
-	s, err := http.ws_connect(url, {headers = headers[:], connect_timeout = 5 * time.Second, timeout = 10 * time.Second, max_bytes = 32 << 20})
+	s, err := http.ws_connect(url, {headers = headers[:], connect_timeout = 3 * time.Second, timeout = 10 * time.Second, max_bytes = 32 << 20})
 	if err != .None { return nil, fmt.temp("cannot reach {}: {}", url, http.error_text(err)) }
 	ws, _ = memory.new(WS, os.heap_allocator())
 	ws.net = s

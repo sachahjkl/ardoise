@@ -234,27 +234,17 @@ json_field :: proc(v: json.Value, key: string) -> json.Value {
 }
 
 json_int :: proc(v: json.Value, key: string, default: i64 = 0) -> i64 {
-	#partial switch x in json_field(v, key) {
-	case json.Integer: return x
-	case json.Float:   return i64(x)
-	}
-	return default
+	return json.integer(v, key, default = default)
 }
 
 json_float :: proc(v: json.Value, key: string, default: f64 = 0) -> f64 {
-	#partial switch x in json_field(v, key) {
-	case json.Integer: return f64(x)
-	case json.Float:   return x
-	}
-	return default
+	return json.number(v, key, default = default)
 }
 
 json_text :: proc(v: json.Value, key: string, default: string = "") -> string {
-	if x, is := json_field(v, key).(json.String); is { return x }
-	return default
+	return json.text(v, key, default = default)
 }
 
 json_bool :: proc(v: json.Value, key: string, default: bool = false) -> bool {
-	if x, is := json_field(v, key).(json.Boolean); is { return x }
-	return default
+	return json.boolean(v, key, default = default)
 }

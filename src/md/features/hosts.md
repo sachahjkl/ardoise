@@ -22,10 +22,14 @@ local one.
 - **Endpoints are tried in the list's order** until one answers; the next try starts again at the first. The forms are
   those of `rex -S`:
   - `unix:///path` or a path: a Unix socket (the local end of an `ssh -L` forward). Ardoise's own WebSocket framing.
+  - `ssh://[user@]host[/remote/socket]`: an SSH Unix-socket forward (`ssh -N -T -L <local>:<remote> -- <dest>`,
+    defaulting the remote socket to `/run/rex/server.sock`), owned by the control connection so every pane's data stream
+    reuses the same tunnel and closing the connection stops the `ssh` process and removes the local socket.
   - `host:port`: `ws://` over TCP, dialed directly with OS hostname resolution (`getaddrinfo` on Linux, `GetAddrInfoW`
     on Windows, IPv4 and IPv6) and Ardoise's WebSocket framing.
-  - a name with no port, such as `house-desktop` or `studio.tail1234.ts.net`: `wss://` on 443, the server's Tailscale
-    HTTPS, through `trame:http`'s WebSocket (libcurl, WinHTTP).
+  - a name with no port, such as `workhorse` or `studio.tail1234.ts.net`: tries `wss://` on 443 first (for servers
+    exposed over Tailscale HTTPS), then falls back to `ssh://<name>` on Linux so adding a host by its plain name works
+    even when its Rex server listens only on `/run/rex/server.sock`.
   - a `ws://`, `wss://`, `http://` or `https://` URL, as given.
 - **A host that is this computer is not shown twice.** A host whose `host_id` is the local server's is the local host.
 - **The sidebar is the tower.** Each host is a row with its state (connecting, ready, lost, refused) and its sessions
@@ -44,9 +48,9 @@ local one.
 
 ## Refused
 
-- **An SSH bridge started by Ardoise** (`ssh host ardoise server --stdio`, the old `sessions.hosts` setting): Rex has
-  its own listeners and identities (Tailscale, TCP), and an `ssh -L` forward already gives a `unix://` endpoint with no
-  code here.
+- **A custom server-side stdio bridge** (`ssh host ardoise server --stdio`, the old `sessions.hosts` setting): Rex
+  already listens on `/run/rex/server.sock`, so plain `ssh -L` socket forwarding reaches it directly without starting a
+  second server.
 - **A list of Ardoise's own**: two lists diverge, and the person would add each computer twice.
 - **One window per host**: a tower sees every host at once.
 

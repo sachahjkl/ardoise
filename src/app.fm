@@ -80,6 +80,7 @@ App :: struct {
 	colors:        Term_Colors,
 	colors_key:    u64,                       // the theme they were made for
 	term_font, term_bold, term_italic, term_bold_italic: font.Font_Id,
+	term_font_serial: u64,
 	zooms:         ui.Zoom_Memory,            // each pane's zoom, by its id
 	ratios:        collections.Map(u32, f32), // a split's share while its handle is dragged, by its first pane
 	clip_id:       u64,                       // the clipboard read asked (a paste), and for which pane
@@ -100,12 +101,13 @@ App :: struct {
 }
 
 App_Options :: struct {
-	conn:       ^Conn,
-	headless:   bool,
-	size:       [2]int,
-	pref_args:  []string,
-	last_crash: string,
-	hosts_path: string,   // override path for saved remote computers (non-headless defaults to hosts_file())
+	conn:         ^Conn,
+	headless:     bool,
+	headless_gpu: bool,
+	size:         [2]int,
+	pref_args:    []string,
+	last_crash:   string,
+	hosts_path:   string,   // override path for saved remote computers (non-headless defaults to hosts_file())
 }
 
 app_open :: proc(o: App_Options) -> ^App {
@@ -138,11 +140,12 @@ app_open :: proc(o: App_Options) -> ^App {
 	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
 	if !o.headless { platform.set_app_id(APP_NAME) }
 	size := o.size != {} ? o.size : app.settings.size
-	if !host.host_open(&app.main, &app.shared, {title = APP_TITLE, size = size, integrated_title = !o.headless && !app.settings.system_title, headless = o.headless}, view_build, app) {
+	if !host.host_open(&app.main, &app.shared, {title = APP_TITLE, size = size, integrated_title = !o.headless && !app.settings.system_title, headless = o.headless, headless_gpu = o.headless_gpu}, view_build, app) {
 		app.hosts.local.conn = nil   // (the caller stops it)
 		app_free(app)
 		return nil
 	}
+	if o.headless && o.headless_gpu { render.set_depth_pass(&app.shared.r, true) }
 	h := &app.main
 	if o.headless { platform.set_integrated_title(h.win, !app.settings.system_title) }
 	if r := config.ref_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF); r != config.NO_REF {

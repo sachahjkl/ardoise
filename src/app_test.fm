@@ -105,6 +105,8 @@ test_prefs :: proc(prefs: []string) -> []string {
 	return collections.to_slice(&out)
 }
 
+HEADLESS_GPU_TEST :: #config(ARDOISE_GPU_PROBE, false)
+
 // Opens a headless Ardoise window against an isolated Rex server (when available). If `rex` is unavailable, returns
 // ok=false so live-shell tests skip cleanly.
 start_live :: proc(t: ^testing.T, size: [2]int = {1000, 640}, prefs: []string = nil, loc := #caller_location) -> (s: ^session.Session, app: ^App, ok: bool) {
@@ -115,7 +117,7 @@ start_live :: proc(t: ^testing.T, size: [2]int = {1000, 640}, prefs: []string = 
 		return nil, nil, false
 	}
 	conn := conn_start([]string{tr.sock})
-	app = app_open({conn = conn, headless = true, size = size, pref_args = test_prefs(prefs)})
+	app = app_open({conn = conn, headless = true, headless_gpu = HEADLESS_GPU_TEST, size = size, pref_args = test_prefs(prefs)})
 	if !testing.expect(t, app != nil, "ardoise opens", loc = loc) {
 		conn_stop(conn)
 		test_rex_stop(tr)
@@ -138,7 +140,7 @@ start_live :: proc(t: ^testing.T, size: [2]int = {1000, 640}, prefs: []string = 
 // Opens a headless Ardoise window with no server connection (for pure UI tests: palette, About modal, themes).
 start_ui :: proc(t: ^testing.T, size: [2]int = {1000, 640}, prefs: []string = nil, loc := #caller_location) -> (s: ^session.Session, app: ^App) {
 	heap := os.heap_allocator()
-	app = app_open({conn = nil, headless = true, size = size, pref_args = test_prefs(prefs)})
+	app = app_open({conn = nil, headless = true, headless_gpu = HEADLESS_GPU_TEST, size = size, pref_args = test_prefs(prefs)})
 	if !testing.expect(t, app != nil, "ardoise opens", loc = loc) { session.stop_test(t, "no application", loc) }
 	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app)
 	s = session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = heap,

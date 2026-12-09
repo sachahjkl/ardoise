@@ -312,7 +312,7 @@ host_add_view :: proc(v: ^ui.View, app: ^App) {
 		ui.label(fmt.temp("{}###host_addr_label", i18n.tr("Host")))
 		ui.space(ui.SPACE_1)
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2))})
-		addr_res := ui.line_edit("###host_addr", &app.host_addr_field, {placeholder = i18n.tr("house-desktop or 192.168.1.20:7297")})
+		addr_res := ui.line_edit("###host_addr", &app.host_addr_field, {placeholder = i18n.tr("workhorse, ssh://workhorse, or 192.168.1.20:7297")})
 		if app.host_add_focus {
 			ui.set_focus(addr_res.box.key)
 			app.host_add_focus = false
@@ -411,19 +411,8 @@ link_ask :: proc(app: ^App, uri: string) {
 }
 
 json_quoted :: proc(s: string) -> string {
-	b := strings.builder_make(allocator = context.temp_allocator)
-	_ = strings.builder_write_byte(&b, '"')
-	for i := 0; i < len(s); i += 1 {
-		c := s[i]
-		switch c {
-		case '"':  _, _ = strings.builder_write_string(&b, `\"`)
-		case '\\': _, _ = strings.builder_write_string(&b, `\\`)
-		case:
-			if c < 0x20 { _, _ = fmt.write(&b, `\u{:04x}`, int(c)) } else { _ = strings.builder_write_byte(&b, c) }
-		}
-	}
-	_ = strings.builder_write_byte(&b, '"')
-	return strings.to_string(&b)
+	q, _ := json.quote(s, context.temp_allocator)
+	return q
 }
 
 host_settle :: proc(app: ^App) { ui.wake_within(&app.main.state, 0) }

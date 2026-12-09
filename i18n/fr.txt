@@ -382,8 +382,8 @@ fr Ajouter un ordinateur
 en Host
 fr Hôte
 
-en house-desktop or 192.168.1.20:7297
-fr house-desktop ou 192.168.1.20:7297
+en workhorse, ssh://workhorse, or 192.168.1.20:7297
+fr workhorse, ssh://workhorse ou 192.168.1.20:7297
 
 en Name
 fr Nom

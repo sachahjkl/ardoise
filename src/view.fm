@@ -34,8 +34,10 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app.frame += 1
 	em := ui.font_size()
 	if prefs_page.themes_file_poll(&app.themes_file, &h.state) { host.host_settle(h) }
-	// the shells' faces, at the first build (the toolkit's monospace is the build's): its bold and its italic
-	if app.term_font == 0 {
+	// the shells' faces, at the first build and whenever the chosen text faces change: its bold and its italic
+	faces_serial := ui.text_faces_serial(&h.state)
+	if app.term_font == 0 || faces_serial != app.term_font_serial {
+		app.term_font_serial = faces_serial
 		// (the family chosen in the settings' text faces, else Inconsolata compiled in: no file is read for a start)
 		app.term_font = ui.text_face(.Mono)
 		if app.term_font == 0 { app.term_font, _ = font.load_embedded(&app.shared.fonts, font.FALLBACK_MONO_DATA) }

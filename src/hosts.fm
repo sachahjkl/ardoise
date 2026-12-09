@@ -392,13 +392,14 @@ host_new_session :: proc(app: ^App, h: ^Host) {
 }
 
 // Extracts a clean default display label from an endpoint (e.g. "house-desktop:7297" -> "house-desktop",
-// "wss://studio.tail1234.ts.net/" -> "studio.tail1234.ts.net", "[::1]:7297" -> "::1").
+// "ssh://sacha@workhorse" -> "workhorse", "wss://studio.tail1234.ts.net/" -> "studio.tail1234.ts.net", "[::1]:7297" -> "::1").
 host_default_label :: proc(endpoint: string, allocator: Allocator = context.temp_allocator) -> string {
 	s := strings.trim_space(endpoint)
-	for prefix in ([]string{"wss://", "ws://", "https://", "http://", "unix://"}) {
+	for prefix in ([]string{"wss://", "ws://", "https://", "http://", "unix://", "ssh://"}) {
 		if strings.has_prefix(s, prefix) { s = s[len(prefix):]; break }
 	}
 	if slash := strings.index_any(s, "/?#"); slash > 0 { s = s[:slash] }
+	if at := strings.last_index_byte(s, '@'); at >= 0 && at + 1 < len(s) { s = s[at + 1:] }
 	if strings.has_prefix(s, "[") {
 		if close := strings.index_byte(s, ']'); close > 1 { s = s[1:close] }
 	} else if colon := strings.last_index_byte(s, ':'); colon > 0 && strings.count(s, ":") == 1 {
@@ -416,6 +417,12 @@ host_validate_endpoint :: proc(ep: string) -> string {
 	e := strings.trim_space(ep)
 	if e == "" { return i18n.tr("Enter a hostname or IP address") }
 	if strings.has_prefix(e, "unix://") || strings.has_prefix(e, "/") || strings.has_prefix(e, "\\") || strings.has_prefix(e, "npipe:") {
+		return ""
+	}
+	if strings.has_prefix(e, "ssh://") {
+		rest := e[len("ssh://"):]
+		if slash := strings.index_byte(rest, '/'); slash >= 0 { rest = rest[:slash] }
+		if strings.trim_space(rest) == "" { return i18n.tr("Enter a hostname or IP address") }
 		return ""
 	}
 	s := e

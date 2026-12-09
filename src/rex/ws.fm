@@ -3,6 +3,7 @@
 // Minimal RFC 6455 WebSocket client (client-masked frames, text/binary/ping/pong/close, fragmentation reassembly)
 // over an abstract byte Transport (Unix domain socket on Linux, named pipe / TCP on Windows).
 
+#import "std:bytes"
 #import "std:collections"
 #import "std:crypto"
 #import "std:encoding/base"
@@ -39,34 +40,19 @@ WS :: struct {
 }
 
 @(private)
-put_u16_be :: proc "contextless" (dst: []u8, v: u16) {
-	dst[0] = u8(v >> 8)
-	dst[1] = u8(v)
-}
+put_u16_be :: proc "contextless" (dst: []u8, v: u16) { bytes.unchecked_put_u16_be(dst, v) }
 
 @(private)
-put_u64_be :: proc "contextless" (dst: []u8, v: u64) {
-	for i in 0 ..< 8 { dst[i] = u8(v >> u64(56 - i * 8)) }
-}
+put_u64_be :: proc "contextless" (dst: []u8, v: u64) { bytes.unchecked_put_u64_be(dst, v) }
 
 @(private)
-get_u16_be :: proc "contextless" (src: []u8) -> u16 {
-	return u16(src[0]) << 8 | u16(src[1])
-}
+get_u16_be :: proc "contextless" (src: []u8) -> u16 { return bytes.unchecked_get_u16_be(src) }
 
 @(private)
-get_u64_be :: proc "contextless" (src: []u8) -> u64 {
-	v: u64 = 0
-	for i in 0 ..< 8 { v = (v << 8) | u64(src[i]) }
-	return v
-}
+get_u64_be :: proc "contextless" (src: []u8) -> u64 { return bytes.unchecked_get_u64_be(src) }
 
 @(private)
-get_u64_le :: proc "contextless" (src: []u8) -> u64 {
-	v: u64 = 0
-	for i in 0 ..< 8 { v |= u64(src[i]) << u64(i * 8) }
-	return v
-}
+get_u64_le :: proc "contextless" (src: []u8) -> u64 { return bytes.unchecked_get_u64_le(src) }
 
 @(private = "file")
 ws_fill :: proc(ws: ^WS, need: int) -> bool {

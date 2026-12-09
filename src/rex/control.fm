@@ -49,7 +49,8 @@ Wait :: struct {
 
 Control :: struct {
 	ws:              ^WS,
-	endpoint:        string,   // owned (for opening /api/data connections to the same server)
+	tunnel:          ^Ssh_Tunnel, // owned when connected over ssh:// or bare-host SSH fallback
+	endpoint:        string,      // owned (resolved dialable endpoint for /api/data streams)
 	hooks:           Control_Hooks,
 	lock:            sync.Mutex,
 	next_id:         i64,
@@ -65,8 +66,32 @@ Control :: struct {
 // Opens a control connection to the Rex server at `endpoint` (empty: local default socket), completes hello/welcome,
 // and starts the reader thread.
 control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_Hooks, reconnect_token: string = "", autostart: bool = true) -> (c: ^Control, why: string) {
-	ws, wwhy := ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL, autostart)
-	if ws == nil { return nil, wwhy }
+	ws: ^WS
+	wwhy: string
+	tunnel: ^Ssh_Tunnel
+	dial_ep := endpoint
+
+	if dest, rsock, is_ssh := parse_ssh_endpoint(endpoint); is_ssh {
+		tunnel, wwhy = ssh_tunnel_open(dest, rsock)
+		if tunnel == nil { return nil, wwhy }
+		dial_ep = fmt.temp("unix://{}", tunnel.local_sock)
+		ws, wwhy = ws_connect_endpoint(dial_ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
+	} else {
+		ws, wwhy = ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL, autostart)
+		if ws == nil && is_bare_host(endpoint) {
+			if t, swhy := ssh_tunnel_open(strings.trim_space(endpoint), DEFAULT_REMOTE_REX_SOCK); t != nil {
+				tunnel = t
+				dial_ep = fmt.temp("unix://{}", t.local_sock)
+				ws, wwhy = ws_connect_endpoint(dial_ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
+			} else if swhy != "" {
+				wwhy = fmt.temp("{}; {}", wwhy, swhy)
+			}
+		}
+	}
+	if ws == nil {
+		ssh_tunnel_close(tunnel)
+		return nil, wwhy
+	}
 
 	#if target.OS == .Windows {
 		plat :: "windows"
@@ -82,26 +107,31 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 	)
 	if !ws_send(ws, .Text, transmute([]u8)hello) {
 		ws_destroy(ws)
+		ssh_tunnel_close(tunnel)
 		return nil, "failed to send Rex hello"
 	}
 	op, data, ok := ws_recv(ws, context.temp_allocator)
 	if !ok || op != .Text {
 		ws_destroy(ws)
+		ssh_tunnel_close(tunnel)
 		return nil, "Rex server did not answer hello"
 	}
 	v, err := json.parse(data, allocator = context.temp_allocator)
 	if err.kind != .None {
 		ws_destroy(ws)
+		ssh_tunnel_close(tunnel)
 		return nil, "Rex welcome is not JSON"
 	}
 	if jstr(v, "type") != "welcome" || jstr(v, "protocol") != CONTROL_SUBPROTOCOL {
 		ws_destroy(ws)
+		ssh_tunnel_close(tunnel)
 		return nil, "unexpected Rex welcome protocol"
 	}
 	heap := os.heap_allocator()
 	c, _ = memory.new(Control, heap)
 	c.ws = ws
-	c.endpoint, _ = strings.clone(endpoint, heap)
+	c.tunnel = tunnel
+	c.endpoint, _ = strings.clone(dial_ep, heap)
 	c.hooks = hooks
 	c.pending = collections.map_make(string, Pending, 16, heap)
 	c.api_revision = int(jint(v, "api_revision", API_REVISION))
@@ -128,6 +158,7 @@ control_destroy :: proc(c: ^Control) {
 		thread.destroy(c.reader)
 	}
 	ws_destroy(c.ws)
+	ssh_tunnel_close(c.tunnel)
 	heap := os.heap_allocator()
 	for entry in c.pending.entries {
 		if entry.state != .Occupied { continue }
@@ -333,21 +364,8 @@ parse_event_envelope :: proc(v: json.Value) -> (name: string, session_id: string
 // Minimal JSON helpers
 
 json_quote :: proc(s: string, allocator: Allocator = context.temp_allocator) -> string {
-	sb := strings.builder_make(len(s) + 8, allocator)
-	_ = strings.builder_write_byte(&sb, '"')
-	for c in transmute([]u8)s {
-		switch c {
-		case '"':  _, _ = strings.builder_write_string(&sb, `\"`)
-		case '\\': _, _ = strings.builder_write_string(&sb, `\\`)
-		case '\n': _, _ = strings.builder_write_string(&sb, `\n`)
-		case '\r': _, _ = strings.builder_write_string(&sb, `\r`)
-		case '\t': _, _ = strings.builder_write_string(&sb, `\t`)
-		case:
-			if c < 0x20 { _, _ = fmt.write(&sb, `\u{:04x}`, int(c)) } else { _ = strings.builder_write_byte(&sb, c) }
-		}
-	}
-	_ = strings.builder_write_byte(&sb, '"')
-	return strings.to_string(&sb)
+	q, _ := json.quote(s, allocator)
+	return q
 }
 
 jfield_ok :: proc(v: json.Value, key: string) -> (json.Value, bool) {
@@ -365,20 +383,11 @@ jfield :: proc(v: json.Value, key: string) -> json.Value {
 }
 
 jstr :: proc(v: json.Value, key: string, def: string = "") -> string {
-	if val, ok := jfield_ok(v, key); ok {
-		if s, is := val.(json.String); is { return s }
-	}
-	return def
+	return json.text(v, key, default = def)
 }
 
 jint :: proc(v: json.Value, key: string, def: i64 = 0) -> i64 {
-	if val, ok := jfield_ok(v, key); ok {
-		#partial switch x in val {
-		case json.Integer: return x
-		case json.Float:   return i64(x)
-		}
-	}
-	return def
+	return json.integer(v, key, default = def)
 }
 
 // Extracts the raw JSON value substring for top-level key `name` (e.g. "payload") without re-marshalling.
