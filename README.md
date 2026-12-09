@@ -2,16 +2,20 @@
 
 Every terminal session you have, on this computer and on the others, in one window.
 
-- **Every computer.** The side panel lists this computer and each other one with its sessions; a click opens a
-  session, wherever it runs. "Add a computer" takes its name and its address (a Tailscale name, `host:port`, or a
-  forwarded socket); the list is Rex's own, so `rex -S studio` knows it too.
+![Ardoise](docs/screenshots/main.png)
+
+- **Every computer.** The resizable, collapsible side panel lists this computer and each remote one with its sessions,
+  open tab trees, program icons, and a `+` button to open a tab directly. "Add a computer" takes its name and address
+  (a Tailscale name, `host:port`, or a forwarded socket); the list is Rex's own, so `rex -S studio` knows it too.
 - **Sessions, tabs and panes.** A session holds tabs, each split into panes. Ctrl+K opens the command palette;
-  Ctrl+Shift+K switches sessions.
-- **Shells that stay.** Shells run in Rex. Close the window and open it again: each pane comes back with its screen.
-- **What runs is visible.** A tab shows that a build runs (OSC 9;4), that an agent waits for an answer (OSC 7501), that
-  a command failed (OSC 133); the taskbar's button shows the progress and asks for your attention.
-- **Today's terminal protocols.** The kitty keyboard and graphics, hyperlinks, the remote clipboard, notifications,
-  synchronized output, light and dark reports, styled underlines.
+  Ctrl+Shift+K switches sessions; Ctrl+0 or the title bar zoom pill resets pane zoom.
+- **Shells that stay.** Shells run in Rex. Close the window and open it again: each pane comes back on your last
+  focused session with its screen and scroll position intact.
+- **What runs is visible.** Tabs and sidebar rows show program brand icons, build progress (OSC 9;4), agent attention
+  (OSC 7501), and command failure (OSC 133).
+- **Today's terminal protocols.** Kitty keyboard and graphics, OSC 8 hyperlinks and clickable plain-text URLs
+  (`Ctrl+Click`), high-contrast inverted selection, remote clipboard, notifications, synchronized output, light and dark
+  reports, styled underlines.
 - **Instant and smooth.** The window shows its prompt before you can look for it, and a flood of output never freezes
   it (src/md/features/budgets.md).
 

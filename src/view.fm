@@ -431,7 +431,7 @@ split_key :: proc(tab: u32, path: string) -> u32 {
 @(private = "file")
 pane_build :: proc(app: ^App, id: u32) {
 	pv := pane_view_of(app, id)
-	if pv == nil {
+	if pv == nil || !pv.loaded.load(.Acquire) {
 		ui.next({width = ui.fill(), height = ui.fill(), bg = color_of(app.colors.background)})
 		ui.build_box({.Draw_Background}, fmt.temp("###pane_wait_{}", id))
 		return
