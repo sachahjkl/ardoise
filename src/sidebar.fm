@@ -11,8 +11,11 @@ i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 #import "trame:ui"
 
-SIDEBAR_EM :: 15.5
-HOST_MENU  :: "###host_menu"
+SIDEBAR_EM          :: 15.5
+SIDEBAR_MIN_EM      :: 10.5
+SIDEBAR_MAX_EM      :: 30.0
+SIDEBAR_COLLAPSE_EM :: 7.5
+HOST_MENU           :: "###host_menu"
 
 sidebar_session_key :: proc(h: ^Host, session_id: u32) -> u64 {
 	return (u64(uintptr(h)) << 32) ~ u64(session_id)
@@ -32,10 +35,11 @@ sidebar_session_toggle :: proc(app: ^App, h: ^Host, session_id: u32) {
 }
 
 sidebar_build :: proc(app: ^App, em: f32) {
-	// Distinct bar surface for the sidebar, separated from the terminal by a 1 px border rule.
+	w_em := app.sidebar_width_em > 0 ? clamp(app.sidebar_width_em, SIDEBAR_MIN_EM, SIDEBAR_MAX_EM) : SIDEBAR_EM
+	// Distinct bar surface for the sidebar, separated from the terminal by a draggable resize handle.
 	side: ^ui.Box
 	if ui.tags("bar") {
-		ui.next({width = ui.px(math.round(em * SIDEBAR_EM)), height = ui.fill(), axis = .X})
+		ui.next({width = ui.px(math.round(em * w_em)), height = ui.fill(), axis = .X})
 		side = ui.build_box({.Clip, .Draw_Background}, "###sidebar")
 	}
 	if side != nil && ui.parent(side) {
@@ -67,8 +71,28 @@ sidebar_build :: proc(app: ^App, em: f32) {
 		}
 		ui.space(ui.SPACE_2)
 	}
-	ui.next({width = ui.px(1), height = ui.fill(), bg = ui.theme_color("border")})
-	ui.build_box({.Draw_Background}, "###sidebar_rule")
+	// Draggable resize handle: drag to resize width, drag narrower than SIDEBAR_COLLAPSE_EM to auto-collapse.
+	ui.next({width = ui.px(5), height = ui.fill(), cursor = .Resize_H, axis = .X, cross = .Center})
+	handle := ui.build_box({.Clickable}, "###sidebar_rule")
+	sig_h := ui.signal(handle)
+	if sig_h.pressed { app.sidebar_dragging = true }
+	if !sig_h.dragging && !sig_h.pressed { app.sidebar_dragging = false }
+	if app.sidebar_dragging && side != nil {
+		new_px := ui.mouse_pos().x - side.rect.min.x
+		if new_px < em * SIDEBAR_COLLAPSE_EM {
+			app.sidebar_dragging = false
+			app.sidebar_auto_hidden = false
+			pref_set_string(app, SIDEBAR_PREF, "false")
+		} else {
+			app.sidebar_width_em = clamp(new_px / max(em, 1), SIDEBAR_MIN_EM, SIDEBAR_MAX_EM)
+		}
+	}
+	if ui.parent(handle) {
+		ui.spacer(ui.px(2))
+		line_c := (sig_h.hovering || app.sidebar_dragging) ? ui.theme_color("accent") : ui.theme_color("border")
+		ui.next({width = ui.px(app.sidebar_dragging ? 2 : 1), height = ui.fill(), bg = line_c})
+		ui.build_box({.Draw_Background}, "###sidebar_rule_line")
+	}
 }
 
 // A host: compact section header with its connection state and a quick "+" button for a new session.
@@ -143,6 +167,15 @@ session_tree :: proc(app: ^App, h: ^Host, s: ^Session_M, em: f32) {
 		if collapsed && st != .None {
 			ui.spacer(ui.px(math.round(em * 0.25)))
 			status_dot_box(fmt.temp("###sess_st_{:x}_{}", uintptr(h), s.id), st, math.round(em * 0.50), app.theme_shown.light)
+		}
+		add_s := math.round(em * 1.35)
+		ui.next({font_size = math.round(em * 0.85)})
+		add_tab := ui.button(fmt.temp("###sess_add_{:x}_{}", uintptr(h), s.id), icon = lucide.PLUS,
+			o = {face = .Ghost, quiet = true, width = ui.px(add_s), height = add_s, tip = i18n.tr("New tab"),
+				icon_font = ui.lucide_icons()})
+		if add_tab.clicked {
+			host_show(app, h, s.id)
+			tab_new(app)
 		}
 	}
 	if has_tabs && !collapsed {

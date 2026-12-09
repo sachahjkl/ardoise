@@ -142,7 +142,7 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 action_on :: proc(app: ^App, a: Action) -> bool {
 	#partial switch a {
 	case .Settings:    return app.settings_open
-	case .Sidebar:     return app.settings.sidebar
+	case .Sidebar:     return app.settings.sidebar && !app.sidebar_auto_hidden
 	case .Full_Screen: return platform.is_fullscreen(app.main.win)
 	}
 	return false
@@ -153,7 +153,13 @@ action_run :: proc(app: ^App, a: Action) {
 	switch a {
 	case .Sessions:        palette_open_on(app, .Go_To)
 	case .New_Session:     session_new(app, "")
-	case .Sidebar:         pref_set_string(app, SIDEBAR_PREF, app.settings.sidebar ? "false" : "true")
+	case .Sidebar:
+		if app.sidebar_auto_hidden {
+			app.sidebar_auto_hidden = false
+			if !app.settings.sidebar { pref_set_string(app, SIDEBAR_PREF, "true") }
+		} else {
+			pref_set_string(app, SIDEBAR_PREF, app.settings.sidebar ? "false" : "true")
+		}
 	case .Add_Host:        host_add_ask(app)
 	case .Rename_Session:  rename_ask(app, .Session)
 	case .Kill_Session:    session_kill(app)

@@ -468,3 +468,4 @@ fr Le serveur ne répond pas : nouvel essai (les shells continuent)
 
 en Close the other tabs
 fr Fermer les autres onglets
+Reset zoom = Réinitialiser le zoom

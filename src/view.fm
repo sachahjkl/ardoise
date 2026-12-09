@@ -109,10 +109,15 @@ build_title :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOOL_EM) + 2 * (ui.MACHINED_OVERFLOW_PX + HALO_ROOM_PX) * ui.scale())})
 	if ui.title_bar("###titlebar") {
 		ui.space(ui.SPACE_2)
+		if !app.settings_open {
+			tool(app, .Sidebar, em)
+			ui.space(ui.CONTROL_GAP)
+		}
 		s := shown_session(app)
 		// the session: left click switches sessions, right click renames/creates/ends sessions
 		// (with the sidebar, the session shown is its selected row: the title bar does not say it again)
-		if !app.settings.sidebar || app.settings_open {
+		sidebar_shown := app.settings.sidebar && !app.sidebar_auto_hidden
+		if !sidebar_shown || app.settings_open {
 			name := s != nil ? fmt.temp("{} ▾", s.name) : APP_TITLE
 			ui.next({width = ui.text_size(), height = ui.px(em * TOOL_EM), radius = em * 0.4})
 			sig_sess := ui.button("###session", text = name, icon = lucide.LAYERS_2, o = {tip = ui.command_tip(ACTIONS[.Sessions]), icon_font = ui.lucide_icons()})
@@ -174,6 +179,18 @@ build_title :: proc(app: ^App, em: f32) {
 			ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM), radius = em * 0.4})
 			if ui.button("back", icon = lucide.ARROW_LEFT, o = {tip = ui.key_tip(i18n.tr("Back to the shells"), {.Escape, {}}), icon_font = ui.lucide_icons()}).clicked { app.settings_open = false }
 		} else {
+			if pv := focused_pane(app); pv != nil {
+				z := ui.zoom_zone_value(&pv.view.zone)
+				if abs(z - 1) > 0.01 {
+					pct := fmt.temp("{}%", int(math.round(z * 100)))
+					ui.next({width = ui.text_size(), height = ui.px(em * TOOL_EM), radius = em * 0.4, font_size = math.round(em * 0.85)})
+					if ui.button("###zoom_reset", text = pct, o = {face = .Ghost, tip = ui.key_tip(i18n.tr("Reset zoom"), {.N0, {.Ctrl}})}).clicked {
+						ui.zoom_zone_reset(&pv.view.zone)
+						host_settle(app)
+					}
+					ui.space(ui.CONTROL_GAP)
+				}
+			}
 			tool(app, .Split_Right, em)
 			tool(app, .Split_Down, em)
 			ui.space(ui.CONTROL_GAP)
@@ -226,7 +243,16 @@ program_icon :: proc(program: string) -> string {
 
 @(private = "file")
 build_main :: proc(app: ^App, em: f32) {
-	if !app.settings.sidebar { build_body(app, em); return }
+	// Auto-collapse the sidebar when the window narrows below 44 em, and auto-expand it back above 48 em.
+	win_w := app.main.state.root.rect.max.x - app.main.state.root.rect.min.x
+	if win_w > 1 {
+		if app.settings.sidebar && !app.sidebar_auto_hidden && win_w < em * 44 {
+			app.sidebar_auto_hidden = true
+		} else if app.sidebar_auto_hidden && win_w >= em * 48 {
+			app.sidebar_auto_hidden = false
+		}
+	}
+	if !app.settings.sidebar || app.sidebar_auto_hidden { build_body(app, em); return }
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
 	if ui.row() {
 		sidebar_build(app, em)
