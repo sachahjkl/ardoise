@@ -481,6 +481,18 @@ fr Ce n'est pas une page web : un programme de cet ordinateur l'ouvre.
 en Open
 fr Ouvrir
 
+en Update {} available
+fr Mise à jour {} disponible
+
+en Click to install
+fr Cliquer pour installer
+
+en Update {} ready
+fr Mise à jour {} prête
+
+en Click to restart
+fr Cliquer pour redémarrer
+
 en Back to the shells
 fr Retour aux shells
 

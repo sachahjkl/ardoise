@@ -7,11 +7,14 @@
 // Windows): a build, or a copy run where it was unpacked, is updated when the settings' Check now asks. A copy from the
 // Nix store is left to Nix (the Updater says so).
 
+fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
 #import "trame:host"
+i18n :: #import "trame:i18n"
 prefs_page :: #import "trame:prefs_page"
+#import "trame:ui"
 update :: #import "trame:update"
 ardoise_update :: #import "update"
 
@@ -22,12 +25,29 @@ updates_init :: proc(app: ^App) {
 	})
 }
 
-// At each turn of the loop: what changed is said.
+// At each turn of the loop: what changed is announced.
 app_updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates)
-	if changed {
-		host.host_settle(&app.main)
-		if words, _ := update.notice(st); words != "" { say(app, "{}", words) }
+	if !changed { return }
+	host.host_settle(&app.main)
+	prev := app.update_phase
+	app.update_phase = st.phase
+	if words, bad := update.notice(st); words != "" {
+		ui.announce(&app.announcer, bad ? .Bad : .Info, words)
+		return
+	}
+	if st.phase == prev { return }
+	#partial switch st.phase {
+	case .Available:
+		if app.updates.mode != .Install {
+			ui.announce(&app.announcer, .Info, fmt.temp(i18n.tr("Update {} available"), st.version), i18n.tr("Click to install"), proc(user: rawptr) {
+				update.install_now((^App)(user).updates.updater)
+			}, app)
+		}
+	case .Installed:
+		ui.announce(&app.announcer, .Good, fmt.temp(i18n.tr("Update {} ready"), st.version), i18n.tr("Click to restart"), proc(user: rawptr) {
+			app_restart((^App)(user))
+		}, app)
 	}
 }
 

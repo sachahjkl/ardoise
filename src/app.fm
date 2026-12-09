@@ -26,6 +26,7 @@ process :: #import "trame:process"
 setup :: #import "trame:setup"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
+update :: #import "trame:update"
 
 PROGRAM_CATALOGUES := [1]i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
 CHANGELOG :: #load("../CHANGELOG.md", string)
@@ -52,6 +53,7 @@ App :: struct {
 	placement:     prefs_page.Placement_Keeper,
 	licence:       prefs_page.Licence,
 	updates:       prefs_page.Updates,
+	update_phase:  update.Phase,
 	changelog:     prefs_page.Changelog,
 	settings_open: bool,
 	settings_page: prefs_page.Page,

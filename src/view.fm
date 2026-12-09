@@ -20,6 +20,7 @@ lucide :: #import "trame:lucide"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
+update :: #import "trame:update"
 termview :: #import "termview"
 
 TOOL_EM   :: 2.1
@@ -179,6 +180,15 @@ build_title :: proc(app: ^App, em: f32) {
 			ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM), radius = em * 0.4})
 			if ui.button("back", icon = lucide.ARROW_LEFT, o = {tip = ui.key_tip(i18n.tr("Back to the shells"), {.Escape, {}}), icon_font = ui.lucide_icons()}).clicked { app.settings_open = false }
 		} else {
+			if app.updates.updater != nil {
+				phase := update.status(app.updates.updater).phase
+				if phase == .Available || phase == .Downloading || phase == .Installed {
+					ui.next({height = ui.px(em * TOOL_EM)})
+					if b := prefs_page.update_badge(app.updates.updater, proc(user: rawptr) { app_restart((^App)(user)) }, app); b != nil {
+						ui.space(ui.CONTROL_GAP)
+					}
+				}
+			}
 			if pv := focused_pane(app); pv != nil {
 				z := ui.zoom_zone_value(&pv.view.zone)
 				if abs(z - 1) > 0.01 {
@@ -588,10 +598,6 @@ build_status :: proc(app: ^App, em: f32, msg: string) {
 	ui.a11y({role = .Status, live = .Polite})
 	if ui.row(.Center) {
 		ui.space(ui.SPACE_3)
-		ui.next({height = ui.px(ui.dense(em * (STATUS_EM - 0.45)))})
-		if b := prefs_page.update_badge(app.updates.updater, proc(user: rawptr) { app_restart((^App)(user)) }, app); b != nil {
-			ui.space(ui.CONTROL_GAP)
-		}
 		if ui.style({font_size = em * 0.88}) {
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), flags = {.Selectable}})
