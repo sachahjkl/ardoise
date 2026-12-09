@@ -3,6 +3,11 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.12.1] - 2026-12-09 20:31
+
+### Fixed
+- **High-contrast terminal search highlights.** Replaced the translucent overlay with opaque gold/orange match backgrounds and crisp black text (bold on the active match) so search matches stay legible on both dark and light themes.
+
 ## [0.12.0] - 2026-12-09 20:20
 
 ### Added
@@ -139,6 +144,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.12.1]: https://github.com/sachahjkl/ardoise/releases/tag/v0.12.1
 [0.12.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.12.0
 [0.11.4]: https://github.com/sachahjkl/ardoise/releases/tag/v0.11.4
 [0.11.3]: https://github.com/sachahjkl/ardoise/releases/tag/v0.11.3
