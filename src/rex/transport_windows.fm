@@ -17,6 +17,16 @@ kernel32 :: #foreign "system:Kernel32.lib"
 	GetOverlappedResult :: proc(file: win.HANDLE, overlapped: ^win.OVERLAPPED, bytes_transferred: ^win.DWORD, wait: win.BOOL) -> win.BOOL ---
 }
 
+advapi32 :: #foreign "system:Advapi32.lib"
+@(private = "file", default_calling_convention = "win64")
+#foreign advapi32 {
+	GetTokenInformation :: proc(token: win.HANDLE, info_class: win.DWORD, info: rawptr, info_len: win.DWORD, return_len: ^win.DWORD) -> win.BOOL ---
+	ConvertSidToStringSidW :: proc(sid: rawptr, string_sid: ^win.LPWSTR) -> win.BOOL ---
+}
+
+@(private = "file") TOKEN_QUERY :: win.DWORD(0x0008)
+@(private = "file") TOKEN_USER  :: win.DWORD(1)
+
 ws2_32 :: #foreign "system:Ws2_32.lib"
 
 @(private = "file")
@@ -150,21 +160,65 @@ pipe_transport :: proc(h: win.HANDLE) -> ^Transport {
 	return t
 }
 
+@(private = "file")
+current_user_sid :: proc(allocator: Allocator = context.temp_allocator) -> string {
+	tok: win.HANDLE
+	if win.OpenProcessToken(win.GetCurrentProcess(), TOKEN_QUERY, &tok) == win.FALSE { return "" }
+	defer _ = win.CloseHandle(tok)
+	buf: [512]u8
+	needed: win.DWORD
+	if GetTokenInformation(tok, TOKEN_USER, raw_data(buf[:]), win.DWORD(len(buf)), &needed) == win.FALSE {
+		return ""
+	}
+	sid := (^rawptr)(raw_data(buf[:]))^
+	if sid == nil { return "" }
+	wsid: win.LPWSTR
+	if ConvertSidToStringSidW(sid, &wsid) == win.FALSE || wsid == nil { return "" }
+	defer _ = win.LocalFree(win.HLOCAL(wsid))
+	res, err := win.wstring_to_utf8(win.wstring(wsid), allocator = allocator)
+	if err != .None { return "" }
+	return res
+}
+
+// Normalizes `npipe:////./pipe/rex-...` or `npipe://\\.\pipe\rex-...` to a Win32 named pipe path (`\\.\pipe\...`).
+@(private = "file")
+normalize_npipe_path :: proc(raw: string, allocator: Allocator = context.temp_allocator) -> string {
+	s := strings.trim_space(raw)
+	if strings.has_prefix(s, "npipe://") {
+		s = s[len("npipe://"):]
+	} else if strings.has_prefix(s, "npipe:") {
+		s = s[len("npipe:"):]
+	}
+	res, _ := strings.replace_all(s, "/", "\\", allocator)
+	return res
+}
+
 resolve_local_socket :: proc(explicit: string = "", allocator: Allocator = context.temp_allocator) -> (path: string, personal: bool) {
 	raw := explicit != "" ? explicit : os.get_env("REX_SERVER", context.temp_allocator)
 	if raw != "" {
-		res, _ := strings.clone(raw, allocator)
-		return res, false
+		return normalize_npipe_path(raw, allocator), false
+	}
+	if sid := current_user_sid(context.temp_allocator); sid != "" {
+		return fmt.to_string(`\\.\pipe\rex-{}`, sid, allocator = allocator), true
 	}
 	res, _ := strings.clone(`\\.\pipe\rex`, allocator)
 	return res, true
 }
 
+@(private = "file")
+open_named_pipe :: proc(path: string) -> win.HANDLE {
+	wpath := win.utf8_to_wstring(path, context.temp_allocator)
+	return win.CreateFileW(win.LPCWSTR(wpath), win.GENERIC_READ | win.GENERIC_WRITE, 0, nil, win.OPEN_EXISTING, win.FILE_FLAG_OVERLAPPED, nil)
+}
+
 dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Transport, why: string) {
 	_ = autostart
-	path, _ := resolve_local_socket(endpoint, context.temp_allocator)
-	wpath := win.utf8_to_wstring(path, context.temp_allocator)
-	h := win.CreateFileW(win.LPCWSTR(wpath), win.GENERIC_READ | win.GENERIC_WRITE, 0, nil, win.OPEN_EXISTING, win.FILE_FLAG_OVERLAPPED, nil)
+	path, personal := resolve_local_socket(endpoint, context.temp_allocator)
+	h := open_named_pipe(path)
+	if h == win.INVALID_HANDLE_VALUE && personal && path != `\\.\pipe\rex` {
+		// Fallback to legacy un-suffixed pipe name if a non-SID Rex server is listening.
+		h = open_named_pipe(`\\.\pipe\rex`)
+	}
 	if h == win.INVALID_HANDLE_VALUE {
 		return nil, fmt.temp("cannot reach Rex server at {}", path)
 	}
