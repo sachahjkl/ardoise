@@ -13,7 +13,7 @@
     # flake lets us reuse its prebuilt `formula` and `native` (libtrame_native.a + libghostty-vt.a) derivations
     # directly from https://cache.froment.software.
     trame = {
-      url = "github:sachahjkl/trame/0f08893c2909a7f990199b8380d8d4c25491fd11";
+      url = "github:sachahjkl/trame/f181df6f99ff622c8ae0a6befa8b18e8083af4b8";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -48,7 +48,6 @@
       fontconfig
       freetype
       dbus
-      curl.out # (trame:http opens libcurl.so.4 at run time; curl's default output is bin)
     ];
 
     # APP_VERSION of src/main.fm
