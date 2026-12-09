@@ -61,3 +61,16 @@ ssh_mode_resolution_and_hosts_json_persistence :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+shell_quote_and_new_shortcuts_work :: proc(t: ^testing.T) {
+	testing.expect_value(t, shell_quote_paths([]string{"/tmp/foo.txt"}), "/tmp/foo.txt")
+	quoted := shell_quote_paths([]string{"/tmp/my file.txt", "/tmp/a'b"})
+	testing.expect(t, strings.contains(quoted, "my file.txt"))
+	testing.expect(t, action_key(.F, {.Ctrl, .Shift}))
+	testing.expect(t, action_key(.Z, {.Ctrl, .Shift}))
+	testing.expect(t, action_key(.O, {.Ctrl, .Shift}))
+	testing.expect(t, action_key(.L, {.Ctrl, .Shift}))
+	testing.expect(t, action_key(.N1, {.Alt}))
+	testing.expect(t, action_key(.N9, {.Alt}))
+}

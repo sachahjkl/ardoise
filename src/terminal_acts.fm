@@ -100,6 +100,7 @@ session_show :: proc(app: ^App, id: u32) {
 	app.session = id
 	app.focus = 0
 	app.focus_built = 0
+	app.pane_zoomed = 0
 	if len(s.tabs) == 0 {
 		conn_attach_session(app.conn, s.rex_id)
 	}
@@ -155,6 +156,7 @@ tab_select :: proc(app: ^App, tab: u32) {
 	s.active = tab
 	app.focus = t.active
 	app.focus_built = 0
+	app.pane_zoomed = 0
 	model_reconcile(app)
 	host_settle(app)
 	conn_call(app.conn, "session.focus_window", fmt.temp(
@@ -167,6 +169,49 @@ tab_step :: proc(app: ^App, by: int) {
 	at := 0
 	for t, i in s.tabs { if t.id == s.active { at = i } }
 	tab_select(app, s.tabs[((at + by) % len(s.tabs) + len(s.tabs)) % len(s.tabs)].id)
+}
+
+// Selects tab by 0-based index (Alt+1..Alt+8); index 8 (Alt+9) selects the last tab.
+tab_select_index :: proc(app: ^App, idx: int) {
+	s := shown_session(app)
+	if s == nil || len(s.tabs) == 0 || idx < 0 { return }
+	target := idx == 8 ? len(s.tabs) - 1 : idx
+	if target >= len(s.tabs) { return }
+	tab_select(app, s.tabs[target].id)
+}
+
+// Temporarily expands the focused pane to fill the tab body, or restores the split layout.
+pane_zoom_toggle :: proc(app: ^App) {
+	if app.focus == 0 { return }
+	if app.pane_zoomed == app.focus {
+		app.pane_zoomed = 0
+	} else {
+		app.pane_zoomed = app.focus
+	}
+	host_settle(app)
+}
+
+// Opens Trame's find bar over the focused terminal pane.
+find_open :: proc(app: ^App) {
+	pv := focused_pane(app)
+	if pv == nil || pv.view.box == 0 { return }
+	sel := termview.selection_text(&pv.view, context.temp_allocator)
+	if strings.contains_rune(sel, '\n') { sel = "" }
+	ui.find_open(&app.main.state, pv.view.box, sel)
+	host_settle(app)
+}
+
+// Copies the output of the last shell command (OSC 133 prompt marks) to the clipboard.
+copy_last_output :: proc(app: ^App) {
+	pv := focused_pane(app)
+	if pv == nil { return }
+	text := termview.screen_last_output_text(&pv.screen, context.temp_allocator)
+	if text == "" {
+		say(app, i18n.tr("No command output to copy"))
+		return
+	}
+	platform.set_clipboard(app.main.win, text)
+	ui.announce(&app.announcer, .Good, i18n.tr("Copied last command output"))
 }
 
 pane_split :: proc(app: ^App, axis: string) {
@@ -286,6 +331,7 @@ host_add_set_error :: proc(app: ^App, msg: string) {
 
 // "Add a computer": Host (required), Name (optional), and per-host SSH client selector, with inline validation.
 host_add_ask :: proc(app: ^App) {
+	app.host_edit_target = nil
 	ui.line_edit_set(&app.host_addr_field, "")
 	ui.line_edit_set(&app.host_name_field, "")
 	app.host_ssh_mode = .Default
@@ -294,13 +340,35 @@ host_add_ask :: proc(app: ^App) {
 	ui.view_open(&app.views, HOST_ADD_VIEW, app)
 }
 
+// Opens the computer dialog pre-filled to edit an existing saved computer.
+host_edit_ask :: proc(app: ^App, h: ^Host) {
+	if h == nil || h == app.hosts.local || !h.from_saved { return }
+	app.host_edit_target = h
+	joined, _ := strings.join(h.endpoints, " ", context.temp_allocator)
+	ui.line_edit_set(&app.host_addr_field, joined)
+	ui.line_edit_set(&app.host_name_field, h.label)
+	app.host_ssh_mode = h.ssh_mode
+	host_add_set_error(app, "")
+	app.host_add_focus = true
+	ui.view_open(&app.views, HOST_ADD_VIEW, app)
+}
+
 @(private = "file")
 host_add_submit :: proc(app: ^App, v: ^ui.View) {
-	ok, err := host_add(app, ui.line_edit_string(&app.host_addr_field), ui.line_edit_string(&app.host_name_field), app.host_ssh_mode)
+	addr := ui.line_edit_string(&app.host_addr_field)
+	name := ui.line_edit_string(&app.host_name_field)
+	ok: bool
+	err: string
+	if app.host_edit_target != nil {
+		ok, err = host_edit(app, app.host_edit_target, addr, name, app.host_ssh_mode)
+	} else {
+		ok, err = host_add(app, addr, name, app.host_ssh_mode)
+	}
 	if !ok {
 		host_add_set_error(app, err)
 		return
 	}
+	app.host_edit_target = nil
 	host_add_set_error(app, "")
 	ui.view_end(v, 1)
 }
@@ -366,11 +434,13 @@ host_add_view :: proc(v: ^ui.View, app: ^App) {
 		if ui.button("host_add_cancel", i18n.tr("Cancel"), lucide.X, {icon_font = ui.lucide_icons()}).clicked {
 			cancel = true
 		}
-		if ui.button("host_add_ok", i18n.tr("Add"), lucide.CHECK, {icon_font = ui.lucide_icons(), intent = .Primary}).clicked {
+		ok_label := app.host_edit_target != nil ? i18n.tr("Save") : i18n.tr("Add")
+		if ui.button("host_add_ok", ok_label, lucide.CHECK, {icon_font = ui.lucide_icons(), intent = .Primary}).clicked {
 			submit = true
 		}
 	}
 	if cancel {
+		app.host_edit_target = nil
 		host_add_set_error(app, "")
 		ui.view_end(v, ui.VIEW_CANCELLED)
 	} else if submit {

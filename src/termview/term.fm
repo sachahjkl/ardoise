@@ -264,6 +264,7 @@ View :: struct {
 	link_uri:      string,   // the hyperlink a click asked to open (Outcome.Open_Link; the frame's temp memory)
 	last_key:      platform.Key,         // the last key pressed: its Text comes after it
 	last_mods:     platform.Modifiers,
+	find:          Search_View,          // scrollback + screen search state (allocated only while find bar is open)
 }
 
 // `cols` and `rows`: the size the source starts with, until the grid is laid out.
@@ -276,6 +277,7 @@ init :: proc(v: ^View, source: Source, cols, rows: int, allocator: Allocator = c
 
 destroy :: proc(v: ^View) {
 	ui.zoom_zone_destroy(&v.zone)
+	search_free(&v.find)
 	images_destroy(v)
 	for entry in v.pictures.entries {
 		if entry.state != .Occupied { continue }

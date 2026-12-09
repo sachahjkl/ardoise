@@ -47,6 +47,7 @@ Conn :: struct {
 	hosts:         ^Hosts,                // the local connection reads the host list into it
 	state:         Atomic(Conn_State),
 	stopping:      Atomic(bool),
+	reconnect_now: Atomic(bool),
 	wake:          proc(user: rawptr),
 	wake_user:     rawptr,
 	wake_owed:     Atomic(bool),
@@ -261,6 +262,13 @@ CLIENT_ACTIONS_JSON :: `{"server_actions":"none","actions":[{"name":"client.url.
 conn_set_ssh_transport :: proc(c: ^Conn, transport: rex.Ssh_Transport) {
 	if c == nil || c.local { return }
 	if c.ssh_transport.exchange(transport, .Acq_Rel) == transport { return }
+	conn_reconnect_now(c)
+}
+
+// Forces an immediate reconnect attempt (cancelling any backoff sleep or closing the active control connection).
+conn_reconnect_now :: proc(c: ^Conn) {
+	if c == nil { return }
+	c.reconnect_now.store(true, .Release)
 	if ctrl := c.ctrl; ctrl != nil { rex.ws_close(ctrl.ws) }
 }
 
@@ -525,7 +533,10 @@ conn_run :: proc(c: ^Conn) {
 			refused := strings.contains(why, " 403 ") || strings.contains(why, "refused")
 			c.state.store(refused ? Conn_State.Refused : (tries == 1 ? Conn_State.Connecting : Conn_State.Lost), .Release)
 			conn_wake(c)
-			for wait := min(50 << uint(min(tries, 6)), 3000); wait > 0 && !c.stopping.load(.Acquire); wait -= 10 { thread.sleep(10 * time.Millisecond) }
+			for wait := min(50 << uint(min(tries, 6)), 3000); wait > 0 && !c.stopping.load(.Acquire); wait -= 10 {
+				if c.reconnect_now.exchange(false, .Acq_Rel) { tries = 0; break }
+				thread.sleep(10 * time.Millisecond)
+			}
 			memory.clear(&scratch)
 			continue
 		}

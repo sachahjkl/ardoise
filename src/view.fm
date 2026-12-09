@@ -268,6 +268,13 @@ build_body :: proc(app: ^App, em: f32) {
 		build_empty_state(app, em)
 		return
 	}
+	if app.pane_zoomed != 0 {
+		if tab_pane(t, app.pane_zoomed) != nil {
+			pane_build(app, app.pane_zoomed)
+			return
+		}
+		app.pane_zoomed = 0
+	}
 	node_build(app, t.layout, t, "")
 }
 
@@ -441,7 +448,8 @@ pane_build :: proc(app: ^App, id: u32) {
 	style := term_style(app)
 	if app.settings.dim && id != app.focus { style.dim = 0.32 }
 	take := id == app.focus && app.focus_built != id
-	_, _ = termview.build(&pv.view, style, take_focus = take, zoom_key = fmt.temp("pane{}", id))
+	b, _ := termview.build(&pv.view, style, take_focus = take, zoom_key = fmt.temp("pane{}", id))
+	termview.find_build(&pv.view, b, &pv.screen)
 	if id == app.focus { app.focus_built = id }
 	if pv.loaded.load(.Acquire) && !app.glyphs_seen {
 		app.glyphs_seen = true
@@ -613,11 +621,14 @@ menus_build :: proc(app: ^App, em: f32) {
 	}
 	if ui.menu(PANE_MENU, em * MENU_WIDTH_EM) {
 		item(app, .Copy)
+		item(app, .Copy_Last_Output)
 		item(app, .Paste)
 		item(app, .Select_All)
+		item(app, .Find)
 		ui.menu_separator()
 		item(app, .Split_Right)
 		item(app, .Split_Down)
+		item(app, .Zoom_Pane)
 		ui.menu_separator()
 		item(app, .Rename_Tab)
 		item(app, .Clear)

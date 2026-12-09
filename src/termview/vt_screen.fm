@@ -213,6 +213,108 @@ screen_prompt_jump :: proc(s: ^Screen, by: int) {
 	s.changed.store(true, .Release)
 }
 
+// Moves the viewport to absolute scrollback row `row` (0 = top of scrollback).
+screen_scroll_to_row :: proc(s: ^Screen, row: int) {
+	how := vt.Terminal_Scroll_Viewport{tag = vt.TERMINAL_SCROLL_VIEWPORT_ROW}
+	how.value.row = uint(max(row, 0))
+	sync.mutex_lock(&s.lock)
+	_ = vt.terminal_scroll_viewport(s.term, how)
+	sync.mutex_unlock(&s.lock)
+	s.changed.store(true, .Release)
+}
+
+// Moves the viewport to the top of the scrollback.
+screen_scroll_top :: proc(s: ^Screen) {
+	how := vt.Terminal_Scroll_Viewport{tag = vt.TERMINAL_SCROLL_VIEWPORT_TOP}
+	sync.mutex_lock(&s.lock)
+	_ = vt.terminal_scroll_viewport(s.term, how)
+	sync.mutex_unlock(&s.lock)
+	s.changed.store(true, .Release)
+}
+
+// Formats every physical grid row (scrollback + active screen) without unwrapping so line index `i` maps 1:1 to
+// scrollback row `i` for search highlighting and scroll-to-match.
+screen_lines_raw :: proc(s: ^Screen, allocator: Allocator = context.allocator) -> (raw: string, lines: []string) {
+	sync.mutex_lock(&s.lock)
+	defer sync.mutex_unlock(&s.lock)
+	unwrap_off := false
+	trim_off := false
+	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap_off)
+	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_TRIM, &trim_off)
+	raw = format_text(s, allocator)
+	unwrap_on := true
+	trim_on := true
+	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap_on)
+	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_TRIM, &trim_on)
+	if len(raw) == 0 { return raw, nil }
+	parts, _ := strings.split(raw, "\n", allocator)
+	return raw, parts
+}
+
+// Returns the output text of the last shell command using OSC 133 semantic prompt marks on screen rows.
+// Falls back to the last non-empty block of lines if the shell does not emit OSC 133 marks.
+screen_last_output_text :: proc(s: ^Screen, allocator: Allocator = context.allocator) -> string {
+	raw, lines := screen_lines_raw(s, context.temp_allocator)
+	_ = raw
+	if len(lines) == 0 { return "" }
+
+	// Scan from the bottom of the screen for OSC 133 prompt rows (ROW_SEMANTIC_PROMPT).
+	last_prompt := -1
+	prev_prompt := -1
+	sync.mutex_lock(&s.lock)
+	for y := len(lines) - 1; y >= 0; y -= 1 {
+		ref: vt.Grid_Ref
+		if vt.terminal_grid_ref(s.term, point_of(vt.POINT_TAG_SCREEN, {0, y}), &ref) != vt.SUCCESS { continue }
+		row: vt.Row
+		if vt.grid_ref_row(&ref, &row) != vt.SUCCESS { continue }
+		prompt: u8
+		if vt.row_get(row, vt.ROW_DATA_SEMANTIC_PROMPT, &prompt) != vt.SUCCESS { continue }
+		if prompt == u8(vt.ROW_SEMANTIC_PROMPT) {
+			if last_prompt < 0 {
+				last_prompt = y
+			} else {
+				prev_prompt = y
+				break
+			}
+		}
+	}
+	sync.mutex_unlock(&s.lock)
+
+	start := 0
+	end := len(lines)
+	if prev_prompt >= 0 && last_prompt > prev_prompt {
+		start = prev_prompt + 1
+		end = last_prompt
+		// Skip wrapped prompt continuation lines right after `prev_prompt`.
+		sync.mutex_lock(&s.lock)
+		for start < end {
+			ref: vt.Grid_Ref
+			if vt.terminal_grid_ref(s.term, point_of(vt.POINT_TAG_SCREEN, {0, start}), &ref) != vt.SUCCESS { break }
+			row: vt.Row
+			if vt.grid_ref_row(&ref, &row) != vt.SUCCESS { break }
+			prompt: u8
+			if vt.row_get(row, vt.ROW_DATA_SEMANTIC_PROMPT, &prompt) != vt.SUCCESS { break }
+			if prompt != u8(vt.ROW_SEMANTIC_PROMPT_CONTINUATION) { break }
+			start += 1
+		}
+		sync.mutex_unlock(&s.lock)
+	} else {
+		// Trim trailing empty rows and skip the bottom prompt line when no OSC 133 marks are present.
+		for end > 0 && strings.trim_space(lines[end - 1]) == "" { end -= 1 }
+		if end > 1 { end -= 1 }
+		start = max(0, end - s.rows)
+	}
+
+	for end > start && strings.trim_space(lines[end - 1]) == "" { end -= 1 }
+	if start >= end { return "" }
+	b := strings.builder_make(256, allocator)
+	for i in start ..< end {
+		if i > start { _ = strings.builder_write_byte(&b, '\n') }
+		_, _ = strings.builder_write_string(&b, strings.trim_right_space(lines[i]))
+	}
+	return strings.to_string(&b)
+}
+
 // Whether something was written since the last picture (and the picture to take is not held).
 screen_changed :: proc(s: ^Screen) -> bool { return s.changed.load(.Acquire) }
 

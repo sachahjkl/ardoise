@@ -214,6 +214,7 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			if draw.replay(dc, pic, at) == .Stale { row_paint(v, dc, r, {origin.x, top + f32(y) * m.cell_h}) }
 		}
 	}
+	find_draw(v, dc, origin.x, top)
 	link_draw(v, dc, origin.x, top)
 	images_draw(v, dc, {origin.x, origin.y + v.fine}, {.Above_Text})
 	images_forget(v, dc)

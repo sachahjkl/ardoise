@@ -138,6 +138,10 @@ key_event :: proc(v: ^View, e: platform.Event) -> Outcome {
 		scroll(v, -v.rows)
 	case e.key == .Page_Down && e.mods == {.Shift}:
 		scroll(v, v.rows)
+	case e.key == .Home && e.mods == {.Shift}:
+		scroll(v, -1_000_000)
+	case e.key == .End && e.mods == {.Shift}:
+		scroll_bottom(v)
 	case !typed(v):
 		return .Ignored
 	case modifier_key(e.key):

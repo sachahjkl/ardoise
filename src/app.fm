@@ -78,6 +78,7 @@ App :: struct {
 	focus:         u32,                       // the pane with the keyboard
 	focus_asked:   u32,                       // a pane the server is making (a new tab, a split): it takes the keyboard when it comes
 	focus_built:   u32,                       // the pane the last build gave the keyboard to (another: given again)
+	pane_zoomed:   u32,                       // pane temporarily maximized to fill its tab (0: normal split layout)
 	title_said:    string,                    // the window's title as last set (owned)
 	colors:        Term_Colors,
 	colors_key:    u64,                       // the theme they were made for
@@ -101,7 +102,8 @@ App :: struct {
 	rename_field:     ui.Line_Edit,
 	host_addr_field:  ui.Line_Edit,              // "Add a computer": Host (required)
 	host_name_field:  ui.Line_Edit,              // "Add a computer": Name (optional)
-	host_ssh_mode:    Ssh_Mode,                  // "Add a computer": per-host SSH client override
+	host_ssh_mode:    Ssh_Mode,                  // "Add / Edit computer": per-host SSH client override
+	host_edit_target: ^Host,                     // non-nil when editing an existing saved computer
 	host_add_error:   string,                    // inline validation error inside the dialog (owned)
 	host_add_focus:   bool,                      // focus the Host field on the first frame after opening
 	host_asked:       ^Host,                     // the host whose removal is asked

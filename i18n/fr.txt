@@ -43,6 +43,9 @@ fr Diviser à droite
 en Split down
 fr Diviser en dessous
 
+en Zoom pane
+fr Agrandir le volet
+
 en Next tab
 fr Onglet suivant
 
@@ -67,11 +70,17 @@ fr Commande précédente
 en Next command
 fr Commande suivante
 
-en Copy
-fr Copier
+en Find in terminal
+fr Rechercher dans le terminal
 
 en Edit
 fr Édition
+
+en Copy
+fr Copier
+
+en Copy last command output
+fr Copier la sortie de la dernière commande
 
 en Paste
 fr Coller
@@ -189,6 +198,9 @@ fr Le nom doit comporter 64 caractères au maximum
 
 en A computer with this name already exists
 fr Un ordinateur porte déjà ce nom
+
+en This computer cannot be edited here
+fr Cet ordinateur ne peut pas être modifié ici
 
 en A program copied to the clipboard
 fr Un programme a copié dans le presse-papiers
@@ -382,6 +394,12 @@ fr Refusé
 en New session here
 fr Nouvelle session ici
 
+en Reconnect now
+fr Reconnecter maintenant
+
+en Edit computer…
+fr Modifier l'ordinateur…
+
 en SSH: Default
 fr SSH : Par défaut
 
@@ -396,6 +414,12 @@ fr Retirer cet ordinateur…
 
 en The server refused: {}
 fr Le serveur a refusé : {}
+
+en No command output to copy
+fr Aucune sortie de commande à copier
+
+en Copied last command output
+fr Sortie de la dernière commande copiée
 
 en Copied
 fr Copié
@@ -420,6 +444,9 @@ fr Par défaut
 
 en Cancel
 fr Annuler
+
+en Save
+fr Enregistrer
 
 en Add
 fr Ajouter

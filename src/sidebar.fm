@@ -255,6 +255,10 @@ host_menu_build :: proc(app: ^App, em: f32) {
 		ready := h != nil && h.conn != nil && h.conn.state.load(.Acquire) == .Ready
 		if ui.menu_item(i18n.tr("New session here"), "", disabled = !ready, icon = lucide.FOLDER_PLUS).clicked { host_new_session(app, h) }
 		if h != nil && h != app.hosts.local {
+			if ui.menu_item(i18n.tr("Reconnect now"), "", icon = lucide.REFRESH_CW).clicked { conn_reconnect_now(h.conn) }
+			if h.from_saved {
+				if ui.menu_item(i18n.tr("Edit computer…"), "", icon = lucide.PENCIL).clicked { host_edit_ask(app, h) }
+			}
 			ui.menu_separator()
 			if ui.menu_item(i18n.tr("SSH: Default"), "", checked = h.ssh_mode == .Default).clicked { host_set_ssh_mode(app, h, .Default) }
 			if ui.menu_item(i18n.tr("SSH: Built-in"), "", checked = h.ssh_mode == .Internal).clicked { host_set_ssh_mode(app, h, .Internal) }

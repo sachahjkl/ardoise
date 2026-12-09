@@ -499,6 +499,7 @@ host_show :: proc(app: ^App, h: ^Host, session: u32, user_action: bool = true) {
 		app.model_serial = h.model_serial
 		app.focus = 0
 		app.focus_built = 0
+		app.pane_zoomed = 0
 		app.session = 0
 	}
 	if session != 0 {
@@ -705,6 +706,44 @@ host_add :: proc(app: ^App, host_raw, name_raw: string, ssh_mode: Ssh_Mode = .De
 	if added != nil && app.host == app.hosts.local && shown_tab(app) == nil {
 		host_show(app, added, 0)
 	}
+	return true, ""
+}
+
+// Updates an existing locally saved computer in place (address, label, and per-host SSH mode).
+host_edit :: proc(app: ^App, target: ^Host, host_raw, name_raw: string, ssh_mode: Ssh_Mode) -> (ok: bool, err: string) {
+	if target == nil || target == app.hosts.local || !target.from_saved {
+		return false, i18n.tr("This computer cannot be edited here")
+	}
+	label, endpoints, perr := host_parse_input(host_raw, name_raw, context.temp_allocator)
+	if perr != "" { return false, perr }
+	for h in hosts_shown(app.hosts) {
+		if h != app.hosts.local && h != target && ascii.equal_fold(h.label, label) {
+			return false, i18n.tr("A computer with this name already exists")
+		}
+	}
+	hs := app.hosts
+	heap := os.heap_allocator()
+	sync.mutex_lock(&hs.lock)
+	if !ascii.equal_fold(target.label, label) {
+		hosts_set_mode_locked(hs, target.label, .Default)
+	}
+	hosts_set_mode_locked(hs, label, ssh_mode)
+	for i := hs.saved_list.count - 1; i >= 0; i -= 1 {
+		if ascii.equal_fold(hs.saved_list.data[i].label, target.label) {
+			host_entry_free(hs.saved_list.data[i])
+			_ = collections.unordered_remove(&hs.saved_list, i)
+		}
+	}
+	entry := Host_Entry{}
+	entry.id = fmt.to_string("local:{}", label, allocator = heap)
+	entry.label, _ = strings.clone(label, heap)
+	entry.endpoints, _ = memory.make_slice(string, len(endpoints), heap)
+	for ep, i in endpoints { entry.endpoints[i], _ = strings.clone(ep, heap) }
+	_ = collections.append(&hs.saved_list, entry)
+	hosts_rebuild_locked(hs)
+	sync.mutex_unlock(&hs.lock)
+	hosts_save_async(app)
+	host_settle(app)
 	return true, ""
 }
 

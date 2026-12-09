@@ -5,6 +5,7 @@
 // keys, a dialog's or the palette's input, the settings, the title bar. A pane's outcome that needs the
 // window (copy, paste, a menu, a link) is done here.
 
+#import "base:target"
 #import "std:collections"
 json :: #import "std:encoding/json"
 fmt :: #import "std:format"
@@ -21,7 +22,9 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	kept := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	st := &h.state
 	covered := app.settings_open || ui.palette_is_open(&app.palette) || st.modals_open.count > 0 || st.menus.count > 0
-	keyboard := covered ? nil : focused_pane(app)
+	find_open_now := ui.find_is_open(st, 0)
+	find_has_keys := find_open_now && (st.find.in_bar || st.find.focus_field)
+	keyboard := (covered || find_has_keys) ? nil : focused_pane(app)
 	for e in events {
 		out := termview.Outcome.Ignored
 		pv: ^Pane_View
@@ -33,10 +36,48 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			}
 		case .Key_Press:
 			if action_key(e.key, e.mods) { break }   // (the window's: read by window_keys in the build)
+			// (while the find bar is open, F3 / Shift+F3 step matches even when the terminal has focus)
+			if find_open_now && e.key == .F3 && (e.mods == {} || e.mods == {.Shift}) { break }
 			// (the toolkit's debug window: its key is read at the end of the build, so a shell must not take it first)
 			if ui.DEBUG_WINDOW && e.key == .D && e.mods == {.Ctrl, .Alt, .Shift} { break }
 			pv = keyboard
 			if pv != nil { out = termview.event(&pv.view, e) }
+		case .Drop_Enter, .Drop_Over:
+			if !covered && pane_at(app, e.pos) != nil {
+				if dd := platform.drop_data(app.main.win); dd != nil && (dd.files.count > 0 || dd.text != "") {
+					platform.drop_set_effect(app.main.win, .Copy)
+				} else {
+					platform.drop_set_effect(app.main.win, nil)
+				}
+			} else {
+				platform.drop_set_effect(app.main.win, nil)
+			}
+			continue
+		case .Drop_Leave:
+			platform.drop_data_release(app.main.win)
+			continue
+		case .Drop:
+			if !covered {
+				target_pv := pane_at(app, e.pos)
+				if target_pv == nil { target_pv = focused_pane(app) }
+				if target_pv != nil {
+					if dd := platform.drop_data(app.main.win); dd != nil {
+						if dd.files.count > 0 {
+							quoted := shell_quote_paths(collections.to_slice(&dd.files), context.temp_allocator)
+							if quoted != "" {
+								if target_pv.id != app.focus { pane_focus(app, target_pv.id) }
+								termview.paste(&target_pv.view, quoted)
+							}
+						} else if dd.text != "" {
+							if target_pv.id != app.focus { pane_focus(app, target_pv.id) }
+							termview.paste(&target_pv.view, dd.text)
+						}
+					}
+				}
+			}
+			platform.drop_data_release(app.main.win)
+			host_settle(app)
+			continue
 		case .Key_Release, .Text:
 			pv = keyboard
 			if pv != nil { out = termview.event(&pv.view, e) }
@@ -172,3 +213,38 @@ pane_shown :: proc(app: ^App, pane: u32) -> bool {
 }
 
 PANE_MENU :: "###pane_menu"
+
+// Shell-quotes dropped file paths (space-separated) so dropping files onto a terminal inserts safe arguments.
+shell_quote_paths :: proc(paths: []string, allocator: Allocator = context.temp_allocator) -> string {
+	if len(paths) == 0 { return "" }
+	b := strings.builder_make(64, allocator)
+	for p, i in paths {
+		if p == "" { continue }
+		if i > 0 { _ = strings.builder_write_byte(&b, ' ') }
+		needs_quote := false
+		for ch in p {
+			if ch == ' ' || ch == '\t' || ch == '\'' || ch == '"' || ch == '\\' || ch == '$' || ch == '`' || ch == '(' || ch == ')' || ch == '&' || ch == ';' || ch == '|' || ch == '<' || ch == '>' || ch == '*' || ch == '?' || ch == '[' || ch == ']' || ch == '#' || ch == '!' {
+				needs_quote = true
+				break
+			}
+		}
+		if !needs_quote {
+			_, _ = strings.builder_write_string(&b, p)
+			continue
+		}
+		#if target.OS == .Windows {
+			_ = strings.builder_write_byte(&b, '"')
+			for ch in p {
+				if ch == '"' { _, _ = strings.builder_write_string(&b, `\"`) } else { _ = strings.builder_write_rune(&b, ch) }
+			}
+			_ = strings.builder_write_byte(&b, '"')
+		} else {
+			_ = strings.builder_write_byte(&b, '\'')
+			for ch in p {
+				if ch == '\'' { _, _ = strings.builder_write_string(&b, `'\''`) } else { _ = strings.builder_write_rune(&b, ch) }
+			}
+			_ = strings.builder_write_byte(&b, '\'')
+		}
+	}
+	return strings.to_string(&b)
+}
