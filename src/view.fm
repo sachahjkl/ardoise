@@ -334,6 +334,7 @@ build_empty_state :: proc(app: ^App, em: f32) {
 			heading = i18n.tr("Local Rex server refused the connection")
 			detail = conn_why(c, "")
 		case .Lost:
+			detail = conn_why(c, detail)
 		}
 	}
 

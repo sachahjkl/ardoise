@@ -15,6 +15,7 @@ kernel32 :: #foreign "system:Kernel32.lib"
 #foreign kernel32 {
 	CancelIoEx :: proc(file: win.HANDLE, overlapped: rawptr) -> win.BOOL ---
 	GetOverlappedResult :: proc(file: win.HANDLE, overlapped: ^win.OVERLAPPED, bytes_transferred: ^win.DWORD, wait: win.BOOL) -> win.BOOL ---
+	WaitNamedPipeW :: proc(name: win.LPCWSTR, timeout: win.DWORD) -> win.BOOL ---
 }
 
 advapi32 :: #foreign "system:Advapi32.lib"
@@ -176,7 +177,7 @@ current_user_sid :: proc(allocator: Allocator = context.temp_allocator) -> strin
 	if ConvertSidToStringSidW(sid, &wsid) == win.FALSE || wsid == nil { return "" }
 	defer _ = win.LocalFree(win.HLOCAL(wsid))
 	res, err := win.wstring_to_utf8(win.wstring(wsid), allocator = allocator)
-	if err != .None { return "" }
+	if err != nil { return "" }
 	return res
 }
 
@@ -206,21 +207,31 @@ resolve_local_socket :: proc(explicit: string = "", allocator: Allocator = conte
 }
 
 @(private = "file")
-open_named_pipe :: proc(path: string) -> win.HANDLE {
+ERROR_PIPE_BUSY :: win.DWORD(231)
+
+@(private = "file")
+open_named_pipe :: proc(path: string) -> (h: win.HANDLE, err_code: win.DWORD) {
 	wpath := win.utf8_to_wstring(path, context.temp_allocator)
-	return win.CreateFileW(win.LPCWSTR(wpath), win.GENERIC_READ | win.GENERIC_WRITE, 0, nil, win.OPEN_EXISTING, win.FILE_FLAG_OVERLAPPED, nil)
+	for attempt in 0 ..< 2 {
+		h = win.CreateFileW(win.LPCWSTR(wpath), win.GENERIC_READ | win.GENERIC_WRITE, 0, nil, win.OPEN_EXISTING, win.FILE_FLAG_OVERLAPPED, nil)
+		if h != win.INVALID_HANDLE_VALUE { return h, 0 }
+		err_code = win.GetLastError()
+		if err_code != ERROR_PIPE_BUSY || attempt > 0 { return win.INVALID_HANDLE_VALUE, err_code }
+		_ = WaitNamedPipeW(win.LPCWSTR(wpath), 1000)
+	}
+	return win.INVALID_HANDLE_VALUE, err_code
 }
 
 dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Transport, why: string) {
 	_ = autostart
 	path, personal := resolve_local_socket(endpoint, context.temp_allocator)
-	h := open_named_pipe(path)
+	h, err_code := open_named_pipe(path)
 	if h == win.INVALID_HANDLE_VALUE && personal && path != `\\.\pipe\rex` {
 		// Fallback to legacy un-suffixed pipe name if a non-SID Rex server is listening.
-		h = open_named_pipe(`\\.\pipe\rex`)
+		h, _ = open_named_pipe(`\\.\pipe\rex`)
 	}
 	if h == win.INVALID_HANDLE_VALUE {
-		return nil, fmt.temp("cannot reach Rex server at {}", path)
+		return nil, fmt.temp("cannot reach Rex server at {} (error {})", path, int(err_code))
 	}
 	return pipe_transport(h), ""
 }

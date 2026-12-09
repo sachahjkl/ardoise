@@ -172,6 +172,9 @@ app_open :: proc(o: App_Options) -> ^App {
 	if r := config.ref_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF); r != config.NO_REF {
 		config.entry(&app.prefs, r).def.hidden = !platform.system_title_available(h.win)
 	}
+	if logo, ok := setup.logo_make(&app.shared.r, ICON_PNGS[4].png); ok {
+		app.install.logo = logo
+	}
 	prefs_page.install_vendor_mark(&app.install, &app.shared.r, VENDOR_MARK_PNG)
 	tasks.start(&app.pool, {threads = 1, grow = 2})
 	if !o.headless { ui.views_init(&app.views, {path = views_path()}) } else { ui.views_init(&app.views, {}) }
@@ -246,6 +249,7 @@ app_close :: proc(app: ^App) {
 	devtools.stop(app.devtools)
 	ui.chores_stop()
 	prefs_page.install_end(&app.install)
+	setup.logo_destroy(&app.shared.r, &app.install.logo)
 	prefs_page.changelog_destroy(&app.changelog)
 	crash_bar.destroy(&app.crash_bar)
 	ui.views_destroy(&app.views)
