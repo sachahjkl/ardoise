@@ -5,6 +5,7 @@
 // every active pane `Stream`, multiplexing `Control` and every pane stream over `direct-streamlocal@openssh.com`
 // channels with zero `ssh` subprocesses, zero local Unix sockets, and zero ephemeral loopback ports.
 
+#import "base:target"
 fmt :: #import "std:format"
 #import "std:memory"
 ssh :: #import "std:net/ssh"
@@ -190,14 +191,38 @@ ssh_internal_open :: proc(dest, remote_sock: string) -> (sess: ^Ssh_Session, ws:
 	if host == "" { return nil, nil, "empty ssh destination" }
 	rsock := remote_sock != "" ? remote_sock : DEFAULT_REMOTE_REX_SOCK
 	heap := os.heap_allocator()
-	client, err := ssh.ssh_connect({
+
+	opts := ssh.Client_Options{
 		host            = host,
 		port            = port,
 		user            = user,
 		use_ssh_config  = true,
 		host_key_policy = .Trust_On_First_Use,
 		timeout         = 8 * time.Second,
-	}, heap)
+	}
+	#if target.OS == .Windows {
+		// Apply ~/.ssh/config before OS resolution so HostName/User/Port/IdentityFile overrides are honored,
+		// then resolve via Windows GetAddrInfoW so Tailscale MagicDNS short names (workhorse, house-desktop) work.
+		target_host := host
+		if home := os.get_env("USERPROFILE", context.temp_allocator); home != "" {
+			if cfg_bytes, cerr := os.read_entire_file(fmt.temp("{}\\.ssh\\config", home), context.temp_allocator); cerr == .None && len(cfg_bytes) > 0 {
+				cfg := ssh.parse_ssh_config(string(cfg_bytes), host)
+				if cfg.hostname != "" { target_host = cfg.hostname }
+				if opts.user == "" && cfg.user != "" { opts.user = cfg.user }
+				if opts.port == 0 && cfg.port != 0 { opts.port = cfg.port }
+				if opts.identity_file == "" && cfg.identity_file != "" { opts.identity_file = cfg.identity_file }
+				if opts.agent_path == "" && cfg.identity_agent != "" { opts.agent_path = cfg.identity_agent }
+				opts.use_ssh_config = false
+			}
+		}
+		if addrs, rwhy := resolve_host(target_host, opts.port != 0 ? opts.port : 22, context.temp_allocator); rwhy == "" && len(addrs) > 0 {
+			opts.host = addrs[0]
+		} else {
+			opts.host = target_host
+		}
+	}
+
+	client, err := ssh.ssh_connect(opts, heap)
 	if err != .None || client == nil {
 		return nil, nil, fmt.temp("ssh to {}: {}", dest, ssh_error_text(err))
 	}
