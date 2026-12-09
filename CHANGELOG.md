@@ -3,6 +3,11 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.11.0] - 2026-12-09 17:00
+
+### Added
+- **Built-in SSH client and per-host SSH transport.** Remote Rex connections over SSH now use Ardoise's built-in pure-Formula SSHv2 client (`std:net/ssh`) by default on Linux and Windows, multiplexing control and terminal streams over one connection without spawning `ssh` or binding local ports. You can switch between Built-in and System SSH globally in Settings (`ssh.transport`) or per computer in the Add a computer dialog and host context menu.
+
 ## [0.10.1] - 2026-12-09 16:33
 
 ### Added
@@ -109,6 +114,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.11.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.11.0
 [0.10.1]: https://github.com/sachahjkl/ardoise/releases/tag/v0.10.1
 [0.10.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.10.0
 [0.9.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.9.0
