@@ -84,7 +84,8 @@ App :: struct {
 	term_font, term_bold, term_italic, term_bold_italic: font.Font_Id,
 	term_font_serial: u64,
 	zooms:         ui.Zoom_Memory,            // each pane's zoom, by its id
-	ratios:        collections.Map(u32, f32), // a split's share while its handle is dragged, by its first pane
+	ratios:             collections.Map(u32, f32),  // a split's share while its handle is dragged, by its first pane
+	collapsed_sessions: collections.Map(u64, bool), // sidebar sessions whose tab sub-tree is collapsed
 	clip_id:       u64,                       // the clipboard read asked (a paste), and for which pane
 	clip_pane:     u32,
 	glyphs_seen:   bool,                      // (the start's trace: a frame drew a pane's text)
@@ -199,6 +200,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	debug_panel_register(app)
 	host_add_register(app)
 	app.ratios = collections.map_make(u32, f32, 8, heap)
+	app.collapsed_sessions = collections.map_make(u64, bool, 8, heap)
 	// Load locally saved remote computers and wire the window wake hook onto every host's connection.
 	hosts_load_saved(app.hosts)
 	hosts_set_wake(app.hosts, proc(user: rawptr) {
@@ -274,6 +276,7 @@ app_free :: proc(app: ^App) {
 	for o in collections.to_slice(&app.opened) { memory.free(o, heap) }
 	collections.destroy(&app.opened)
 	collections.destroy(&app.ratios)
+	collections.destroy(&app.collapsed_sessions)
 	ui.zoom_memory_destroy(&app.zooms)
 	if app.hosts != nil { hosts_free(app.hosts) }
 	ui.palette_destroy(&app.palette)

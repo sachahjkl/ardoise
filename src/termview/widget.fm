@@ -358,6 +358,10 @@ row_paint :: proc(v: ^View, dc: ^draw.Context, r: ^Row, pos: [2]f32) {
 	for run in collections.to_slice(&r.runs) {
 		text := string(r.text.data[run.from:run.to])
 		face := face_of(st, run.bold, run.italic)
+		if !run.wide && has_block_elements(text) {
+			paint_run_blocks(dc, face, m, pos.x, top, run.col, run.color, text, run.bold ? m.spacing_bold : m.spacing)
+			continue
+		}
 		x := at(pos.x, run.col, m.cell_w)
 		if run.wide {
 			// (a wide grapheme centered on its two cells, whatever its face's advance)
@@ -365,6 +369,97 @@ row_paint :: proc(v: ^View, dc: ^draw.Context, r: ^Row, pos: [2]f32) {
 			x += math.floor(max(0, 2 * m.cell_w - w) * 0.5)
 		}
 		draw.text_ex(dc, face, m.font_size, {x, top + m.ascent}, run.color, text, {letter_spacing = run.bold ? m.spacing_bold : m.spacing})
+	}
+}
+
+// Fast byte check for UTF-8 Unicode Block Elements U+2580..U+259F (bytes E2 96 80..9F).
+@(private = "file")
+has_block_elements :: proc(text: string) -> bool {
+	n := len(text)
+	for i := 0; i + 2 < n; i += 1 {
+		if text[i] == 0xE2 && text[i + 1] == 0x96 && text[i + 2] >= 0x80 && text[i + 2] <= 0x9F {
+			return true
+		}
+	}
+	return false
+}
+
+// Paints a run containing Unicode Block Elements (U+2580..U+259F): block elements render as pixel-aligned
+// geometry with soft = 0 so adjacent rows (fastfetch logos, TUI bars, charts) have no faint horizontal seams.
+@(private = "file")
+paint_run_blocks :: proc(dc: ^draw.Context, face: font.Font_Id, m: ^Metrics, origin_x, top: f32, start_col: u16, color: Color, text: string, spacing: f32) {
+	n := len(text)
+	col := start_col
+	seg_start := 0
+	seg_col := start_col
+	i := 0
+	for i < n {
+		if i + 2 < n && text[i] == 0xE2 && text[i + 1] == 0x96 && text[i + 2] >= 0x80 && text[i + 2] <= 0x9F {
+			if i > seg_start {
+				sx := origin_x + f32(seg_col) * m.cell_w
+				draw.text_ex(dc, face, m.font_size, {sx, top + m.ascent}, color, text[seg_start:i], {letter_spacing = spacing})
+			}
+			cp := u32(0x2580) + u32(text[i + 2] - 0x80)
+			draw_block_element(dc, origin_x + f32(col) * m.cell_w, top, m.cell_w, m.cell_h, cp, color)
+			i += 3
+			col += 1
+			seg_start = i
+			seg_col = col
+			continue
+		}
+		// Advance one UTF-8 code point (single-width cell in a non-wide run).
+		b := text[i]
+		step := 1
+		switch {
+		case b < 0x80: step = 1
+		case b < 0xE0: step = 2
+		case b < 0xF0: step = 3
+		case:          step = 4
+		}
+		if i + step > n { step = n - i }
+		i += step
+		col += 1
+	}
+	if seg_start < n {
+		sx := origin_x + f32(seg_col) * m.cell_w
+		draw.text_ex(dc, face, m.font_size, {sx, top + m.ascent}, color, text[seg_start:n], {letter_spacing = spacing})
+	}
+}
+
+// Pixel-aligned geometry for Unicode Block Elements U+2580..U+259F (soft = 0 for seamless tiling across cells and rows).
+@(private = "file")
+draw_block_element :: proc(dc: ^draw.Context, x, y, w, h: f32, cp: u32, color: Color) {
+	x0, y0, x1, y1 := x, y, x + w, y + h
+	xm := math.round(x + w * 0.5)
+	ym := math.round(y + h * 0.5)
+	switch cp {
+	case 0x2580: // ▀ upper half
+		draw.rect(dc, {{x0, y0}, {x1, ym}}, color, soft = 0)
+	case 0x2581 ..= 0x2587: // ▁..▇ lower 1/8..7/8
+		k := f32(cp - 0x2580)
+		draw.rect(dc, {{x0, math.round(y1 - h * k / 8)}, {x1, y1}}, color, soft = 0)
+	case 0x2588: // █ full block
+		draw.rect(dc, {{x0, y0}, {x1, y1}}, color, soft = 0)
+	case 0x2589 ..= 0x258F: // ▉..▏ left 7/8..1/8
+		k := f32(8 - (cp - 0x2588))
+		draw.rect(dc, {{x0, y0}, {math.round(x0 + w * k / 8), y1}}, color, soft = 0)
+	case 0x2590: // ▐ right half
+		draw.rect(dc, {{xm, y0}, {x1, y1}}, color, soft = 0)
+	case 0x2591 ..= 0x2593: // ░ ▒ ▓ shades
+		c := color
+		c.a *= f32(cp - 0x2590) * 0.25
+		draw.rect(dc, {{x0, y0}, {x1, y1}}, c, soft = 0)
+	case 0x2594: // ▔ upper 1/8
+		draw.rect(dc, {{x0, y0}, {x1, math.round(y0 + h / 8)}}, color, soft = 0)
+	case 0x2595: // ▕ right 1/8
+		draw.rect(dc, {{math.round(x1 - w / 8), y0}, {x1, y1}}, color, soft = 0)
+	case 0x2596 ..= 0x259F: // ▖..▟ quadrants (bit 1=UL, 2=UR, 4=LL, 8=LR)
+		quads := [10]u8{4, 8, 1, 13, 9, 7, 11, 2, 6, 14}
+		mask := quads[cp - 0x2596]
+		if (mask & 1) != 0 { draw.rect(dc, {{x0, y0}, {xm, ym}}, color, soft = 0) }
+		if (mask & 2) != 0 { draw.rect(dc, {{xm, y0}, {x1, ym}}, color, soft = 0) }
+		if (mask & 4) != 0 { draw.rect(dc, {{x0, ym}, {xm, y1}}, color, soft = 0) }
+		if (mask & 8) != 0 { draw.rect(dc, {{xm, ym}, {x1, y1}}, color, soft = 0) }
 	}
 }
 

@@ -48,7 +48,7 @@
       fontconfig
       freetype
       dbus
-      curl # (trame:http opens libcurl at run time)
+      curl.out # (trame:http opens libcurl.so.4 at run time; curl's default output is bin)
     ];
 
     # APP_VERSION of src/main.fm
