@@ -12,7 +12,8 @@ time :: #import "std:temporal"
 strconv :: #import "std:text/strconv"
 http :: #import "trame:http"
 
-DEFAULT_REMOTE_REX_SOCK :: "/run/rex/server.sock"
+DEFAULT_REMOTE_REX_SOCK  :: "/run/rex/server.sock"
+REX_TAILSCALE_SERVE_PORT :: 7297
 
 // Parses `ssh://[user@]host[/remote/sock]`; defaults `remote_sock` to `/run/rex/server.sock`.
 parse_ssh_endpoint :: proc(endpoint: string) -> (dest, remote_sock: string, ok: bool) {
@@ -60,7 +61,11 @@ endpoint_url :: proc(endpoint, path: string, allocator: Allocator = context.temp
 	case strings.has_prefix(e, "https://"):
 		base, _ = strings.concatenate([]string{"wss://", e[len("https://"):]}, context.temp_allocator)
 	case has_port(e):
-		base, _ = strings.concatenate([]string{"ws://", e}, context.temp_allocator)
+		scheme := "ws://"
+		if colon := strings.last_index_byte(e, ':'); colon > 0 && strings.has_suffix(e[:colon], ".ts.net") {
+			scheme = "wss://"
+		}
+		base, _ = strings.concatenate([]string{scheme, e}, context.temp_allocator)
 	case strings.count(e, ":") > 1 && !strings.has_prefix(e, "["):
 		// Bare IPv6 literal without brackets: wrap in brackets so URL parsing stays unambiguous.
 		base = fmt.temp("wss://[{}]", e)

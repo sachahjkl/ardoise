@@ -19,6 +19,11 @@ resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.tem
 	return nil, "TCP resolution not supported on this platform"
 }
 
+resolve_canon_host :: proc(host: string, allocator: Allocator = context.temp_allocator) -> string {
+	_ = host; _ = allocator
+	return ""
+}
+
 dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Second) -> (tr: ^Transport, why: string) {
 	_ = host; _ = port; _ = timeout
 	return nil, "TCP transport not supported on this platform"

@@ -151,7 +151,7 @@ ssh_error_text :: proc(err: ssh.Error) -> string {
 	case .Io_Error:              return "network I/O error"
 	case .Timed_Out:             return "connection timed out"
 	case .Closed:                return "connection closed"
-	case .Auth_Denied:           return "SSH authentication denied"
+	case .Auth_Denied:           return "SSH authentication denied (built-in SSH requires an Ed25519 key or ssh-agent; use System SSH or Rex Tailscale Serve)"
 	case .Channel_Open_Failed:   return "failed to open remote Rex socket"
 	case .Key_Parse_Failed:      return "failed to parse SSH key"
 	case .Key_Encrypted:         return "SSH key requires passphrase (use ssh-agent)"
@@ -200,26 +200,34 @@ ssh_internal_open :: proc(dest, remote_sock: string) -> (sess: ^Ssh_Session, ws:
 		host_key_policy = .Trust_On_First_Use,
 		timeout         = 8 * time.Second,
 	}
+	// Apply ~/.ssh/config before OS resolution so HostName/User/Port/IdentityFile overrides are honored,
+	// then resolve via OS getaddrinfo / GetAddrInfoW so Tailscale MagicDNS short names work on both Linux and Windows.
+	target_host := host
+	cfg_path := ""
 	#if target.OS == .Windows {
-		// Apply ~/.ssh/config before OS resolution so HostName/User/Port/IdentityFile overrides are honored,
-		// then resolve via Windows GetAddrInfoW so Tailscale MagicDNS short names (workhorse, house-desktop) work.
-		target_host := host
 		if home := os.get_env("USERPROFILE", context.temp_allocator); home != "" {
-			if cfg_bytes, cerr := os.read_entire_file(fmt.temp("{}\\.ssh\\config", home), context.temp_allocator); cerr == .None && len(cfg_bytes) > 0 {
-				cfg := ssh.parse_ssh_config(string(cfg_bytes), host)
-				if cfg.hostname != "" { target_host = cfg.hostname }
-				if opts.user == "" && cfg.user != "" { opts.user = cfg.user }
-				if opts.port == 0 && cfg.port != 0 { opts.port = cfg.port }
-				if opts.identity_file == "" && cfg.identity_file != "" { opts.identity_file = cfg.identity_file }
-				if opts.agent_path == "" && cfg.identity_agent != "" { opts.agent_path = cfg.identity_agent }
-				opts.use_ssh_config = false
-			}
+			cfg_path = fmt.temp("{}\\.ssh\\config", home)
 		}
-		if addrs, rwhy := resolve_host(target_host, opts.port != 0 ? opts.port : 22, context.temp_allocator); rwhy == "" && len(addrs) > 0 {
-			opts.host = addrs[0]
-		} else {
-			opts.host = target_host
+	} else {
+		if home := os.get_env("HOME", context.temp_allocator); home != "" {
+			cfg_path = fmt.temp("{}/.ssh/config", home)
 		}
+	}
+	if cfg_path != "" {
+		if cfg_bytes, cerr := os.read_entire_file(cfg_path, context.temp_allocator); cerr == .None && len(cfg_bytes) > 0 {
+			cfg := ssh.parse_ssh_config(string(cfg_bytes), host)
+			if cfg.hostname != "" { target_host = cfg.hostname }
+			if opts.user == "" && cfg.user != "" { opts.user = cfg.user }
+			if opts.port == 0 && cfg.port != 0 { opts.port = cfg.port }
+			if opts.identity_file == "" && cfg.identity_file != "" { opts.identity_file = cfg.identity_file }
+			if opts.agent_path == "" && cfg.identity_agent != "" { opts.agent_path = cfg.identity_agent }
+			opts.use_ssh_config = false
+		}
+	}
+	if addrs, rwhy := resolve_host(target_host, opts.port != 0 ? opts.port : 22, context.temp_allocator); rwhy == "" && len(addrs) > 0 {
+		opts.host = addrs[0]
+	} else {
+		opts.host = target_host
 	}
 
 	client, err := ssh.ssh_connect(opts, heap)

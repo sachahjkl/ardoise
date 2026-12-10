@@ -186,6 +186,22 @@ resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.tem
 	return collections.to_slice(&out), ""
 }
 
+// Resolves `host` to its canonical DNS name (e.g. Tailscale MagicDNS `workhorse` -> `workhorse.<tailnet>.ts.net`).
+resolve_canon_host :: proc(host: string, allocator: Allocator = context.temp_allocator) -> string {
+	if host == "" { return "" }
+	chost, _ := strings.clone_to_cstring(host, context.temp_allocator)
+	AI_CANONNAME :: c.int(0x0002)
+	hints := Addr_Info{ai_flags = AI_CANONNAME, ai_family = 0, ai_socktype = c.int(posix.Sock.STREAM)}
+	res: ^Addr_Info
+	if getaddrinfo(chost, nil, &hints, &res) != 0 || res == nil { return "" }
+	defer freeaddrinfo(res)
+	if res.ai_canonname == nil { return "" }
+	canon := strings.trim_right(string(res.ai_canonname), ".")
+	if canon == "" { return "" }
+	out, _ := strings.clone(canon, allocator)
+	return out
+}
+
 // Dials a TCP connection to `host:port` using OS getaddrinfo (IPv4 and IPv6) with a connect timeout.
 dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Second) -> (tr: ^Transport, why: string) {
 	if host == "" || port == 0 { return nil, "invalid host or port" }

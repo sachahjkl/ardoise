@@ -92,10 +92,29 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 			ssh_session_release(ssh_sess)
 			return nil, wwhy
 		}
-	} else {
-		ws, wwhy = ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL, autostart)
-		if ws == nil && is_bare_host(endpoint) {
-			sws, st, ss, sep, swhy := open_ssh(strings.trim_space(endpoint), DEFAULT_REMOTE_REX_SOCK, ssh_transport)
+	} else if is_bare_host(endpoint) {
+		bare := strings.trim_space(endpoint)
+		canon := resolve_canon_host(bare, context.temp_allocator)
+		if strings.has_suffix(canon, ".ts.net") {
+			// Native Rex Tailscale Serve listens on HTTPS port 7297 by default; also try port 443 for embedded tsnet nodes.
+			ts_ep := fmt.temp("wss://{}:{}", canon, REX_TAILSCALE_SERVE_PORT)
+			ws, wwhy = ws_connect_endpoint(ts_ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
+			if ws != nil {
+				dial_ep = ts_ep
+			} else {
+				ts_443 := fmt.temp("wss://{}", canon)
+				ws443, why443 := ws_connect_endpoint(ts_443, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
+				if ws443 != nil {
+					ws, wwhy, dial_ep = ws443, "", ts_443
+				} else if why443 != "" {
+					wwhy = why443
+				}
+			}
+		} else {
+			ws, wwhy = ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL, autostart)
+		}
+		if ws == nil {
+			sws, st, ss, sep, swhy := open_ssh(bare, DEFAULT_REMOTE_REX_SOCK, ssh_transport)
 			if sws != nil {
 				ws, tunnel, ssh_sess, dial_ep, wwhy = sws, st, ss, sep, ""
 			} else {
@@ -104,6 +123,8 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 				if swhy != "" { wwhy = fmt.temp("{}; {}", wwhy, swhy) }
 			}
 		}
+	} else {
+		ws, wwhy = ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL, autostart)
 	}
 	if ws == nil {
 		ssh_tunnel_close(tunnel)

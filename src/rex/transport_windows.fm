@@ -340,6 +340,24 @@ resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.tem
 	return collections.to_slice(&out), ""
 }
 
+// Resolves `host` to its canonical DNS name (e.g. Tailscale MagicDNS `workhorse` -> `workhorse.<tailnet>.ts.net`).
+resolve_canon_host :: proc(host: string, allocator: Allocator = context.temp_allocator) -> string {
+	if host == "" || !ensure_wsa() { return "" }
+	whost := win.utf8_to_wstring(host, context.temp_allocator)
+	AI_CANONNAME :: i32(0x0002)
+	hints := ADDRINFOW{ai_flags = AI_CANONNAME, ai_family = AF_UNSPEC, ai_socktype = SOCK_STREAM}
+	res: ^ADDRINFOW
+	if GetAddrInfoW(win.LPCWSTR(whost), nil, &hints, &res) != 0 || res == nil { return "" }
+	defer FreeAddrInfoW(res)
+	if res.ai_canonname == nil { return "" }
+	canon, err := win.wstring_to_utf8(win.wstring(res.ai_canonname), allocator = context.temp_allocator)
+	if err != nil { return "" }
+	canon = strings.trim_right(canon, ".")
+	if canon == "" { return "" }
+	out, _ := strings.clone(canon, allocator)
+	return out
+}
+
 // Dials a TCP connection to `host:port` using Windows GetAddrInfoW (IPv4 and IPv6) with a connect timeout.
 dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Second) -> (tr: ^Transport, why: string) {
 	if host == "" || port == 0 { return nil, "invalid host or port" }
