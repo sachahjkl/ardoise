@@ -133,13 +133,15 @@ build_title :: proc(app: ^App, em: f32) {
 				labels[i] = fmt.temp("{}###tab{}", tab_label(&t), t.id)
 				if t.id == s.active { selected = i }
 			}
-			Tab_Draw_Ctx :: struct { app: ^App, session: ^Session_M }
+			Tab_Draw_Ctx :: struct { app: ^App, session: ^Session_M, rename_tab: u32 }
 			tctx := Tab_Draw_Ctx{app = app, session = s}
 			ui.next({height = ui.pct(1)})
 			res := ui.tabs_ex("###tabs", labels, nil, &selected, {style = .Underline, content = proc(user: rawptr, it: ui.Tab_Content) {
 				ctx := (^Tab_Draw_Ctx)(user)
 				if it.index < 0 || it.index >= len(ctx.session.tabs) { return }
+				it.box.flags += {.Middle_Click}
 				t := &ctx.session.tabs[it.index]
+				if ui.signal(it.box).double_clicked { ctx.rename_tab = t.id }
 				prog := ""
 				if p := tab_pane(t, t.active); p != nil { prog = p.program }
 				brand := tab_brand(t)
@@ -167,6 +169,7 @@ build_title :: proc(app: ^App, em: f32) {
 				ui.spacer(ui.px(pad))
 			}, user = &tctx})
 			if res.changed { tab_select(app, s.tabs[selected].id) }
+			if tctx.rename_tab != 0 { tab_select(app, tctx.rename_tab); rename_ask(app, .Tab) }
 			if res.closed >= 0 { tab_close_id(app, s.tabs[res.closed].rex_id) }
 			if res.menu >= 0 {
 				app.menu_tab = s.tabs[res.menu].id

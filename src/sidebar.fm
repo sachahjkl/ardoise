@@ -160,6 +160,10 @@ session_tree :: proc(app: ^App, h: ^Host, s: ^Session_M, em: f32) {
 			o = {face = .Row, quiet = !shown, left = true, width = ui.fill(), height = row_h,
 				selected = sess_selected, icon_font = ui.lucide_icons()})
 		if sig.clicked { host_show(app, h, s.id) }
+		if sig.double_clicked {
+			host_show(app, h, s.id)
+			rename_ask(app, .Session)
+		}
 		if sig.right_clicked {
 			host_show(app, h, s.id)
 			ui.menu_open(SESSION_MENU, ui.mouse_pos())
@@ -209,7 +213,7 @@ sidebar_tab_row :: proc(app: ^App, h: ^Host, s: ^Session_M, t: ^Tab_M, active: b
 		box: ^ui.Box
 		if ui.tags("row", active ? "selected" : "") {
 			ui.next({width = ui.fill(), height = ui.px(row_h), radius = em * 0.25, axis = .X, cross = .Center})
-			box = ui.build_box({.Clickable, .Draw_Background, .Clip}, fmt.temp("###stab_{:x}_{}_{}", uintptr(h), s.id, t.id))
+			box = ui.build_box({.Clickable, .Middle_Click, .Draw_Background, .Clip}, fmt.temp("###stab_{:x}_{}_{}", uintptr(h), s.id, t.id))
 		}
 		if box != nil {
 			if ui.parent(box) {
@@ -234,6 +238,11 @@ sidebar_tab_row :: proc(app: ^App, h: ^Host, s: ^Session_M, t: ^Tab_M, active: b
 			if sig.clicked {
 				host_show(app, h, s.id)
 				tab_select(app, t.id)
+			}
+			if sig.double_clicked {
+				host_show(app, h, s.id)
+				tab_select(app, t.id)
+				rename_ask(app, .Tab)
 			}
 			if sig.right_clicked {
 				host_show(app, h, s.id)

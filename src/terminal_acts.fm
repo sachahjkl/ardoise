@@ -296,9 +296,11 @@ copy_selection :: proc(app: ^App) {
 	if pv == nil { return }
 	text := termview.selection_text(&pv.view, context.temp_allocator)
 	if termview.mark_active(&pv.view) {
-		termview.mark_exit(&pv.view, drop_selection = false)
-		host_settle(app)
+		termview.mark_exit(&pv.view, drop_selection = true)
+	} else {
+		termview.selection_drop(&pv.view)
 	}
+	host_settle(app)
 	if text == "" { return }
 	platform.set_clipboard(app.main.win, text)
 	ui.announce(&app.announcer, .Good, i18n.tr("Copied"))
