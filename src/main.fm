@@ -13,7 +13,7 @@ prefs_page :: #import "trame:prefs_page"
 process :: #import "trame:process"
 setup :: #import "trame:setup"
 
-APP_VERSION :: "0.13.0"
+APP_VERSION :: "0.13.1"
 APP_NAME    :: "ardoise"
 APP_TITLE   :: "Ardoise"
 APP_FOLDER  :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
