@@ -265,6 +265,7 @@ View :: struct {
 	last_key:      platform.Key,         // the last key pressed: its Text comes after it
 	last_mods:     platform.Modifiers,
 	find:          Search_View,          // scrollback + screen search state (allocated only while find bar is open)
+	mark:          Mark_State,           // keyboard cursor / selection mode (Ctrl+Shift+M)
 }
 
 // `cols` and `rows`: the size the source starts with, until the grid is laid out.

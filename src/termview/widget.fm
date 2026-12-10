@@ -161,6 +161,7 @@ scroll_sync :: proc(v: ^View, b: ^ui.Box, laid: bool) {
 // Whether the cursor blinks now: asked for by the program, allowed by the style, with the keyboard.
 @(private)
 blinks :: proc(v: ^View) -> bool {
+	if v.mark.active { return false }
 	c := v.picture.cursor
 	return v.style.blink && c.blinking && c.shown && v.focused
 }
@@ -492,6 +493,10 @@ picture_free :: proc(v: ^View, pic: ^draw.Picture) {
 // Solid with the keyboard (in the shape the program asked for), hollow without it; off for half a blink.
 @(private)
 draw_cursor :: proc(v: ^View, dc: ^draw.Context, origin: [2]f32) {
+	if v.mark.active {
+		draw_mark_cursor(v, dc, origin)
+		return
+	}
 	c := v.picture.cursor
 	if !c.shown { return }
 	if c.x != v.blink_at.x || c.y != v.blink_at.y { v.blink_at, v.blink_ms = {c.x, c.y}, ui.now_ms() }   // (it moved: shown at once)

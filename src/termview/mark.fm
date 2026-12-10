@@ -1,0 +1,311 @@
+#module termview
+
+// Mark mode: a movable keyboard cursor over the terminal grid (Windows Terminal Ctrl+Shift+M style).
+// Arrows and vim keys move the cursor and scroll the viewport at the top/bottom edges; Shift+motion or
+// Space/v selects text across the screen and scrollback; Enter/y copies and exits; Esc/q cancels.
+
+#import "std:math"
+#import "std:memory"
+draw :: #import "trame:draw"
+platform :: #import "trame:platform"
+ui :: #import "trame:ui"
+
+Mark_State :: struct {
+	active:    bool,
+	x, y:      int,    // viewport cell coordinates (0 ..< cols, 0 ..< rows)
+	selecting: bool,   // selection anchor is currently tracked in Source
+	sticky:    bool,   // visual selection toggled by Space/v (plain movement extends)
+}
+
+mark_active :: proc(v: ^View) -> bool { return v.mark.active }
+mark_selecting :: proc(v: ^View) -> bool { return v.mark.active && (v.mark.selecting || v.mark.sticky) }
+
+mark_enter :: proc(v: ^View) {
+	if v.press != .None { press_end(v) }
+	x, y := 0, max(v.rows - 1, 0)
+	if v.picture.cursor.shown {
+		c := cell_clamp(v, {v.picture.cursor.x, v.picture.cursor.y})
+		x, y = c.x, c.y
+	}
+	v.mark = {active = true, x = x, y = y}
+}
+
+// Exits mark mode. When `drop_selection` is false (Enter/y copy), releases the tracked anchor while leaving
+// the selection intact so the caller can read selection_text.
+mark_exit :: proc(v: ^View, drop_selection: bool = true) {
+	if !v.mark.active { return }
+	if drop_selection {
+		selection_drop(v)
+	} else if v.mark.selecting && v.source.select != nil {
+		_ = v.source.select(v.source.data, .End, {})
+	}
+	v.mark = {}
+}
+
+mark_toggle :: proc(v: ^View) -> bool {
+	if v.mark.active {
+		mark_exit(v, true)
+		return false
+	}
+	mark_enter(v)
+	return true
+}
+
+// Handles a key press while mark mode is active. Never forwards keys to the PTY.
+@(private)
+mark_key :: proc(v: ^View, e: platform.Event) -> Outcome {
+	if ui.zoom_key_action(e.key, e.mods) != .None { return .Ignored }
+	if modifier_key(e.key) { return .Taken }
+
+	// Exit / cancel
+	if e.key == .Escape || (e.key == .Q && e.mods == {}) {
+		mark_exit(v, true)
+		return .Taken
+	}
+
+	// Copy selection and exit
+	if e.key == .Return || (e.key == .Y && e.mods == {}) || (e.key == .C && e.mods == {.Ctrl, .Shift}) || (e.key == .Insert && e.mods == {.Ctrl}) {
+		if has_selection(v) {
+			mark_exit(v, drop_selection = false)
+			return .Copy
+		}
+		mark_exit(v, true)
+		return .Taken
+	}
+
+	// Toggle sticky selection (Space or v)
+	if (e.key == .Space || e.key == .V) && e.mods == {} {
+		if v.mark.sticky {
+			v.mark.sticky = false
+			v.mark.selecting = false
+			selection_drop(v)
+		} else {
+			v.mark.sticky = true
+			v.mark.selecting = true
+			c := cell_clamp(v, {v.mark.x, v.mark.y})
+			if v.source.select != nil {
+				_ = v.source.select(v.source.data, .Begin, c)
+				_ = v.source.select(v.source.data, .Extend, c)
+			}
+		}
+		return .Taken
+	}
+
+	// Navigation + optional selection extension
+	ctrl := .Ctrl in e.mods
+	alt := .Alt in e.mods
+	shift := .Shift in e.mods
+	if alt { return .Taken }
+
+	extend := shift || v.mark.sticky
+	moved := false
+	old_cell := cell_clamp(v, {v.mark.x, v.mark.y})
+
+	switch {
+	case (e.key == .Left && !ctrl) || (e.key == .H && e.mods == {}):
+		mark_begin_if(v, extend, old_cell)
+		mark_step_x(v, -1)
+		moved = true
+	case (e.key == .Right && !ctrl) || (e.key == .L && e.mods == {}):
+		mark_begin_if(v, extend, old_cell)
+		mark_step_x(v, 1)
+		moved = true
+	case (e.key == .Up && !ctrl) || (e.key == .K && e.mods == {}):
+		mark_begin_if(v, extend, old_cell)
+		mark_step_y(v, -1)
+		moved = true
+	case (e.key == .Down && !ctrl) || (e.key == .J && e.mods == {}):
+		mark_begin_if(v, extend, old_cell)
+		mark_step_y(v, 1)
+		moved = true
+	case (e.key == .Left && ctrl) || (e.key == .B && e.mods == {}):
+		mark_begin_if(v, extend, old_cell)
+		mark_word_step(v, -1)
+		moved = true
+	case (e.key == .Right && ctrl) || (e.key == .W && e.mods == {}):
+		mark_begin_if(v, extend, old_cell)
+		mark_word_step(v, 1)
+		moved = true
+	case (e.key == .Home && ctrl) || (e.key == .G && e.mods == {}):
+		mark_begin_if(v, extend, old_cell)
+		scroll(v, -1_000_000)
+		v.mark.x, v.mark.y = 0, 0
+		moved = true
+	case (e.key == .End && ctrl) || (e.key == .G && e.mods == {.Shift}):
+		// Shift+G is vim's "go to bottom"; only extend if sticky selection is on (or Ctrl+Shift+End).
+		if e.key == .G && !v.mark.sticky { extend = false }
+		mark_begin_if(v, extend, old_cell)
+		scroll_bottom(v)
+		v.mark.x, v.mark.y = 0, max(v.rows - 1, 0)
+		moved = true
+	case (e.key == .Home && !ctrl) || (e.key == .N0 && e.mods == {}):
+		mark_begin_if(v, extend, old_cell)
+		v.mark.x = 0
+		moved = true
+	case (e.key == .End && !ctrl) || (e.key == .N4 && e.mods == {.Shift}):
+		if e.key == .N4 && !v.mark.sticky { extend = false }
+		mark_begin_if(v, extend, old_cell)
+		v.mark.x = mark_line_end(v, v.mark.y)
+		moved = true
+	case e.key == .Page_Up && !ctrl:
+		mark_begin_if(v, extend, old_cell)
+		mark_page_step(v, -1)
+		moved = true
+	case e.key == .Page_Down && !ctrl:
+		mark_begin_if(v, extend, old_cell)
+		mark_page_step(v, 1)
+		moved = true
+	}
+
+	if moved {
+		c := cell_clamp(v, {v.mark.x, v.mark.y})
+		v.mark.x, v.mark.y = c.x, c.y
+		if extend {
+			if v.source.select != nil { _ = v.source.select(v.source.data, .Extend, c) }
+		} else if v.mark.selecting {
+			selection_drop(v)
+			v.mark.selecting = false
+		}
+	}
+	return .Taken
+}
+
+@(private = "file")
+mark_begin_if :: proc(v: ^View, extend: bool, at: [2]int) {
+	if !extend || v.mark.selecting { return }
+	v.mark.selecting = true
+	if v.source.select != nil { _ = v.source.select(v.source.data, .Begin, at) }
+}
+
+@(private = "file")
+mark_step_x :: proc(v: ^View, dx: int) {
+	if v.cols <= 0 { return }
+	nx := v.mark.x + dx
+	if nx < 0 {
+		if mark_step_y(v, -1) {
+			v.mark.x = v.cols - 1
+		} else {
+			v.mark.x = 0
+		}
+		return
+	}
+	if nx >= v.cols {
+		if mark_step_y(v, 1) {
+			v.mark.x = 0
+		} else {
+			v.mark.x = v.cols - 1
+		}
+		return
+	}
+	v.mark.x = nx
+}
+
+// Moves vertically by `dy`, scrolling the viewport when hitting the top or bottom visible edge.
+// Returns true if either the cursor row or the scroll offset changed.
+@(private = "file")
+mark_step_y :: proc(v: ^View, dy: int) -> bool {
+	if v.rows <= 0 { return false }
+	ny := v.mark.y + dy
+	if ny >= 0 && ny < v.rows {
+		v.mark.y = ny
+		return true
+	}
+	before, ok := scrollbar(v)
+	if ny < 0 {
+		scroll(v, ny)
+		v.mark.y = 0
+	} else {
+		scroll(v, ny - (v.rows - 1))
+		v.mark.y = v.rows - 1
+	}
+	after, ok2 := scrollbar(v)
+	return ok && ok2 && after.offset != before.offset
+}
+
+@(private = "file")
+mark_page_step :: proc(v: ^View, dir: int) {
+	step := max(v.rows - 1, 1)
+	before, ok := scrollbar(v)
+	scroll(v, dir * step)
+	after, ok2 := scrollbar(v)
+	if !ok || !ok2 || after.offset == before.offset {
+		v.mark.y = dir < 0 ? 0 : max(v.rows - 1, 0)
+	}
+}
+
+@(private = "file")
+char_class :: proc(r: rune) -> u8 {
+	if r <= ' ' { return 0 }
+	if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r >= 0x80 { return 1 }
+	return 2
+}
+
+@(private = "file")
+row_runes_at :: proc(v: ^View, y: int) -> []rune {
+	txt := row_text(v, y, context.temp_allocator)
+	n := max(v.cols, 1)
+	out, _ := memory.make_slice(rune, n, context.temp_allocator)
+	for i in 0 ..< n { out[i] = ' ' }
+	col := 0
+	for r in txt {
+		if col >= n { break }
+		out[col] = r
+		col += 1
+	}
+	return out
+}
+
+@(private = "file")
+mark_line_end :: proc(v: ^View, y: int) -> int {
+	cells := row_runes_at(v, y)
+	for i := len(cells) - 1; i >= 0; i -= 1 {
+		if cells[i] > ' ' { return i }
+	}
+	return 0
+}
+
+@(private = "file")
+mark_word_step :: proc(v: ^View, dir: int) {
+	if v.cols <= 0 || v.rows <= 0 { return }
+	cells := row_runes_at(v, v.mark.y)
+	x := clamp(v.mark.x, 0, len(cells) - 1)
+	if dir > 0 {
+		cls := char_class(cells[x])
+		for x < len(cells) && char_class(cells[x]) == cls { x += 1 }
+		for x < len(cells) && char_class(cells[x]) == 0 { x += 1 }
+		if x >= len(cells) {
+			if mark_step_y(v, 1) { v.mark.x = 0 } else { v.mark.x = len(cells) - 1 }
+		} else {
+			v.mark.x = x
+		}
+	} else {
+		if x == 0 {
+			if mark_step_y(v, -1) { v.mark.x = mark_line_end(v, v.mark.y) }
+			return
+		}
+		x -= 1
+		for x > 0 && char_class(cells[x]) == 0 { x -= 1 }
+		cls := char_class(cells[x])
+		for x > 0 && char_class(cells[x - 1]) == cls { x -= 1 }
+		v.mark.x = x
+	}
+}
+
+// Draws the movable mark-mode cursor: high-contrast cyan while navigating, amber while selecting.
+@(private)
+draw_mark_cursor :: proc(v: ^View, dc: ^draw.Context, origin: [2]f32) {
+	if !v.mark.active || v.cols <= 0 || v.rows <= 0 { return }
+	m := &v.metrics
+	c := cell_clamp(v, {v.mark.x, v.mark.y})
+	left := math.floor(origin.x + f32(c.x) * m.cell_w)
+	top := math.floor(origin.y + f32(c.y) * m.cell_h)
+	r := draw.Rect{{left, top}, {math.floor(left + m.cell_w), math.floor(top + m.cell_h)}}
+	accent := mark_selecting(v) ? Color{1.0, 0.72, 0.18, 1.0} : Color{0.28, 0.78, 1.0, 1.0}
+	fill := Color{accent.r, accent.g, accent.b, 0.42}
+	draw.rect(dc, r, fill, soft = 0)
+	t := max(2, math.round(2 * ui.scale()))
+	draw.rect(dc, {r.min, {r.max.x, r.min.y + t}}, accent, soft = 0)
+	draw.rect(dc, {{r.min.x, r.max.y - t}, r.max}, accent, soft = 0)
+	draw.rect(dc, {r.min, {r.min.x + t, r.max.y}}, accent, soft = 0)
+	draw.rect(dc, {{r.max.x - t, r.min.y}, r.max}, accent, soft = 0)
+}

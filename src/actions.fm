@@ -32,6 +32,7 @@ Action :: enum u8 {
 	Previous_Prompt,
 	Next_Prompt,
 	Find,
+	Mark_Mode,
 	Copy,
 	Copy_Last_Output,
 	Paste,
@@ -89,6 +90,7 @@ ACTIONS := [Action]ui.Command{
 	.Previous_Prompt  = {id = "previous_prompt", label = i18n.later("Previous command"), group = i18n.later("Panes"), keys = {{.Up, {.Ctrl, .Shift}}}, icon = lucide.CHEVRONS_UP, tags = {"prompt", "osc 133", "jump", "scroll"}, scope = .Window},
 	.Next_Prompt      = {id = "next_prompt", label = i18n.later("Next command"), group = i18n.later("Panes"), keys = {{.Down, {.Ctrl, .Shift}}}, icon = lucide.CHEVRONS_DOWN, tags = {"prompt", "osc 133", "jump", "scroll"}, scope = .Window},
 	.Find             = {id = "find", label = i18n.later("Find in terminal"), group = i18n.later("Edit"), keys = {{.F, {.Ctrl, .Shift}}}, icon = lucide.SEARCH, tags = {"find", "search", "scrollback", "grep"}, scope = .Window},
+	.Mark_Mode        = {id = "mark_mode", label = i18n.later("Mark mode"), group = i18n.later("Edit"), keys = {{.M, {.Ctrl, .Shift}}}, icon = lucide.TEXT_CURSOR, tags = {"mark", "cursor", "select", "copy", "keyboard", "scroll"}, scope = .Window, toggle = true},
 	.Copy             = {id = "copy", label = i18n.later("Copy"), group = i18n.later("Edit"), keys = {{.C, {.Ctrl, .Shift}}}, icon = lucide.COPY, tags = {"clipboard", "selection"}, scope = .Window},
 	.Copy_Last_Output = {id = "copy_last_output", label = i18n.later("Copy last command output"), group = i18n.later("Edit"), keys = {{.O, {.Ctrl, .Shift}}}, icon = lucide.CLIPBOARD_COPY, tags = {"copy", "output", "command", "osc 133", "clipboard"}, scope = .Window},
 	.Paste            = {id = "paste", label = i18n.later("Paste"), group = i18n.later("Edit"), keys = {{.V, {.Ctrl, .Shift}}}, icon = lucide.CLIPBOARD_PASTE, tags = {"clipboard"}, scope = .Window},
@@ -138,7 +140,7 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 	case .Update_Install:  return update_available(app)
 	case .Update_Restart:  return update_installed(app)
 	case .Check_Updates:   return has_updater(app)
-	case .Find, .Copy, .Copy_Last_Output, .Paste, .Select_All, .Clear, .Close_Pane, .Split_Right, .Split_Down, .Zoom_Pane, .Previous_Prompt, .Next_Prompt:
+	case .Find, .Mark_Mode, .Copy, .Copy_Last_Output, .Paste, .Select_All, .Clear, .Close_Pane, .Split_Right, .Split_Down, .Zoom_Pane, .Previous_Prompt, .Next_Prompt:
 		return focused_pane(app) != nil
 	case .New_Tab, .Close_Tab, .Next_Tab, .Previous_Tab, .Rename_Tab, .Rename_Session, .Kill_Session:
 		return shown_session(app) != nil
@@ -152,6 +154,7 @@ action_on :: proc(app: ^App, a: Action) -> bool {
 	case .Sidebar:     return app.settings.sidebar && !app.sidebar_auto_hidden
 	case .Full_Screen: return platform.is_fullscreen(app.main.win)
 	case .Zoom_Pane:   return app.pane_zoomed != 0 && app.pane_zoomed == app.focus
+	case .Mark_Mode:   return mark_mode_active(app)
 	}
 	return false
 }
@@ -186,6 +189,7 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Previous_Prompt:  prompt_jump(app, -1)
 	case .Next_Prompt:      prompt_jump(app, 1)
 	case .Find:             find_open(app)
+	case .Mark_Mode:        mark_mode_toggle(app)
 	case .Copy:             copy_selection(app)
 	case .Copy_Last_Output: copy_last_output(app)
 	case .Paste:           paste_ask(app)

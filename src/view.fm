@@ -576,6 +576,12 @@ title_follow :: proc(app: ^App) {
 @(private = "file")
 status_words :: proc(app: ^App) -> string {
 	if app.status != "" && ui.now_ms() < app.status_until { return app.status }
+	if pv := focused_pane(app); pv != nil && termview.mark_active(&pv.view) {
+		if termview.mark_selecting(&pv.view) {
+			return i18n.tr("Mark mode (selecting) — Arrows move · Enter copies · Esc cancels")
+		}
+		return i18n.tr("Mark mode — Arrows move · Shift+Arrows or Space selects · Enter copies · Esc cancels")
+	}
 	c := app.conn
 	if c == nil { return "" }
 	switch c.state.load(.Acquire) {
@@ -630,6 +636,7 @@ menus_build :: proc(app: ^App, em: f32) {
 		item(app, .Copy_Last_Output)
 		item(app, .Paste)
 		item(app, .Select_All)
+		item(app, .Mark_Mode)
 		item(app, .Find)
 		ui.menu_separator()
 		item(app, .Split_Right)

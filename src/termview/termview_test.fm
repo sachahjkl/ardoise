@@ -338,3 +338,59 @@ fresh_box_snaps_scrollbar_and_resize_stays_at_bottom :: proc(t: ^testing.T) { un
 			"resize {}x{} scrolled up: offset={} want={}", sz.x, sz.y, bar.offset, bar.total - bar.len)
 	}
 }) }
+
+// Mark mode: movable cursor, automatic scrolling into scrollback, Shift+Arrow and Space selection, Enter copy, Esc cancel.
+@(test)
+test_mark_mode :: proc(t: ^testing.T) {
+	s: Screen
+	v: View
+	screen_view(&s, &v, 24, 6)
+	defer { destroy(&v); screen_destroy(&s) }
+	v.direct = true
+	for i in 0 ..< 15 { feed(&s, fmt.temp("line {:02d} hello world\r\n", i)) }
+	testing.expect(t, refresh(&v))
+
+	// Enter mark mode: cursor starts at terminal cursor position.
+	testing.expect(t, mark_toggle(&v))
+	testing.expect(t, mark_active(&v))
+	testing.expect(t, !mark_selecting(&v))
+
+	// Move up past the top row: must scroll into scrollback and keep y at 0.
+	bar0, _ := scrollbar(&v)
+	for _ in 0 ..< 10 {
+		out := event(&v, {kind = .Key_Press, key = .Up})
+		testing.expect_value(t, out, Outcome.Taken)
+	}
+	bar1, _ := scrollbar(&v)
+	testing.expectf(t, bar1.offset < bar0.offset, "moving up past top row must scroll up (before={} after={})", bar0.offset, bar1.offset)
+	testing.expect_value(t, v.mark.y, 0)
+	testing.expect(t, refresh(&v))
+
+	// Move to line start, then select "line" with Shift+Right.
+	_ = event(&v, {kind = .Key_Press, key = .Home})
+	testing.expect_value(t, v.mark.x, 0)
+	for _ in 0 ..< 3 {
+		_ = event(&v, {kind = .Key_Press, key = .Right, mods = {.Shift}})
+	}
+	testing.expect(t, mark_selecting(&v))
+	testing.expect(t, has_selection(&v))
+
+	// Enter copies: must return .Copy, exit mark mode, and leave selection_text readable.
+	out := event(&v, {kind = .Key_Press, key = .Return})
+	testing.expect_value(t, out, Outcome.Copy)
+	testing.expect(t, !mark_active(&v))
+	copied := selection_text(&v, context.temp_allocator)
+	testing.expectf(t, copied == "line", "expected 'line', got '{}'", copied)
+
+	// Re-enter mark mode, use Space sticky selection + Ctrl+Right word jump, then Escape cancels and drops selection.
+	mark_enter(&v)
+	_ = event(&v, {kind = .Key_Press, key = .Home})
+	_ = event(&v, {kind = .Key_Press, key = .Space})
+	testing.expect(t, mark_selecting(&v))
+	_ = event(&v, {kind = .Key_Press, key = .Right, mods = {.Ctrl}})
+	testing.expect(t, v.mark.x > 0)
+	testing.expect(t, has_selection(&v))
+	_ = event(&v, {kind = .Key_Press, key = .Escape})
+	testing.expect(t, !mark_active(&v))
+	testing.expect(t, !has_selection(&v))
+}

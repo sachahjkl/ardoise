@@ -76,6 +76,9 @@ fr Rechercher dans le terminal
 en Edit
 fr Édition
 
+en Mark mode
+fr Mode sélection clavier
+
 en Copy
 fr Copier
 
@@ -528,6 +531,12 @@ fr Si aucun serveur local n'est installé, ajoutez un ordinateur distant.
 
 en Local Rex server refused the connection
 fr Le serveur Rex local a refusé la connexion
+
+en Mark mode (selecting) — Arrows move · Enter copies · Esc cancels
+fr Mode sélection clavier (sélection) — Flèches déplacent · Entrée copie · Échap annule
+
+en Mark mode — Arrows move · Shift+Arrows or Space selects · Enter copies · Esc cancels
+fr Mode sélection clavier — Flèches déplacent · Maj+Flèches ou Espace sélectionne · Entrée copie · Échap annule
 
 en Reaching the server of the sessions…
 fr Connexion au serveur des sessions…

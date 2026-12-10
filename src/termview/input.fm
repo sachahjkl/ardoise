@@ -28,9 +28,12 @@ Outcome :: enum u8 {
 // One event for this view. The program decides that it is this view's: see the head of this file.
 event :: proc(v: ^View, e: platform.Event) -> Outcome {
 	#partial switch e.kind {
-	case .Key_Press:   return key_event(v, e)
+	case .Key_Press:
+		if v.mark.active { return mark_key(v, e) }
+		return key_event(v, e)
 	case .Key_Release:
 		v.hover_ctrl = .Ctrl in e.mods && e.key != .Ctrl
+		if v.mark.active { return .Taken }
 		if !typed(v) { return .Ignored }
 		// (the kitty keyboard protocol reports a key let go, when the program asked: its encoder says nothing else)
 		if v.source.encode_key != nil && !modifier_key(e.key) {
@@ -38,6 +41,7 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 		}
 		return .Taken
 	case .Text:
+		if v.mark.active { return .Taken }
 		if !typed(v) { return .Ignored }
 		if e.text >= ' ' && e.text != 127 {
 			b, n := utf8.encode_rune(e.text)
@@ -79,6 +83,7 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 			if v.link_uri == "" { v.link_uri = plain_link_at(v, c, context.temp_allocator) }
 			if v.link_uri != "" { return .Open_Link }
 		case e.button == .Left && v.press == .None:
+			if v.mark.active { mark_exit(v, true) }
 			cell := cell_at(v, e.pos)
 			now := ui.now_ms()
 			v.clicks = cell == v.press_cell && now - v.click_ms < CLICK_MS ? v.clicks % 3 + 1 : 1
