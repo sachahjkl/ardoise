@@ -51,7 +51,7 @@ layouts_are_the_library_s :: proc(t: ^testing.T) {
 
 @(private = "file")
 json_i64 :: proc(v: json.Value) -> i64 {
-	switch n in v {
+	#partial switch n in v {
 	case json.Integer: return n
 	case json.Float:   return i64(n)
 	}

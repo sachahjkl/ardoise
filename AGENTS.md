@@ -11,7 +11,7 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md) (the in
 
 Every step is a command of `tools/ardoisetool` (`help` lists them). Build `tools/ardoisetool` once:
 
-    formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/ardoisetool -o build/ardoisetool.o && cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool && rm -f build/ardoisetool.o
+    formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/ardoisetool -o build/ardoisetool.o && cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool && rm -f build/ardoisetool.o
 
 - `./build/ardoisetool build [release]` prepares the toolkit's native library and libghostty-vt, then builds
   `build/ardoise` (`build.sh` and `build.bat` are shortcuts).

@@ -8,7 +8,22 @@ fmt :: #import "std:format"
 #import "std:strings"
 #import "std:sync"
 time :: #import "std:temporal"
+utf16 :: #import "std:text/utf16"
 win :: #import "std:sys/windows"
+
+@(private = "file")
+utf8_to_wstring :: proc(s: string, allocator: Allocator = context.temp_allocator) -> win.wstring {
+	units, err := utf16.encode_alloc(s, allocator)
+	if err != .None || len(units) == 0 { return nil }
+	return win.wstring(raw_data(units))
+}
+
+@(private = "file")
+wstring_to_utf8 :: proc(s: win.wstring, allocator: Allocator = context.temp_allocator) -> (string, memory.Allocator_Error) {
+	if s == nil { return "", .None }
+	raw := ([^]u16)(s)
+	return utf16.decode_alloc(raw[:utf16.terminated_length(raw)], .Replace, allocator)
+}
 
 kernel32 :: #foreign "system:Kernel32.lib"
 @(private = "file", default_calling_convention = "win64")
@@ -176,8 +191,8 @@ current_user_sid :: proc(allocator: Allocator = context.temp_allocator) -> strin
 	wsid: win.LPWSTR
 	if ConvertSidToStringSidW(sid, &wsid) == win.FALSE || wsid == nil { return "" }
 	defer _ = win.LocalFree(win.HLOCAL(wsid))
-	res, err := win.wstring_to_utf8(win.wstring(wsid), allocator = allocator)
-	if err != nil { return "" }
+	res, err := wstring_to_utf8(win.wstring(wsid), allocator = allocator)
+	if err != .None { return "" }
 	return res
 }
 
@@ -215,7 +230,7 @@ SECURITY_IMPERSONATION :: win.DWORD(0x00020000)
 
 @(private = "file")
 open_named_pipe :: proc(path: string) -> (h: win.HANDLE, err_code: win.DWORD) {
-	wpath := win.utf8_to_wstring(path, context.temp_allocator)
+	wpath := utf8_to_wstring(path, context.temp_allocator)
 	flags := win.FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION
 	for attempt in 0 ..< 2 {
 		h = win.CreateFileW(win.LPCWSTR(wpath), win.GENERIC_READ | win.GENERIC_WRITE, 0, nil, win.OPEN_EXISTING, flags, nil)
@@ -321,8 +336,8 @@ format_win_sockaddr :: proc(sa: rawptr, addrlen: uint, allocator: Allocator) -> 
 resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.temp_allocator) -> (addrs: []string, why: string) {
 	if host == "" || port == 0 { return nil, "invalid host or port" }
 	if !ensure_wsa() { return nil, "Winsock initialization failed" }
-	whost := win.utf8_to_wstring(host, context.temp_allocator)
-	wport := win.utf8_to_wstring(fmt.temp("{}", int(port)), context.temp_allocator)
+	whost := utf8_to_wstring(host, context.temp_allocator)
+	wport := utf8_to_wstring(fmt.temp("{}", int(port)), context.temp_allocator)
 	hints := ADDRINFOW{ai_family = AF_UNSPEC, ai_socktype = SOCK_STREAM}
 	res: ^ADDRINFOW
 	rc := GetAddrInfoW(win.LPCWSTR(whost), win.LPCWSTR(wport), &hints, &res)
@@ -343,15 +358,15 @@ resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.tem
 // Resolves `host` to its canonical DNS name (e.g. Tailscale MagicDNS `workhorse` -> `workhorse.<tailnet>.ts.net`).
 resolve_canon_host :: proc(host: string, allocator: Allocator = context.temp_allocator) -> string {
 	if host == "" || !ensure_wsa() { return "" }
-	whost := win.utf8_to_wstring(host, context.temp_allocator)
+	whost := utf8_to_wstring(host, context.temp_allocator)
 	AI_CANONNAME :: i32(0x0002)
 	hints := ADDRINFOW{ai_flags = AI_CANONNAME, ai_family = AF_UNSPEC, ai_socktype = SOCK_STREAM}
 	res: ^ADDRINFOW
 	if GetAddrInfoW(win.LPCWSTR(whost), nil, &hints, &res) != 0 || res == nil { return "" }
 	defer FreeAddrInfoW(res)
 	if res.ai_canonname == nil { return "" }
-	canon, err := win.wstring_to_utf8(win.wstring(res.ai_canonname), allocator = context.temp_allocator)
-	if err != nil { return "" }
+	canon, err := wstring_to_utf8(win.wstring(res.ai_canonname), allocator = context.temp_allocator)
+	if err != .None { return "" }
 	canon = strings.trim_right(canon, ".")
 	if canon == "" { return "" }
 	out, _ := strings.clone(canon, allocator)
@@ -362,8 +377,8 @@ resolve_canon_host :: proc(host: string, allocator: Allocator = context.temp_all
 dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Second) -> (tr: ^Transport, why: string) {
 	if host == "" || port == 0 { return nil, "invalid host or port" }
 	if !ensure_wsa() { return nil, "Winsock initialization failed" }
-	whost := win.utf8_to_wstring(host, context.temp_allocator)
-	wport := win.utf8_to_wstring(fmt.temp("{}", int(port)), context.temp_allocator)
+	whost := utf8_to_wstring(host, context.temp_allocator)
+	wport := utf8_to_wstring(fmt.temp("{}", int(port)), context.temp_allocator)
 	hints := ADDRINFOW{ai_family = AF_UNSPEC, ai_socktype = SOCK_STREAM}
 	res: ^ADDRINFOW
 	rc := GetAddrInfoW(win.LPCWSTR(whost), win.LPCWSTR(wport), &hints, &res)

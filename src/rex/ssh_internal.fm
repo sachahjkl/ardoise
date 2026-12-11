@@ -151,7 +151,7 @@ ssh_error_text :: proc(err: ssh.Error) -> string {
 	case .Io_Error:              return "network I/O error"
 	case .Timed_Out:             return "connection timed out"
 	case .Closed:                return "connection closed"
-	case .Auth_Denied:           return "SSH authentication denied (built-in SSH requires an Ed25519 key or ssh-agent; use System SSH or Rex Tailscale Serve)"
+	case .Auth_Denied:           return "SSH authentication denied (check ~/.ssh/config IdentityFile, ssh-agent, or switch to System SSH)"
 	case .Channel_Open_Failed:   return "failed to open remote Rex socket"
 	case .Key_Parse_Failed:      return "failed to parse SSH key"
 	case .Key_Encrypted:         return "SSH key requires passphrase (use ssh-agent)"
@@ -221,6 +221,7 @@ ssh_internal_open :: proc(dest, remote_sock: string) -> (sess: ^Ssh_Session, ws:
 			if opts.port == 0 && cfg.port != 0 { opts.port = cfg.port }
 			if opts.identity_file == "" && cfg.identity_file != "" { opts.identity_file = cfg.identity_file }
 			if opts.agent_path == "" && cfg.identity_agent != "" { opts.agent_path = cfg.identity_agent }
+			if cfg.identities_only { opts.identities_only = true }
 			opts.use_ssh_config = false
 		}
 	}

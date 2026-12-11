@@ -442,7 +442,7 @@ row_detect_urls :: proc(r: ^Row) {
 	max_col := 0
 	for run in collections.to_slice(&r.runs) {
 		if run.wide { continue }
-		end_c := int(run.col) + (run.to - run.from)
+		end_c := int(run.col) + int(run.to - run.from)
 		if end_c > max_col { max_col = end_c }
 	}
 	if max_col < 10 { return }

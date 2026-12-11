@@ -274,7 +274,7 @@ paste_text :: proc(v: ^View, s: string, allocator: Allocator = context.temp_allo
 // The clipboard's text, typed in (Outcome.Paste).
 paste :: proc(v: ^View, s: string) {
 	if !typed(v) || s == "" { return }
-	write(v, paste_text(v, s))
+	send_typed(v, paste_text(v, s))
 }
 
 ////////////////////////////////

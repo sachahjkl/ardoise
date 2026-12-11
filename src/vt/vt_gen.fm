@@ -1515,7 +1515,7 @@ Terminal_Option :: distinct i32
 Terminal_Data :: distinct i32
 
 @(default_calling_convention = "c", link_prefix = "ghostty_")
-#foreign lib {
+#foreign _ {
 	sized_init :: proc(ptr: rawptr, size: uint) ---
 	type_json :: proc() -> cstring ---
 	alloc :: proc(allocator: ^Allocator, len: uint) -> [^]u8 ---

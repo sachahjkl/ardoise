@@ -32,6 +32,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 		case .Clipboard_Data:
 			if e.clipboard.id == app.clip_id && e.clipboard.ok {
 				if p := pane_view_of(app, app.clip_pane); p != nil { termview.paste(&p.view, e.clipboard.text) }
+				host_settle(app)
 				continue
 			}
 		case .Key_Press:

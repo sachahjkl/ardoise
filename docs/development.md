@@ -16,7 +16,7 @@ libghostty-vt; cargo is needed only for `notices` metadata or local native rebui
 Every step is a command of `tools/ardoisetool`. `./build.sh` is its shortcut for `build`.
 
 ```sh
-formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/ardoisetool -o build/ardoisetool.o && cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool && rm -f build/ardoisetool.o
+formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/ardoisetool -o build/ardoisetool.o && cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool && rm -f build/ardoisetool.o
 ./build/ardoisetool help
 ```
 

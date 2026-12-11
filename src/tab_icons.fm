@@ -380,7 +380,7 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		c := pt(ox, oy, s, 0.5, 0.5)
 		lw := max(1.2, s * 0.115)
 		for i in 0 ..< 10 {
-			ang := f32(i) * (2 * math.PI / 10) - math.PI * 0.5
+			ang := f32(i) * (2 * f32(math.PI) / 10) - f32(math.PI) * 0.5
 			r1 := (i % 2 == 0) ? 0.44 * s : 0.34 * s
 			draw.line(dc, c, {c.x + math.cos(ang) * r1, c.y + math.sin(ang) * r1}, lw, col)
 		}
@@ -488,7 +488,7 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		bw := max(1.2, s * 0.12)
 		draw.rect(dc, {pt(ox, oy, s, 0.22, 0.22), pt(ox, oy, s, 0.78, 0.78)}, col, radius = s * 0.28, border = bw)
 		for i in 0 ..< 6 {
-			ang := f32(i) * (math.PI / 3)
+			ang := f32(i) * (f32(math.PI) / 3)
 			p0 := draw.Vec2{c.x + math.cos(ang) * 0.28 * s, c.y + math.sin(ang) * 0.28 * s}
 			p1 := draw.Vec2{c.x + math.cos(ang) * 0.44 * s, c.y + math.sin(ang) * 0.44 * s}
 			draw.line(dc, p0, p1, bw, col)
@@ -520,7 +520,7 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		defer draw.path_destroy(&p)
 		c := pt(ox, oy, s, 0.5, 0.5)
 		for i in 0 ..< 6 {
-			ang := f32(i) * (math.PI / 3) - math.PI * 0.5
+			ang := f32(i) * (f32(math.PI) / 3) - f32(math.PI) * 0.5
 			v := draw.Vec2{c.x + math.cos(ang) * 0.40 * s, c.y + math.sin(ang) * 0.40 * s}
 			if i == 0 { draw.path_move_to(&p, v) } else { draw.path_line_to(&p, v) }
 		}
@@ -584,7 +584,7 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		c := pt(ox, oy, s, 0.5, 0.5)
 		lw := max(1.2, s * 0.115)
 		for i in 0 ..< 6 {
-			ang := f32(i) * (math.PI / 3)
+			ang := f32(i) * (f32(math.PI) / 3)
 			draw.line(dc, c, {c.x + math.cos(ang) * 0.42 * s, c.y + math.sin(ang) * 0.42 * s}, lw, i % 2 == 0 ? col : alt)
 		}
 
@@ -606,7 +606,7 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		bw := max(1.1, s * 0.11)
 		draw.rect(dc, {pt(ox, oy, s, 0.20, 0.20), pt(ox, oy, s, 0.80, 0.80)}, col, radius = s * 0.30, border = bw)
 		for i in 0 ..< 7 {
-			ang := f32(i) * (2 * math.PI / 7) - math.PI * 0.5
+			ang := f32(i) * (2 * f32(math.PI) / 7) - f32(math.PI) * 0.5
 			draw.line(dc, c, {c.x + math.cos(ang) * 0.44 * s, c.y + math.sin(ang) * 0.44 * s}, bw, col)
 		}
 

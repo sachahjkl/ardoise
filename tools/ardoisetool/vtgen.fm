@@ -480,7 +480,7 @@ vt_generate :: proc(api: ^Vt_Api, commit: string) -> (text: string, problems: []
 	}
 
 	// the calls
-	_, _ = strings.builder_write_string(&b, "\n@(default_calling_convention = \"c\", link_prefix = \"ghostty_\")\n#foreign lib {\n")
+	_, _ = strings.builder_write_string(&b, "\n@(default_calling_convention = \"c\", link_prefix = \"ghostty_\")\n#foreign _ {\n")
 	for c in collections.to_slice(&api.calls) {
 		if !strings.has_prefix(c.name, "ghostty_") { _ = collections.append(&bad, fmt.temp("{}: not a ghostty_ call", c.name)); continue }
 		_, _ = fmt.write(&b, "\t{} :: proc{} ---\n", strings.trim_prefix(c.name, "ghostty_"), vt_signature(api, collections.to_slice(&c.params), c.ret, &bad, c.name))

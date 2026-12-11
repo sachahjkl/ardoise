@@ -13,7 +13,7 @@
     # flake lets us reuse its prebuilt `formula` and `native` (libtrame_native.a + libghostty-vt.a) derivations
     # directly from https://cache.froment.software.
     trame = {
-      url = "github:sachahjkl/trame/58c6f9c5f9ebd606dd9009f79a08a3cf700c8f17";
+      url = "github:sachahjkl/trame/2519f4d720b129480f69bceb882fd258eb1d1395";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -93,7 +93,7 @@
       buildPhase = ''
         runHook preBuild
         mkdir -p build
-        formula build --emit-obj \
+        formula build --emit obj \
           --collection trame=ext/trame/src \
           --collection vendor=ext/trame/vendor \
           tools/ardoisetool -o build/ardoisetool.o
