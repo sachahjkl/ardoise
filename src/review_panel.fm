@@ -37,9 +37,9 @@ review_item :: proc(hosts: []^Host, index: int) -> (^Host, Review_Row) {
 review_build :: proc(app: ^App) {
 	r := &app.review
 	if !r.registered {
-		ui.view_register(&app.views, "ardoise_review", review_panel, {
-			title = i18n.later("To review"), width_em = 48, height_em = 24, quick = true,
-		})
+		ui.view_register(&app.views, "ardoise_review", review_panel, {title = i18n.later("To review"),
+			panel = {size_em = {48, 24}},
+			dialog = {width_em = 48, height_em = 24, quick = true}})
 		r.registered = true
 	}
 	if r.open {

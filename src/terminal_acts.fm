@@ -370,9 +370,9 @@ HOST_ADD_VIEW :: "ardoise_host_add"
 HOST_REMOVE   :: "ardoise_host_remove"
 
 host_add_register :: proc(app: ^App) {
-	ui.view_register(&app.views, HOST_ADD_VIEW, host_add_view, {
-		title = i18n.later("Add a computer"), icon = lucide.SERVER, width_em = 28, quick = true,
-	})
+	ui.view_register(&app.views, HOST_ADD_VIEW, host_add_view, {title = i18n.later("Add a computer"), icon = lucide.SERVER,
+		panel = {size_em = {28, 0}},
+		dialog = {width_em = 28, quick = true}})
 }
 
 @(private = "file")
