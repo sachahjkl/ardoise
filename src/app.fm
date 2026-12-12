@@ -125,7 +125,9 @@ App :: struct {
 	restore_host:       string,   // owned; "": local host
 	restore_session:    string,   // owned; Rex session_id
 	restore_pending:    bool,
-	local_folders:      collections.Array(string),
+	local_folders:      collections.Array(Folder_Launch),
+	opening_folder:     bool,
+	activation:         Folder_Activation,
 	last_saved_host:    string,   // owned
 	last_saved_session: string,   // owned
 }
@@ -311,7 +313,11 @@ app_free :: proc(app: ^App) {
 	memory.free(app.title_said, heap)
 	memory.free(app.host_add_error, heap)
 	memory.free(app.last_session_path, heap)
-	for dir in collections.to_slice(&app.local_folders) { memory.free(dir, heap) }
+	for launch in collections.to_slice(&app.local_folders) {
+		memory.free(launch.dir, heap)
+		memory.free(launch.token, heap)
+	}
+	memory.free(app.activation.token, heap)
 	collections.destroy(&app.local_folders)
 	memory.free(app.restore_host, heap)
 	memory.free(app.restore_session, heap)

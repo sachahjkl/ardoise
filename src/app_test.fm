@@ -325,6 +325,7 @@ a_host_of_the_list_shows_its_sessions :: proc(t: ^testing.T) {
 		rex.control_destroy(c)
 	}
 	session.wait_until(s, app, shell_ready, "the local shell")
+	old_local := app.focus
 	add_ok, add_err := host_add(app, fmt.temp("127.0.0.1:{}", port), "far")
 	testing.expectf(t, add_ok, "the host is asked: {}", add_err)
 	Far :: proc(app: ^App) -> ^Host {
@@ -344,11 +345,13 @@ a_host_of_the_list_shows_its_sessions :: proc(t: ^testing.T) {
 	dir := testkit.temp_folder(t, "open here")
 	host.host_hide(&app.main)
 	activate := app_launch(&app.main, instance.Launch{token = "test-launch", args = []string{dir}})
-	testing.expect(t, activate && host.host_visible(&app.main), "restore the window before Trame activates it")
+	testing.expect(t, !activate && host.host_visible(&app.main), "restore without giving the old shell the keyboard")
+	testing.expect_value(t, app.local_folders.data[0].token, "test-launch")
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-		local := shown_session(app)
-		return app.host == app.hosts.local && local != nil && len(local.tabs) == 2 && shell_ready(s, app)
-	}, "the file manager opens a local tab")
+		return app.local_folders.count == 0 && app.activation.block == 0
+	}, "the file manager launch consumes its token")
+	testing.expect(t, app.host == app.hosts.local && app.focus != old_local && app.focus_built == app.focus && shell_ready(s, app))
+	testing.expect_value(t, len(shown_session(app).tabs), 2)
 	session.type_text(s, "pwd")
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "open here") }, "the requested folder")

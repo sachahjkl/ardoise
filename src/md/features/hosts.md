@@ -10,7 +10,8 @@ local one.
   Wait for the local model before creating the tab. A first launch with a folder creates the first shell
   there instead of starting an extra shell at home. In-window commands still target the displayed host.
   Show the window before using the launch token. Wayland restores a minimized surface through activation.
-  Activate immediately, before Rex replies. The new block takes keyboard focus when it arrives.
+  Keep the token until the requested block owns the keyboard and its screen has loaded. Activating on receipt
+  can send the first characters to the old shell, even on another computer. Never replay keys across shells.
 
 - **Rex owns the shared list of hosts, with a local fallback.** When a writable local Rex server is connected, "Add a
   computer" stores the host via `hosts.put` so every device and the `rex` command line see the same list. When no local

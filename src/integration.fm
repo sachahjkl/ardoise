@@ -109,39 +109,72 @@ app_running :: proc() -> bool { return instance.running({name = app_instance_nam
 // Asks the ardoise that runs to end as its Quit does (--quit: setup.Setup_Options.quit); true when it took the request.
 app_quit :: proc() -> bool { return instance.quit({name = app_instance_name()}) }
 
-// A file manager always names a directory on this computer, even while a remote shell is focused.
-local_folder :: proc(app: ^App, dir: string) {
+Folder_Launch :: struct {
+	dir, token: string,
+	activate: bool,
+}
+
+Folder_Activation :: struct {
+	block: u32,
+	token: string,
+}
+
+// The launch token belongs to this request, not to whichever pane happens to have focus.
+local_folder :: proc(app: ^App, dir: string, token: string = "", activate := false) {
 	if dir == "" { return }
 	app.restore_pending = false
+	heap := os.heap_allocator()
 	if app.local_folders.allocator.procedure == nil {
-		app.local_folders = collections.array_make(string, 0, os.heap_allocator())
+		app.local_folders = collections.array_make(Folder_Launch, 0, heap)
 	}
-	collections.append(&app.local_folders, strings.clone(dir, os.heap_allocator()) or_else "")
+	launch := Folder_Launch{activate = activate}
+	launch.dir, _ = strings.clone(dir, heap)
+	launch.token, _ = strings.clone(token, heap)
+	collections.append(&app.local_folders, launch)
 }
 
 open_local_folders :: proc(app: ^App) {
+	if app.opening_folder { return }
 	h := app.hosts.local
 	if h == nil || h.conn == nil || h.model == nil || h.conn.state.load(.Acquire) != .Ready { return }
 	host_show(app, h, 0)
+	app.opening_folder = true
+	dir := app.local_folders.data[0].dir
 	if shown_session(app) == nil {
-		dir := app.local_folders.data[0]
-		session_new(app, "", dir)
-		memory.free(dir, os.heap_allocator())
-		collections.ordered_remove(&app.local_folders, 0)
-		return
+		session_new(app, "", dir, folder_created)
+	} else {
+		tab_create(app, shell_layout(dir), folder_created)
 	}
-	for dir in collections.to_slice(&app.local_folders) {
-		tab_create(app, shell_layout(dir))
-		memory.free(dir, os.heap_allocator())
-	}
-	collections.clear(&app.local_folders)
 }
 
-// Trame activates the surface with the launch token after this callback returns true.
+folder_result :: proc(app: ^App, block: u32) {
+	heap := os.heap_allocator()
+	launch := app.local_folders.data[0]
+	collections.ordered_remove(&app.local_folders, 0)
+	app.opening_folder = false
+	memory.free(launch.dir, heap)
+	memory.free(app.activation.token, heap)
+	app.activation = {}
+	if launch.activate && block != 0 && app.local_folders.count == 0 {
+		app.activation = {block, launch.token}
+	} else {
+		memory.free(launch.token, heap)
+	}
+}
+
+folder_activate :: proc(app: ^App, id: u32) {
+	if app.activation.block != id || app.host != app.hosts.local { return }
+	platform.raise_window_token(app.main.win, app.activation.token)
+	memory.free(app.activation.token, os.heap_allocator())
+	app.activation = {}
+}
+
 app_launch :: proc(h: ^host.Host, launch: instance.Launch) -> bool {
 	if len(launch.args) != 1 { return false }
 	app := (^App)(h.user)
 	if !host.host_visible(h) || platform.is_minimized(h.win) { host.host_show(h) }
-	if launch.args[0] == "--setup" { prefs_page.install_open(&app.install) } else { local_folder(app, launch.args[0]) }
-	return true
+	if launch.args[0] == "--setup" { prefs_page.install_open(&app.install); return true }
+	local_folder(app, launch.args[0], launch.token, activate = true)
+	host.host_settle(h)
+	return false
 }

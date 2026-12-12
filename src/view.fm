@@ -461,7 +461,10 @@ pane_build :: proc(app: ^App, id: u32) {
 	b, _ := termview.build(&pv.view, style, take_focus = take, zoom_key = pv.rex_id)
 	termview.find_build(&pv.view, b, &pv.screen)
 	pane_extras(app, pv, b)
-	if id == app.focus { app.focus_built = id }
+	if id == app.focus {
+		app.focus_built = id
+		folder_activate(app, id)
+	}
 	if pv.loaded.load(.Acquire) && !app.glyphs_seen {
 		app.glyphs_seen = true
 		trace_mark(.First_Glyphs)

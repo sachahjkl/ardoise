@@ -15,6 +15,7 @@ lucide :: #import "trame:lucide"
 #import "trame:platform"
 #import "trame:ui"
 termview :: #import "termview"
+rex :: #import "rex"
 
 shown_session :: proc(app: ^App) -> ^Session_M { return model_session(app.model, app.session) }
 
@@ -35,13 +36,14 @@ pane_view_of :: proc(app: ^App, id: u32) -> ^Pane_View {
 }
 
 @(private = "file")
-focus_post :: proc(app: ^App, session_rex_id, block_rex_id: string) {
-	Made :: struct { app: ^App, sid, bid: u32 }
+focus_post :: proc(app: ^App, session_rex_id, block_rex_id: string, folder := false) {
+	Made :: struct { app: ^App, sid, bid: u32, folder: bool }
 	m, _ := memory.new(Made, os.heap_allocator())
-	m^ = {app, rex_id_u32(session_rex_id), rex_id_u32(block_rex_id)}
+	m^ = {app, rex_id_u32(session_rex_id), rex_id_u32(block_rex_id), folder}
 	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
 		m := (^Made)(data)
 		defer memory.free(m, os.heap_allocator())
+		if m.folder { folder_result(m.app, m.bid) }
 		if m.bid != 0 { m.app.focus_asked = m.bid }
 		if m.sid != 0 { m.app.session = m.sid }
 	}, m)
@@ -70,27 +72,36 @@ refused_reply :: proc(user: rawptr, _res, ec, em: string) {
 	if ec != "" { refused_post((^App)(user), em != "" ? em : ec) }
 }
 
-session_new :: proc(app: ^App, name: string, dir: string = "") {
+shell_created :: proc(user: rawptr, res, ec, em: string) {
+	shell_reply((^App)(user), res, ec, em, false)
+}
+
+folder_created :: proc(user: rawptr, res, ec, em: string) {
+	shell_reply((^App)(user), res, ec, em, true)
+}
+
+shell_reply :: proc(app: ^App, res, ec, em: string, folder: bool) {
+	sid, bid := "", ""
+	defer focus_post(app, sid, bid, folder)
+	if ec != "" { refused_post(app, em != "" ? em : ec); return }
+	v, err := json.parse(res, allocator = context.temp_allocator)
+	if err.kind != .None { return }
+	window := v
+	if wins, ok := json.as_array(json_field(v, "initial_windows")); ok && len(wins) > 0 {
+		sid = json_text(v, "session_id")
+		window = wins[0]
+		if sid != "" { conn_attach_session(folder ? app.hosts.local.conn : app.conn, sid) }
+	}
+	if bids, ok := json.as_array(json_field(window, "block_ids")); ok && len(bids) > 0 {
+		if bs, sok := bids[0].(json.String); sok { bid = bs }
+	}
+}
+
+session_new :: proc(app: ^App, name: string, dir: string = "", done: rex.Reply_Proc = shell_created) {
 	lbl := name != "" ? fmt.temp(`"label":{},`, json_quoted(name)) : ""
 	payload := fmt.temp(
 		`{{{}"initial_windows":[{{"layout":{}}}]}}`, lbl, shell_layout(dir))
-	conn_call_safe(app.conn, "session.create", payload, proc(user: rawptr, res, ec, em: string) {
-		app := (^App)(user)
-		if ec != "" { refused_post(app, em != "" ? em : ec); return }
-		v, err := json.parse(res, allocator = context.temp_allocator)
-		if err.kind != .None { return }
-		sid := json_text(v, "session_id")
-		bid := ""
-		if wins, ok := json.as_array(json_field(v, "initial_windows")); ok && len(wins) > 0 {
-			if bids, bok := json.as_array(json_field(wins[0], "block_ids")); bok && len(bids) > 0 {
-				if bs, sok := bids[0].(json.String); sok { bid = bs }
-			}
-		}
-		if sid != "" {
-			conn_attach_session(app.conn, sid)
-			focus_post(app, sid, bid)
-		}
-	}, app)
+	conn_call_safe(app.conn, "session.create", payload, done, app)
 }
 
 session_show :: proc(app: ^App, id: u32) {
@@ -143,19 +154,11 @@ duplicate_tab :: proc(app: ^App, t: ^Tab_M) {
 	if layout := duplicate_layout(t, t.layout); layout != "" { tab_create(app, layout) }
 }
 
-tab_create :: proc(app: ^App, layout: string) {
+tab_create :: proc(app: ^App, layout: string, done: rex.Reply_Proc = shell_created) {
 	s := shown_session(app)
 	if s == nil { return }
 	payload := fmt.temp(`{{"session_id":{},"focus":true,"layout":{}}}`, json_quoted(s.rex_id), layout)
-	conn_call_safe(app.conn, "session.new_window", payload, proc(user: rawptr, res, ec, em: string) {
-		app := (^App)(user)
-		if ec != "" { refused_post(app, em != "" ? em : ec); return }
-		v, err := json.parse(res, allocator = context.temp_allocator)
-		if err.kind != .None { return }
-		if bids, ok := json.as_array(json_field(v, "block_ids")); ok && len(bids) > 0 {
-			if bs, sok := bids[0].(json.String); sok { focus_post(app, "", bs) }
-		}
-	}, app)
+	conn_call_safe(app.conn, "session.new_window", payload, done, app)
 }
 
 tab_close :: proc(app: ^App) {
