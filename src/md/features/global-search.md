@@ -11,3 +11,4 @@ Prefer the shell's command. Otherwise read cells marked as input at the output b
 Never record keystrokes or guess commands from prompt punctuation. Neither distinguishes passwords from commands.
 Take the reported folder at command start. Only show elapsed time and exit status when the corresponding marks arrived.
 History and copy use the focused pane. Choosing a command copies it without executing it.
+The stream reader takes the connection lock to record a command. Release that lock before joining any reader at shutdown.

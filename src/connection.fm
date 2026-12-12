@@ -152,20 +152,25 @@ conn_stop :: proc(c: ^Conn) {
 	if c.ctrl != nil { rex.control_destroy(c.ctrl); c.ctrl = nil }
 
 	heap := os.heap_allocator()
-	// Close every remaining pane stream before freeing Pane_Views
+	// A reader can still need the connection lock to finish a prompt callback.
 	sync.mutex_lock(&c.lock)
+	first_live := c.graveyard.count
 	for entry in c.panes.entries {
 		if entry.state != .Occupied { continue }
 		pv := entry.value
 		pv.gone.store(true, .Release)
+		_ = collections.append(&c.graveyard, pv)
+	}
+	collections.clear(&c.panes)
+	sync.mutex_unlock(&c.lock)
+	for pv in collections.to_slice(&c.graveyard)[first_live:] {
 		sync.mutex_lock(&pv.stream_lock)
 		st := pv.stream
 		pv.stream = nil
 		sync.mutex_unlock(&pv.stream_lock)
 		if st != nil { rex.stream_close(st) }
-		_ = collections.append(&c.graveyard, pv)
 	}
-	collections.clear(&c.panes)
+	sync.mutex_lock(&c.lock)
 	memory.free(c.dial_ep, heap)
 	c.dial_ep = ""
 	old_sess := c.ssh_sess
