@@ -17,7 +17,8 @@ reference terminal fed by it.
   A transfer preserves block IDs but ends the old session's data stream. Reattach through the new session and
   route subsequent input through that session, even if the user typed in the old one.
   The shell can replace a command title with a short prompt during pointer movement.
-  Start a transfer on the fixed leading part of the tab. Check the drag before waiting for Rex.
+  Click or start a transfer on the fixed leading part of the tab. Check the drag before waiting for Rex.
+  When switching tabs, wait for the requested ID and its output. A loaded pane can still belong to the previous tab.
 - **A close and a duplicate have different lifetimes.** Rex holds undoable closes briefly for this client.
   Undo restores the original programs. Duplication starts fresh shells in the same folders and reproduces the
   split tree. It never replays input. Only the server knows whether a close can still be undone.

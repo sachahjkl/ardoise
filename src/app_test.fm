@@ -469,13 +469,21 @@ a_session_asked_offline_is_made_once :: proc(t: ^testing.T) {
 	testing.expect_value(t, strings.count(res, "asked-offline"), 1)
 }
 
+// The shell can shorten its title between the pointer move and the press.
+tab_pointer :: proc(s: ^session.Session, id: u32) -> [2]f32 {
+	label := session.wait_box(s, fmt.temp("tab{}", id))
+	at := session.center(label)
+	at.x = (label.parent.rect.min.x + label.rect.min.x) * 0.5
+	return at
+}
+
 // Regression (Bug 1): switching tabs and switching back (and switching sessions and back) must never render black.
 @(test)
 tab_and_session_switching_renders_non_black_content :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
 	if !ok { return }
 	session.wait_until(s, app, shell_ready, "the shell's screen")
-	session.type_text(s, "echo TAB_A_VISIBLE_MARKER_XYZ")
+	session.type_text(s, "echo TAB_A_''VISIBLE_MARKER_XYZ")
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "TAB_A_VISIBLE_MARKER_XYZ") }, "tab A echo")
 	session.frames(s, 4)
@@ -494,14 +502,20 @@ tab_and_session_switching_renders_non_black_content :: proc(t: ^testing.T) {
 		ss_ := shown_session(app)
 		return ss_ != nil && len(ss_.tabs) == 2 && shell_ready(s, app)
 	}, "tab B ready")
-	session.type_text(s, "echo TAB_B_VISIBLE_MARKER")
+	tabB_id := shown_tab(app).id
+	testing.expect(t, tabB_id != tabA_id)
+	session.type_text(s, "echo TAB_B_''VISIBLE_MARKER")
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "TAB_B_VISIBLE_MARKER") }, "tab B echo")
 	session.frames(s, 6)
 
 	// Switch back to Tab A by clicking its tab
-	session.click(s, fmt.temp("tab{}", tabA_id))
-	session.frames(s, 6)
+	session.click_at(s, tab_pointer(s, tabA_id))
+	session.wait_until(s, tabA_id, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		tab := shown_tab(app)
+		return tab != nil && tab.id == id && pane_says(s, app, "TAB_A_VISIBLE_MARKER_XYZ")
+	}, "tab A and its original output after the click")
 	testing.expect_value(t, shown_tab(app).id, tabA_id)
 	imgA2 := session.capture(s)
 	pxA2 := session.count_other(imgA2, {int(rA.min.x) + 4, int(rA.min.y) + 4}, {int(rA.max.x) - 4, int(rA.max.y) - 4}, bg, 6)
@@ -510,7 +524,8 @@ tab_and_session_switching_renders_non_black_content :: proc(t: ^testing.T) {
 
 	// Switch Tab A -> Tab B -> Tab A via Ctrl+Tab
 	session.key(s, .Tab, {.Ctrl})
-	session.frames(s, 4)
+	testing.expect_value(t, shown_tab(app).id, tabB_id)
+	testing.expect(t, pane_says(s, app, "TAB_B_VISIBLE_MARKER"), "Tab B cells preserved")
 	session.key(s, .Tab, {.Ctrl})
 	session.frames(s, 4)
 	testing.expect_value(t, shown_tab(app).id, tabA_id)

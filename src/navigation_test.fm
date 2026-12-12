@@ -117,10 +117,7 @@ transfer_keeps_the_shell_and_routes_new_input :: proc(t: ^testing.T) {
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 		return pane_says(s, app, "ready")
 	}, "input before transfer")
-	source := session.wait_box(s, fmt.temp("tab{}", tab))
-	// The shell can shorten its title between the pointer move and the press.
-	start := session.center(source)
-	start.x = (source.parent.rect.min.x + source.rect.min.x) * 0.5
+	start := tab_pointer(s, tab)
 	session.press(s, start)
 	session.move(s, start + {0, 24})
 	if !testing.expect_value(t, app.tab_drag.tab, tab) { return }
