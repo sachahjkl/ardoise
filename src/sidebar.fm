@@ -72,7 +72,8 @@ sidebar_build :: proc(app: ^App, em: f32) {
 		ui.next({width = ui.px(math.round(em * w_em)), height = ui.fill(), axis = .X})
 		side = ui.build_box({.Clip, .Draw_Background}, "###sidebar")
 	}
-	if side != nil && ui.parent(side) {
+	if side == nil { return }
+	if ui.parent(side) {
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		if ui.column() {

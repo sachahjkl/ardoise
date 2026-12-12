@@ -421,7 +421,7 @@ vt_generate :: proc(api: ^Vt_Api, commit: string) -> (text: string, problems: []
 	_, _ = strings.builder_write_string(&b, "// What it holds: tools/ardoisetool/vtgen.fm. What is written by hand around it: vt.fm.\n")
 	_, _ = strings.builder_write_string(&b, "#module vt\n\n")
 	_, _ = strings.builder_write_string(&b, "#import \"base:target\"\n\n")
-	_, _ = strings.builder_write_string(&b, "#if target.OS == .Windows {\n\tlib :: #foreign { \"../../ext/trame/build/native/ghostty-vt-static.lib\", \"system:ntdll.lib\" }\n} else {\n\tlib :: #foreign \"../../ext/trame/build/native/libghostty-vt.a\"\n}\n\n")
+	_, _ = strings.builder_write_string(&b, "#if target.OS == .Windows {\n\tlib :: #foreign { \"../../build/native/ghostty-vt-static.lib\", \"system:ntdll.lib\" }\n} else {\n\tlib :: #foreign \"../../build/native/libghostty-vt.a\"\n}\n\n")
 
 	// the constants: every enumerator, then every define that is a number or a string
 	for name in collections.to_slice(&api.constants) {

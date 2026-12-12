@@ -1,13 +1,13 @@
-// Made by ardoisetool vt from the headers of libghostty-vt at 0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec: not to be edited.
-// What it holds: the vt generator tool. What is written by hand around it: the vt module.
+// Made by ardoisetool vt from the headers of libghostty-vt at 58deb5fb92503433c9da25047f9e7932b0ef1a2c: not to be edited.
+// What it holds: tools/ardoisetool/vtgen.fm. What is written by hand around it: vt.fm.
 #module vt
 
 #import "base:target"
 
 #if target.OS == .Windows {
-	lib :: #foreign { "../../ext/trame/build/native/ghostty-vt-static.lib", "system:ntdll.lib" }
+	lib :: #foreign { "../../build/native/ghostty-vt-static.lib", "system:ntdll.lib" }
 } else {
-	lib :: #foreign "../../ext/trame/build/native/libghostty-vt.a"
+	lib :: #foreign "../../build/native/libghostty-vt.a"
 }
 
 SUCCESS :: 0
@@ -76,6 +76,7 @@ KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2 :: 5
 KEY_ENCODER_OPT_KITTY_FLAGS :: 6
 KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT :: 7
 KEY_ENCODER_OPT_BACKARROW_KEY_MODE :: 8
+KEY_ENCODER_OPT_WIN32_INPUT :: 9
 KEY_ACTION_RELEASE :: 0
 KEY_ACTION_PRESS :: 1
 KEY_ACTION_REPEAT :: 2
@@ -815,6 +816,8 @@ TERMINAL_DATA_CURSOR_AT_PROMPT :: 39
 TERMINAL_DATA_CLIPBOARD_WRITE_MAX_BYTES :: 40
 TERMINAL_DATA_MOUSE_SHAPE :: 41
 TERMINAL_DATA_MEMORY_USAGE :: 42
+TERMINAL_DATA_MOUSE_SHIFT_CAPTURE :: 43
+TERMINAL_DATA_MODIFY_OTHER_KEYS_STATE_2 :: 44
 COLOR_NAMED_BLACK :: 0
 COLOR_NAMED_BLUE :: 4
 COLOR_NAMED_BRIGHT_BLACK :: 8
@@ -943,6 +946,7 @@ MODE_SAVE_CURSOR :: 1048
 MODE_SEND_RECEIVE_MODE :: 32780
 MODE_SLOW_SCROLL :: 4
 MODE_SYNCHRONIZED_OUTPUT :: 2026
+MODE_WIN32_INPUT :: 9001
 MODE_WRAPAROUND :: 7
 MODS_ALT :: 4
 MODS_ALT_SIDE :: 256
@@ -964,9 +968,9 @@ STYLE_FLAG_OVERLINE :: 128
 STYLE_FLAG_STRIKETHROUGH :: 64
 STYLE_UNDERLINE_MASK :: 1792
 STYLE_UNDERLINE_SHIFT :: 8
-VT_VERSION :: "1.0.0"
+VT_VERSION :: "1.1.0"
 VT_VERSION_MAJOR :: 1
-VT_VERSION_MINOR :: 0
+VT_VERSION_MINOR :: 1
 VT_VERSION_PATCH :: 0
 
 Result :: distinct i32
@@ -1088,6 +1092,13 @@ Option_As_Alt :: distinct i32
 Key_Encoder_Option :: distinct i32
 Key_Event :: distinct rawptr
 Key_Action :: distinct i32
+Key_Event_Win32 :: struct {
+	virtual_key: u16,
+	scan_code: u16,
+	extended: bool,
+	has_unicode_char: bool,
+	unicode_char: u16,
+}
 Mods :: u16
 Key :: distinct i32
 Kitty_Graphics_Data :: distinct i32
@@ -1573,6 +1584,8 @@ Terminal_Data :: distinct i32
 	key_event_get_utf8 :: proc(event: Key_Event) -> String ---
 	key_event_set_unshifted_codepoint :: proc(event: Key_Event, codepoint: u32) -> Result ---
 	key_event_get_unshifted_codepoint :: proc(event: Key_Event) -> u32 ---
+	key_event_set_win32 :: proc(event: Key_Event, win32: Key_Event_Win32) -> Result ---
+	key_event_get_win32 :: proc(event: Key_Event) -> Key_Event_Win32 ---
 	kitty_graphics_get :: proc(graphics: Kitty_Graphics, data: Kitty_Graphics_Data, out: rawptr) -> Result ---
 	kitty_graphics_animation_tick :: proc(graphics: Kitty_Graphics, now_ms: u64, next_ms: ^u64) -> Result ---
 	kitty_graphics_image :: proc(graphics: Kitty_Graphics, image_id: u32) -> Kitty_Graphics_Image ---
@@ -1727,7 +1740,7 @@ Terminal_Data :: distinct i32
 	unicode_grapheme_width :: proc(cps: ^u32, len: uint, width: [^]u8) -> uint ---
 }
 
-// Every record, for the layout test: its C name, Formula size, and field offsets.
+// Every record, for layout_test.fm: its C name, Formula size, and field offsets.
 @(private = "file") LAYOUT_FIELDS_String := [2]Layout_Field{
 	{"ptr", int(offset_of(String, ptr))},
 	{"len", int(offset_of(String, len))},
@@ -1807,6 +1820,13 @@ Terminal_Data :: distinct i32
 @(private = "file") LAYOUT_FIELDS_Mime_Reader := [2]Layout_Field{
 	{"read", int(offset_of(Mime_Reader, read))},
 	{"userdata", int(offset_of(Mime_Reader, userdata))},
+}
+@(private = "file") LAYOUT_FIELDS_Key_Event_Win32 := [5]Layout_Field{
+	{"virtual_key", int(offset_of(Key_Event_Win32, virtual_key))},
+	{"scan_code", int(offset_of(Key_Event_Win32, scan_code))},
+	{"extended", int(offset_of(Key_Event_Win32, extended))},
+	{"has_unicode_char", int(offset_of(Key_Event_Win32, has_unicode_char))},
+	{"unicode_char", int(offset_of(Key_Event_Win32, unicode_char))},
 }
 @(private = "file") LAYOUT_FIELDS_Kitty_Graphics_Placement_Render_Info := [12]Layout_Field{
 	{"size", int(offset_of(Kitty_Graphics_Placement_Render_Info, size))},
@@ -2124,7 +2144,7 @@ Terminal_Data :: distinct i32
 	{"mode", int(offset_of(Terminal_Mode_Config, mode))},
 	{"value", int(offset_of(Terminal_Mode_Config, value))},
 }
-LAYOUTS := [68]Layout{
+LAYOUTS := [69]Layout{
 	{"GhosttyString", int(size_of(String)), LAYOUT_FIELDS_String[:]},
 	{"GhosttyBuffer", int(size_of(Buffer)), LAYOUT_FIELDS_Buffer[:]},
 	{"GhosttySurfacePosition", int(size_of(Surface_Position)), LAYOUT_FIELDS_Surface_Position[:]},
@@ -2143,6 +2163,7 @@ LAYOUTS := [68]Layout{
 	{"GhosttyReader", int(size_of(Reader)), LAYOUT_FIELDS_Reader[:]},
 	{"GhosttyWriter", int(size_of(Writer)), LAYOUT_FIELDS_Writer[:]},
 	{"GhosttyMimeReader", int(size_of(Mime_Reader)), LAYOUT_FIELDS_Mime_Reader[:]},
+	{"GhosttyKeyEventWin32", int(size_of(Key_Event_Win32)), LAYOUT_FIELDS_Key_Event_Win32[:]},
 	{"GhosttyKittyGraphicsPlacementRenderInfo", int(size_of(Kitty_Graphics_Placement_Render_Info)), LAYOUT_FIELDS_Kitty_Graphics_Placement_Render_Info[:]},
 	{"GhosttyMouseEncoderSize", int(size_of(Mouse_Encoder_Size)), LAYOUT_FIELDS_Mouse_Encoder_Size[:]},
 	{"GhosttyMousePosition", int(size_of(Mouse_Position)), LAYOUT_FIELDS_Mouse_Position[:]},

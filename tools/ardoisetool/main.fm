@@ -61,7 +61,7 @@ LICENCE_TOOL :: toolbox.Licence_Tool{
 		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
 		{"THIRD-PARTY-NOTICES", "THIRD-PARTY-NOTICES"},
 		{"ext/trame/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
-		{"ext/trame/build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
+		{"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
 	}
 } else {
 	RELEASE_FILES := [5][2]string{

@@ -10,6 +10,8 @@ code has its shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's 
 
 - Formula on Trame (`ext/trame`, collection `trame`), for Windows and Linux. Emulation: libghostty-vt (MIT),
   linked statically (`src/vt`).
+  The binding uses the headers of Trame's pinned Ghostty commit. The archives and the optional Zig
+  checkout belong to Ardoise's build directory. The toolkit can come from the read-only Nix store.
 - `src/rex`: the Rex client: control calls and events, terminal streams, the transports ([api/protocol.md](api/protocol.md)).
 - One connection per host ([features/hosts.md](features/hosts.md)); the window shows one session, of one host, at a time.
 - A pane's terminal is the window's own copy: a snapshot, then the bytes, parsed on the stream's thread. Keys are

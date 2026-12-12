@@ -13,7 +13,7 @@
     # flake lets us reuse its prebuilt `formula` and `native` (libtrame_native.a + libghostty-vt.a) derivations
     # directly from https://cache.froment.software.
     trame = {
-      url = "github:sachahjkl/trame/545f6ab58c90ec2c43a7bb33e704386ab4b9405b";
+      url = "github:sachahjkl/trame/eabf98cdcf2fe934207477c1fc266f657babe780";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -75,13 +75,7 @@
           ./flake.nix
         ]) (lib.fileset.maybeMissing ./src/md);
       };
-      # (the toolkit from its input, where the submodule goes; trame build_native reuses TRAME_NATIVE_PREBUILT directly)
-      postUnpack = ''
-        mkdir -p $sourceRoot/ext
-        cp -r ${trame} $sourceRoot/ext/trame
-        chmod -R u+w $sourceRoot/ext/trame
-      '';
-
+      TRAME = trame;
       TRAME_NATIVE_PREBUILT = trameNative;
 
       nativeBuildInputs = [formula pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems];
@@ -94,8 +88,8 @@
         runHook preBuild
         mkdir -p build
         formula build --emit obj \
-          --collection trame=ext/trame/src \
-          --collection vendor=ext/trame/vendor \
+          --collection trame=$TRAME/src \
+          --collection vendor=$TRAME/vendor \
           tools/ardoisetool -o build/ardoisetool.o
         cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool
         rm -f build/ardoisetool.o
@@ -124,7 +118,7 @@
           install -Dm644 assets/logo_$size.png "$out/share/icons/hicolor/''${size}x''${size}/apps/ardoise.png"
         done
         install -Dm644 -t $out/share/doc/ardoise LICENSE README.md CHANGELOG.md THIRD-PARTY-NOTICES assets/GHOSTTY-LICENSE.txt
-        install -Dm644 ext/trame/src/lucide/LICENSE.txt $out/share/doc/ardoise/LUCIDE-LICENSE.txt
+        install -Dm644 $TRAME/src/lucide/LICENSE.txt $out/share/doc/ardoise/LUCIDE-LICENSE.txt
         runHook postInstall
       '';
 

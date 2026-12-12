@@ -4,15 +4,14 @@
 // libghostty-vt is managed by Trame via toolbox.Feature.Vt (reused from TRAME_NATIVE_PREBUILT, fetched from
 // Trame's release archives, or built with pinned Zig by trame build_native).
 
-#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
 changelog :: #import "trame:changelog"
 toolbox :: #import "trame:toolbox"
 
-VT_HEADERS     :: "ext/trame/build/vt/ghostty/include/ghostty/vt"
-GHOSTTY_COMMIT :: "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec"
+VT_HEADERS     :: "build/vt/ghostty/include/ghostty/vt"
+GHOSTTY_COMMIT :: "58deb5fb92503433c9da25047f9e7932b0ef1a2c"
 
 // The packages that have tests. One thread for the program's: its tests share one interface.
 TESTS := [4]toolbox.Test_Package{
@@ -25,36 +24,15 @@ build_options :: proc() -> toolbox.Build_Options {
 	// (notices: the archive ships THIRD-PARTY-NOTICES, so check keeps it up to date)
 	return {
 		project = p, changelog_command = changelog.command(p), tests = TESTS[:], catalogues = I18N, notices = true,
-		prepare = prepare_vt, checks = CHECKS[:], iterate = .Dev, fresh = true,
+		checks = CHECKS[:], iterate = .Dev, fresh = true,
 	}
 }
 
 // (where the headers are: a local Zig build of the emulation brings them; prebuilt/Nix builds keep only the library,
 // and then the binding is checked on machines that have them)
 @(private = "file")
-check_vt_binding :: proc(p: toolbox.Project) -> bool {
-	headers := fmt.temp("{}/build/vt/ghostty/include/ghostty/vt", toolbox.toolkit_dir(p))
-	return !os.exists(headers) || vt_gen_run(headers, true)
-}
-
-@(private = "file")
-prepare_vt :: proc(p: toolbox.Project) -> bool {
-	// Windows: test executables live in build/ and need WARP 1.0.22 (Shader Model 6.9) beside them;
-	// trame fetch_d3d12 fetches it into <gt>/build/d3d10warp.dll (never shipped by package).
-	#if target.OS == .Windows {
-		_ = os.make_directory_all(toolbox.BUILD_DIR)
-		src := fmt.temp("{}/build/d3d10warp.dll", toolbox.toolkit_dir(p))
-		dst := "build/d3d10warp.dll"
-		if os.exists(src) && !os.exists(dst) {
-			if os.copy_file(src, dst) != .None {
-				fmt.eprintln("prepare: cannot copy {} to {}", src, dst)
-				return false
-			}
-		}
-	} else {
-		_ = p
-	}
-	return true
+check_vt_binding :: proc(_: toolbox.Project) -> bool {
+	return !os.exists(VT_HEADERS) || vt_gen_run(VT_HEADERS, true)
 }
 
 read_bytes :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
