@@ -16,6 +16,7 @@ base :: #import "trame:base"
 debug :: #import "trame:debug"
 #import "trame:font"
 host :: #import "trame:host"
+instance :: #import "trame:instance"
 process :: #import "trame:process"
 #import "trame:testkit"
 session :: #import "trame:testkit/session"
@@ -109,20 +110,21 @@ HEADLESS_GPU_TEST :: #config(ARDOISE_GPU_PROBE, false)
 
 // Opens a headless Ardoise window against an isolated Rex server (when available). If `rex` is unavailable, returns
 // ok=false so live-shell tests skip cleanly.
-start_live :: proc(t: ^testing.T, size: [2]int = {1000, 640}, prefs: []string = nil, loc := #caller_location) -> (s: ^session.Session, app: ^App, ok: bool) {
+start_live :: proc(t: ^testing.T, size: [2]int = {1000, 640}, prefs: []string = nil, loc := #caller_location, folder := "") -> (s: ^session.Session, app: ^App, ok: bool) {
 	heap := os.heap_allocator()
 	tr := test_rex_start(t)
 	if !tr.has {
 		test_rex_stop(tr)
 		return nil, nil, false
 	}
-	conn := conn_start([]string{tr.sock})
+	conn := conn_start([]string{tr.sock}, folder_requested = folder != "")
 	app = app_open({conn = conn, headless = true, headless_gpu = HEADLESS_GPU_TEST, size = size, pref_args = test_prefs(prefs)})
 	if !testing.expect(t, app != nil, "ardoise opens", loc = loc) {
 		conn_stop(conn)
 		test_rex_stop(tr)
 		return nil, nil, false
 	}
+	local_folder(app, folder)
 	Closing :: struct { app: ^App, tr: ^Test_Rex }
 	cl, _ := memory.new(Closing, heap)
 	cl^ = {app, tr}
@@ -264,6 +266,19 @@ the_foreground_program_is_the_panes :: proc(t: ^testing.T) {
 }
 
 @(test)
+first_launch_in_a_folder_has_one_local_shell :: proc(t: ^testing.T) {
+	dir := testkit.temp_folder(t, "cold folder")
+	s, app, ok := start_live(t, folder = dir)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "the first local shell")
+	session.type_text(s, "pwd")
+	session.key(s, .Return)
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "cold folder") }, "the requested folder")
+	testing.expect_value(t, len(app.model.sessions), 1)
+	testing.expect_value(t, len(shown_session(app).tabs), 1)
+}
+
+@(test)
 tabs_open_and_switch :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
 	if !ok { return }
@@ -326,6 +341,17 @@ a_host_of_the_list_shows_its_sessions :: proc(t: ^testing.T) {
 	session.type_text(s, "echo fa''r")
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "far") }, "the far echo")
+	dir := testkit.temp_folder(t, "open here")
+	app_message(app, instance.launch_encode({args = []string{dir}}))
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		local := shown_session(app)
+		return app.host == app.hosts.local && local != nil && len(local.tabs) == 2 && shell_ready(s, app)
+	}, "the file manager opens a local tab")
+	session.type_text(s, "pwd")
+	session.key(s, .Return)
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "open here") }, "the requested folder")
+	testing.expect_value(t, len(h.model.sessions[0].tabs), 1)
+	host_show(app, h, h.model.sessions[0].id)
 	host_remove(app, h)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return Far(app) == nil && app.host == app.hosts.local }, "the host gone, this computer shown")
 }

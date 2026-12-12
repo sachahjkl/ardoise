@@ -30,6 +30,7 @@ USAGE :: `ardoise: a native terminal client for Rex
 
   ardoise                       open a window on your Rex sessions (or a new tab in the running window)
   ardoise -S <endpoint>         connect to a specific Rex server socket or endpoint
+  ardoise --working-directory <folder>  open a local shell in this folder
   ardoise --setup | --install | --uninstall | --status   the install
   ardoise version
   --pref name=value             a preference for this run only
@@ -52,12 +53,17 @@ run :: proc(given: []string) -> cli.Exit {
 		}
 	}
 	remote := ""
+	dir := ""
 	prefs := collections.array_make(string, 0, context.temp_allocator)
 	for i := 0; i < len(args); i += 1 {
 		a := args[i]
 		switch {
 		case a == "--trace-start":
 			trace_on = true
+		case a == "--working-directory" && i + 1 < len(args):
+			i += 1
+			dir = os.absolute_path(args[i], context.temp_allocator) or_else ""
+			if dir == "" || !os.is_dir(dir) { return .Usage }
 		case (a == "-S" || a == "--server") && i + 1 < len(args):
 			i += 1
 			remote = args[i]
@@ -73,22 +79,23 @@ run :: proc(given: []string) -> cli.Exit {
 		}
 	}
 
-	// The server first: its connection (and its start, when none runs) goes on a thread of its own while the window
-	// opens. The window then finds its panes' screens filling (src/md/features/budgets.md, "Start").
-	conn := conn_start(remote != "" ? []string{remote} : nil)
+	if dir != "" && (remote != "" || setup_asked) { return .Usage }
 
 	// One window per person: a second start asks the first for a new tab, and ends. A window on another server (-S) is
 	// a process of its own, beside the first.
 	outcome: instance.Outcome = .First
 	owner: instance.Owner
 	if remote == "" {
-		message := app_message_make(platform.activation_token_from_env(context.temp_allocator), remote, setup_asked)
-		outcome, owner = instance.acquire({name = app_instance_name()}, transmute([]u8)message)
-		if outcome == .Forwarded { conn_stop(conn); return .Done }
+		path := dir
+		if path == "" { path, _ = os.working_directory(context.temp_allocator) }
+		message := instance.launch_encode({token = platform.activation_token_from_env(context.temp_allocator), args = []string{setup_asked ? "--setup" : path}})
+		outcome, owner = instance.acquire({name = app_instance_name()}, message)
+		if outcome == .Forwarded { return .Done }
 	} else {
 		outcome = .Other_Instance
 	}
 
+	conn := conn_start(remote != "" ? []string{remote} : nil, folder_requested = dir != "")
 	p := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
 	ctx := context
 	ctx.logger = p.logger
@@ -102,6 +109,7 @@ run :: proc(given: []string) -> cli.Exit {
 		fmt.eprintln("ardoise: no window could be opened")
 		return .Failed
 	}
+	local_folder(app, dir)
 	trace_mark(.Window)
 	server: ^instance.Server
 	if outcome == .First { server = instance.serve_start(owner, app_message, app) }

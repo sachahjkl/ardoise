@@ -70,10 +70,10 @@ refused_reply :: proc(user: rawptr, _res, ec, em: string) {
 	if ec != "" { refused_post((^App)(user), em != "" ? em : ec) }
 }
 
-session_new :: proc(app: ^App, name: string) {
+session_new :: proc(app: ^App, name: string, dir: string = "") {
 	lbl := name != "" ? fmt.temp(`"label":{},`, json_quoted(name)) : ""
 	payload := fmt.temp(
-		`{{{}"initial_windows":[{{"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}]}}`, lbl)
+		`{{{}"initial_windows":[{{"layout":{}}}]}}`, lbl, shell_layout(dir))
 	conn_call_safe(app.conn, "session.create", payload, proc(user: rawptr, res, ec, em: string) {
 		app := (^App)(user)
 		if ec != "" { refused_post(app, em != "" ? em : ec); return }

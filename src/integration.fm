@@ -12,6 +12,7 @@
 // On Windows a copy that is not installed offers the install at its start; on Linux Nix installs it, or
 // `ardoise --install`. One ardoise runs per person: a second start hands its file to the first (app_message).
 
+#import "std:collections"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -97,10 +98,6 @@ install_follow :: proc(app: ^App) {
 ////////////////////////////////
 // The single instance (trame:instance)
 
-// What a second start hands the first: its launcher's activation token on a line of its own, then a line asking the
-// install's dialog, then the other computer it names. Each mark is a byte no path has.
-APP_MESSAGE_TOKEN :: "\x01"
-APP_MESSAGE_SETUP :: "\x02"
 
 // The single instance's name: the person's (a debug build has its own: a build tried beside the installed copy).
 app_instance_name :: proc() -> string {
@@ -113,31 +110,32 @@ app_running :: proc() -> bool { return instance.running({name = app_instance_nam
 // Asks the ardoise that runs to end as its Quit does (--quit: setup.Setup_Options.quit); true when it took the request.
 app_quit :: proc() -> bool { return instance.quit({name = app_instance_name()}) }
 
-app_message_make :: proc(token, path: string, setup_asked: bool) -> string {
-	b := strings.builder_make(allocator = context.temp_allocator)
-	if token != "" {
-		_, _ = strings.builder_write_string(&b, APP_MESSAGE_TOKEN)
-		_, _ = strings.builder_write_string(&b, token)
-		_ = strings.builder_write_byte(&b, '\n')
+// A file manager always names a directory on this computer, even while a remote shell is focused.
+local_folder :: proc(app: ^App, dir: string) {
+	if dir == "" { return }
+	app.restore_pending = false
+	if app.local_folders.allocator.procedure == nil {
+		app.local_folders = collections.array_make(string, 0, os.heap_allocator())
 	}
-	if setup_asked {
-		_, _ = strings.builder_write_string(&b, APP_MESSAGE_SETUP)
-		_ = strings.builder_write_byte(&b, '\n')
-	}
-	_, _ = strings.builder_write_string(&b, path)
-	return strings.to_string(&b)
+	collections.append(&app.local_folders, strings.clone(dir, os.heap_allocator()) or_else "")
 }
 
-app_message_read :: proc(text: string) -> (token, path: string, setup_asked: bool) {
-	lines, _ := strings.split_lines(text, context.temp_allocator)
-	for line in lines {
-		switch {
-		case strings.has_prefix(line, APP_MESSAGE_TOKEN): token = line[len(APP_MESSAGE_TOKEN):]
-		case line == APP_MESSAGE_SETUP:                   setup_asked = true
-		case line != "":                                  path = line
-		}
+open_local_folders :: proc(app: ^App) {
+	h := app.hosts.local
+	if h == nil || h.conn == nil || h.model == nil || h.conn.state.load(.Acquire) != .Ready { return }
+	host_show(app, h, 0)
+	if shown_session(app) == nil {
+		dir := app.local_folders.data[0]
+		session_new(app, "", dir)
+		memory.free(dir, os.heap_allocator())
+		collections.ordered_remove(&app.local_folders, 0)
+		return
 	}
-	return
+	for dir in collections.to_slice(&app.local_folders) {
+		tab_create(app, shell_layout(dir))
+		memory.free(dir, os.heap_allocator())
+	}
+	collections.clear(&app.local_folders)
 }
 
 // A second start's file, or the toolkit's messages (--status, --quit), on the instance's thread: what acts is handed
@@ -170,15 +168,15 @@ app_message_free :: proc(m: ^App_Message) {
 	memory.free(m, heap)
 }
 
-// A second start: a new tab here (or the other computer it names, attached), the window in front.
+// The launch encoding keeps spaces and newlines in a folder name intact.
 @(private = "file")
 app_message_open :: proc(data: rawptr, _: u64) {
 	m := (^App_Message)(data)
 	defer app_message_free(m)
 	app := m.app
-	token, path, setup_asked := app_message_read(m.text)
-	if path == "" { tab_new(app) } else { say(app, "{}", path) }
-	if setup_asked { prefs_page.install_open(&app.install) }
-	platform.raise_window_token(app.main.win, token)
+	launch, ok := instance.launch_decode(transmute([]u8)m.text)
+	if !ok || len(launch.args) != 1 { return }
+	if launch.args[0] == "--setup" { prefs_page.install_open(&app.install) } else { local_folder(app, launch.args[0]) }
+	platform.raise_window_token(app.main.win, launch.token)
 	host.host_settle(&app.main)
 }

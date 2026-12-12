@@ -6,6 +6,10 @@ local one.
 
 ## Decisions
 
+- **A folder from the desktop belongs to this computer.** Send the absolute path with the launch token.
+  Wait for the local model before creating the tab. A first launch with a folder creates the first shell
+  there instead of starting an extra shell at home. In-window commands still target the displayed host.
+
 - **Rex owns the shared list of hosts, with a local fallback.** When a writable local Rex server is connected, "Add a
   computer" stores the host via `hosts.put` so every device and the `rex` command line see the same list. When no local
   Rex server runs (for example on Windows) or the local server refuses `hosts.put` (a read-only system server), Ardoise

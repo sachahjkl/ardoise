@@ -113,13 +113,14 @@ Write_Lane :: struct {
 }
 
 // A connection to a host's server. `endpoints`: where it is, tried in order (nil: the local default server).
-conn_start :: proc(endpoints: []string, label: string = "", local: bool = true, ssh_transport: rex.Ssh_Transport = .Internal) -> ^Conn {
+conn_start :: proc(endpoints: []string, label: string = "", local: bool = true, ssh_transport: rex.Ssh_Transport = .Internal, folder_requested: bool = false) -> ^Conn {
 	heap := os.heap_allocator()
 	c, _ := memory.new(Conn, heap)
 	c.endpoints, _ = memory.make_slice(string, max(len(endpoints), 1), heap)
 	for e, i in endpoints { c.endpoints[i], _ = strings.clone(e, heap) }
 	c.label, _ = strings.clone(label, heap)
 	c.local = local
+	c.asked_session = folder_requested
 	c.ssh_transport.store(ssh_transport, .Release)
 	c.outbox = collections.array_make(Out, 0, heap)
 	c.events = collections.array_make(string, 0, heap)
@@ -893,6 +894,10 @@ model_take :: proc(app: ^App) {
 	hosts_follow(app)
 	list := hosts_shown(app.hosts)
 	for h in list { host_take(app, h) }
+	if app.local_folders.count > 0 {
+		open_local_folders(app)
+		return
+	}
 	// Restore the last focused host and session once its model arrives (unless the user already picked another).
 	if app.restore_pending {
 		target: ^Host
