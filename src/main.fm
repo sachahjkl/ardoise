@@ -91,6 +91,11 @@ run :: proc(given: []string) -> cli.Exit {
 		message := instance.launch_encode({token = platform.activation_token_from_env(context.temp_allocator), args = []string{setup_asked ? "--setup" : path}})
 		outcome, owner = instance.acquire({name = app_instance_name()}, message)
 		if outcome == .Forwarded { return .Done }
+		if !setup_asked && dir == "" {
+			// Classeur changes the working directory. Desktop launchers normally start at home.
+			home, _ := os.user_home_dir(context.temp_allocator)
+			if path != home { dir = path }
+		}
 	} else {
 		outcome = .Other_Instance
 	}

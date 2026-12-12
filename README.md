@@ -24,6 +24,10 @@ One file for Windows and Linux, in English and in French. It installs itself and
 
 ## Work across terminals
 
+In Classeur, press F4 to open a local shell in the current folder. Press Shift+F4 to use the selected folder.
+If Ardoise shows a remote computer, the new tab still opens on this computer.
+From a launcher, use `ardoise --working-directory <folder>` to specify a folder even when starting from home.
+
 Filter the sidebar by computer, session, tab or folder. Pin a session to keep it above the other sessions on its computer.
 Drag computers or sessions to reorder them. Right-click a computer to choose its color. The sidebar menu can hide
 disconnected computers. Hover over a tab to see its folder and recent output.

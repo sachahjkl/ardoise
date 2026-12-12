@@ -6,6 +6,11 @@ reference terminal fed by it.
 
 ## Decisions
 
+- **A launch folder belongs to the local computer.** Resolve it in the launching process. Send it as data to the
+  window and to Rex. Never type a command into an existing shell. Wait for the local session list before choosing
+  between a new tab and the first shell. An explicit folder overrides session restoration. A normal first launch
+  from home restores the workspace. A second launch always requests a local tab.
+
 - **Move the running terminal, not a copy.** Rex changes window order, transfers windows between sessions on one
   server and moves blocks beside an anchor. A drag retains IDs, never pointers into a replaceable model. Alt-drag
   leaves normal terminal selection and mouse reporting alone. A drop outside a valid target changes nothing.
