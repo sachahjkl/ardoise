@@ -10,7 +10,7 @@
 //   ardoise --setup       the window, the install's dialog open
 //
 // On Windows a copy that is not installed offers the install at its start; on Linux Nix installs it, or
-// `ardoise --install`. One ardoise runs per person: a second start hands its file to the first (app_message).
+// `ardoise --install`. A second start sends its local folder and activation token to the first window.
 
 #import "std:collections"
 #import "std:memory"
@@ -24,7 +24,6 @@ instance :: #import "trame:instance"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 setup :: #import "trame:setup"
-#import "trame:ui"
 
 ICON_PNGS := [5]desktop.Icon{
 	{16, #load("../assets/logo_16.png")},
@@ -138,45 +137,11 @@ open_local_folders :: proc(app: ^App) {
 	collections.clear(&app.local_folders)
 }
 
-// A second start's file, or the toolkit's messages (--status, --quit), on the instance's thread: what acts is handed
-// to the interface's. (Not private: the tests deliver messages to it.)
-app_message :: proc(user: rawptr, message: []u8) {
-	app := (^App)(user)
-	switch string(message) {
-	case instance.MESSAGE_PING: return   // (the answer alone tells --status that ardoise runs)
-	case instance.MESSAGE_QUIT:
-		ui.post(&app.main.state, proc(data: rawptr, _: u64) { (^App)(data).quit = true }, app)
-		return
-	}
-	heap := os.heap_allocator()
-	m, _ := memory.new(App_Message, heap)
-	text, _ := strings.clone(string(message), heap)
-	m^ = {app = app, text = text}
-	if !ui.post(&app.main.state, app_message_open, m) { app_message_free(m) }
-}
-
-@(private = "file")
-App_Message :: struct {
-	app:  ^App,
-	text: string,   // owned (the heap's)
-}
-
-@(private = "file")
-app_message_free :: proc(m: ^App_Message) {
-	heap := os.heap_allocator()
-	memory.free(m.text, heap)
-	memory.free(m, heap)
-}
-
-// The launch encoding keeps spaces and newlines in a folder name intact.
-@(private = "file")
-app_message_open :: proc(data: rawptr, _: u64) {
-	m := (^App_Message)(data)
-	defer app_message_free(m)
-	app := m.app
-	launch, ok := instance.launch_decode(transmute([]u8)m.text)
-	if !ok || len(launch.args) != 1 { return }
+// Trame activates the surface with the launch token after this callback returns true.
+app_launch :: proc(h: ^host.Host, launch: instance.Launch) -> bool {
+	if len(launch.args) != 1 { return false }
+	app := (^App)(h.user)
+	if !host.host_visible(h) || platform.is_minimized(h.win) { host.host_show(h) }
 	if launch.args[0] == "--setup" { prefs_page.install_open(&app.install) } else { local_folder(app, launch.args[0]) }
-	platform.raise_window_token(app.main.win, launch.token)
-	host.host_settle(&app.main)
+	return true
 }

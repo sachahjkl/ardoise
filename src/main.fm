@@ -83,12 +83,13 @@ run :: proc(given: []string) -> cli.Exit {
 
 	// One window per person: a second start asks the first for a new tab, and ends. A window on another server (-S) is
 	// a process of its own, beside the first.
-	outcome: instance.Outcome = .First
+	token := platform.activation_token_from_env(context.temp_allocator)
+	outcome: instance.Outcome = .Other_Instance
 	owner: instance.Owner
 	if remote == "" {
 		path := dir
 		if path == "" { path, _ = os.working_directory(context.temp_allocator) }
-		message := instance.launch_encode({token = platform.activation_token_from_env(context.temp_allocator), args = []string{setup_asked ? "--setup" : path}})
+		message := instance.launch_encode({token = token, args = []string{setup_asked ? "--setup" : path}})
 		outcome, owner = instance.acquire({name = app_instance_name()}, message)
 		if outcome == .Forwarded { return .Done }
 		if !setup_asked && dir == "" {
@@ -96,8 +97,6 @@ run :: proc(given: []string) -> cli.Exit {
 			home, _ := os.user_home_dir(context.temp_allocator)
 			if path != home { dir = path }
 		}
-	} else {
-		outcome = .Other_Instance
 	}
 
 	conn := conn_start(remote != "" ? []string{remote} : nil, folder_requested = dir != "")
@@ -116,16 +115,17 @@ run :: proc(given: []string) -> cli.Exit {
 	}
 	local_folder(app, dir)
 	trace_mark(.Window)
-	server: ^instance.Server
-	if outcome == .First { server = instance.serve_start(owner, app_message, app) }
-	platform.show_window(app.main.win)
+	service: host.Instance_Service
+	if outcome == .First { _ = host.instance_serve(&service, &app.main, owner, app_launch) }
+	host.host_show(&app.main)
+	if token != "" { platform.raise_window_token(app.main.win, token) }
 	prefs_page.install_offer(&app.install, &app.main.state, offer = SETUP_AT_START && !setup_asked)
 	if setup_asked { prefs_page.install_open(&app.install) }
 	for !app.quit && !platform.is_closed(app.main.win) {
 		host.hosts_wait([]^host.Host{&app.main})
 		app_step(app)
 	}
-	instance.serve_stop(server)
+	host.instance_serve_stop(&service)
 	app_close(app)
 	return .Done
 }

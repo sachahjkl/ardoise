@@ -342,7 +342,9 @@ a_host_of_the_list_shows_its_sessions :: proc(t: ^testing.T) {
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "far") }, "the far echo")
 	dir := testkit.temp_folder(t, "open here")
-	app_message(app, instance.launch_encode({args = []string{dir}}))
+	host.host_hide(&app.main)
+	activate := app_launch(&app.main, instance.Launch{token = "test-launch", args = []string{dir}})
+	testing.expect(t, activate && host.host_visible(&app.main), "restore the window before Trame activates it")
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 		local := shown_session(app)
 		return app.host == app.hosts.local && local != nil && len(local.tabs) == 2 && shell_ready(s, app)
