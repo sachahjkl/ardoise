@@ -16,6 +16,8 @@ reference terminal fed by it.
   leaves normal terminal selection and mouse reporting alone. A drop outside a valid target changes nothing.
   A transfer preserves block IDs but ends the old session's data stream. Reattach through the new session and
   route subsequent input through that session, even if the user typed in the old one.
+  The shell can replace a command title with a short prompt during pointer movement.
+  Start a transfer on the fixed leading part of the tab. Check the drag before waiting for Rex.
 - **A close and a duplicate have different lifetimes.** Rex holds undoable closes briefly for this client.
   Undo restores the original programs. Duplication starts fresh shells in the same folders and reproduces the
   split tree. It never replays input. Only the server knows whether a close can still be undone.
