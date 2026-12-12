@@ -58,6 +58,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	colors_follow(app)
 	model_take(app)
 	focus_follow(app)
+	remember_pane(app)
 	full := platform.is_fullscreen(app.main.win)
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	page := ui.build_box({.Draw_Background}, "###page")
@@ -75,11 +76,15 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 				if app.settings_open { settings_keys(app) }
 				actions_build(app)
 				dialogs_follow(app)
+				extras_build(app)
+				review_build(app)
+				search_build(app)
 				ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 				if ui.column() {
 					if app.settings_open { settings_build(app) } else { build_main(app, em) }
 				}
 				menus_build(app, em)
+				drag_follow(app)
 				about_modal_build(app)
 				install_follow(app)
 			}
@@ -141,6 +146,8 @@ build_title :: proc(app: ^App, em: f32) {
 				if it.index < 0 || it.index >= len(ctx.session.tabs) { return }
 				it.box.flags += {.Middle_Click}
 				t := &ctx.session.tabs[it.index]
+				tab_drag_row(ctx.app, ctx.app.host, ctx.session, t, it.box)
+				tab_preview(ctx.app, ctx.app.host, ctx.session, t, it.box)
 				if ui.signal(it.box).double_clicked { ctx.rename_tab = t.id }
 				prog := ""
 				if p := tab_pane(t, t.active); p != nil { prog = p.program }
@@ -421,18 +428,7 @@ node_build :: proc(app: ^App, n: ^Node_M, t: ^Tab_M, path: string) {
 		res := ui.splitter(fmt.temp("###handle_{}_{}", t.id, path), across ? .X : .Y, &size, 0.1, 0.9, {unit = max(room, 1), default_size = 0.5, flush = true})
 		if res.changed { _ = collections.set(&app.ratios, key, size) }
 		if res.finished {
-			if s := shown_session(app); s != nil {
-				before_p := tab_pane(t, node_first_pane(n.a))
-				after_p := tab_pane(t, node_first_pane(n.b))
-				if before_p != nil && after_p != nil {
-					dir := across ? "horizontal" : "vertical"
-					conn_call(app.conn, "session.resize_pane", fmt.temp(
-						`{{"session_id":{},"direction":{},"before_block_id":{},"after_block_id":{},"ratio":{:.4f}}}`,
-						json_quoted(s.rex_id), json_quoted(dir),
-						json_quoted(before_p.rex_id), json_quoted(after_p.rex_id), size))
-				}
-			}
-			n.ratio = size
+			resize_divider(app, t, n, size)
 			_ = collections.remove(&app.ratios, key)
 		}
 		ui.next({width = ui.fill(), height = ui.fill()})
@@ -459,11 +455,12 @@ pane_build :: proc(app: ^App, id: u32) {
 	}
 	pv.view.fixed = {pv.size_cols.load(.Acquire), pv.size_rows.load(.Acquire)}
 	style := term_style(app)
-	if app.settings.dim && id != app.focus { style.dim = 0.32 }
+	if app.settings.dim && id != app.focus { style.dim = app.theme_shown.light ? 0.12 : 0.32 }
 	take := id == app.focus && app.focus_built != id
 	pv.view.zone.memory = &app.zooms
 	b, _ := termview.build(&pv.view, style, take_focus = take, zoom_key = pv.rex_id)
 	termview.find_build(&pv.view, b, &pv.screen)
+	pane_extras(app, pv, b)
 	if id == app.focus { app.focus_built = id }
 	if pv.loaded.load(.Acquire) && !app.glyphs_seen {
 		app.glyphs_seen = true
@@ -630,6 +627,8 @@ menus_build :: proc(app: ^App, em: f32) {
 	tab_menu_build(app, em)
 	if ui.menu(SESSION_MENU, em * MENU_WIDTH_EM) {
 		item(app, .Sessions)
+		item(app, .Review)
+		item(app, .Next_Waiting)
 		item(app, .New_Session)
 		item(app, .Rename_Session)
 		ui.menu_separator()
@@ -637,11 +636,15 @@ menus_build :: proc(app: ^App, em: f32) {
 	}
 	if ui.menu(PANE_MENU, em * MENU_WIDTH_EM) {
 		item(app, .Copy)
+		item(app, .Copy_Command)
 		item(app, .Copy_Last_Output)
 		item(app, .Paste)
 		item(app, .Select_All)
 		item(app, .Mark_Mode)
 		item(app, .Find)
+		item(app, .Global_Search)
+		item(app, .History)
+		item(app, .Quick_Select)
 		ui.menu_separator()
 		item(app, .Split_Right)
 		item(app, .Split_Down)
@@ -663,6 +666,8 @@ tab_menu_build :: proc(app: ^App, em: f32) {
 		t := session_tab(s, app.menu_tab)
 		if t == nil { return }
 		if ui.menu_item(i18n.tr("New tab"), ui.command_shortcut(ACTIONS[.New_Tab]), icon = ACTIONS[.New_Tab].icon).clicked { tab_new(app) }
+		if ui.menu_item(i18n.tr("Duplicate tab"), ui.command_shortcut(ACTIONS[.Duplicate_Tab]), icon = lucide.COPY).clicked { duplicate_tab(app, t) }
+		item(app, .Reopen)
 		if ui.menu_item(i18n.tr("Rename the tab…"), "", icon = lucide.PENCIL).clicked { tab_select(app, t.id); rename_ask(app, .Tab) }
 		ui.menu_separator()
 		if ui.menu_item(i18n.tr("Close the tab"), ui.command_shortcut(ACTIONS[.Close_Tab]), icon = ACTIONS[.Close_Tab].icon).clicked { tab_close_id(app, t.rex_id) }
@@ -673,7 +678,6 @@ tab_menu_build :: proc(app: ^App, em: f32) {
 	}
 }
 
-@(private = "file")
 item :: proc(app: ^App, a: Action) {
 	c := ACTIONS[a]
 	sig := ui.menu_item(i18n.tr(c.label), ui.command_shortcut(c), checked = c.toggle && action_on(app, a), disabled = !action_enabled(app, a), icon = c.icon)

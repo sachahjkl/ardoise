@@ -1,11 +1,62 @@
 # The texts in fr (docs/i18n.md). Written by the i18n command: a translation left empty is the English.
 language fr
 
-en Switch session…
-fr Changer de session…
+en Duplicate tab
+fr Dupliquer l’onglet
+
+en Tabs
+fr Onglets
+
+en Reopen last closed tab or pane
+fr Rouvrir le dernier onglet ou volet fermé
+
+en Return to previous pane
+fr Revenir au volet précédent
+
+en Panes
+fr Volets
+
+en Move divider left
+fr Déplacer le séparateur vers la gauche
+
+en Move divider right
+fr Déplacer le séparateur vers la droite
+
+en Move divider up
+fr Déplacer le séparateur vers le haut
+
+en Move divider down
+fr Déplacer le séparateur vers le bas
+
+en Select a link or path…
+fr Sélectionner un lien ou un chemin…
+
+en Edit
+fr Édition
+
+en Search all terminals…
+fr Rechercher dans tous les terminaux…
+
+en Command history…
+fr Historique des commandes…
+
+en Copy last command
+fr Copier la dernière commande
+
+en To review…
+fr À traiter…
 
 en Sessions
 fr Sessions
+
+en Next pane awaiting input
+fr Volet suivant en attente de réponse
+
+en Rename sidebar item…
+fr Renommer l’élément de la barre latérale…
+
+en Switch session…
+fr Changer de session…
 
 en New session
 fr Nouvelle session
@@ -25,14 +76,8 @@ fr Terminer la session
 en New tab
 fr Nouvel onglet
 
-en Tabs
-fr Onglets
-
 en Close the pane
 fr Fermer le volet
-
-en Panes
-fr Volets
 
 en Close the tab
 fr Fermer l'onglet
@@ -72,9 +117,6 @@ fr Commande suivante
 
 en Find in terminal
 fr Rechercher dans le terminal
-
-en Edit
-fr Édition
 
 en Mark mode
 fr Mode sélection clavier
@@ -184,6 +226,30 @@ fr Quitter (les sessions continuent)
 en The preferences cannot be written
 fr Les préférences ne peuvent pas être écrites
 
+en No shell commands recorded in this pane
+fr Aucune commande enregistrée dans ce volet
+
+en Copied command
+fr Commande copiée
+
+en Search all terminals
+fr Rechercher dans tous les terminaux
+
+en Go to pane
+fr Aller au volet
+
+en Command history
+fr Historique des commandes
+
+en Search text exceeds 1024 bytes
+fr Le texte recherché dépasse 1 024 octets
+
+en Search failed for {} targets
+fr La recherche a échoué pour {} cibles
+
+en Pane no longer available
+fr Ce volet n’est plus disponible
+
 en This computer
 fr Cet ordinateur
 
@@ -222,6 +288,9 @@ fr Aucun gestionnaire de fichiers n'ouvre {}
 
 en No window could be started
 fr Aucune fenêtre n'a pu démarrer
+
+en The previous pane is no longer available
+fr Le volet précédent n’est plus disponible
 
 en Switch
 fr Changer
@@ -264,6 +333,33 @@ fr Animations désactivées
 
 en Text size: {}
 fr Taille du texte : {}
+
+en Waiting
+fr En attente
+
+en Working
+fr En cours
+
+en Failed
+fr Échec
+
+en Done
+fr Terminé
+
+en No pane is waiting
+fr Aucun volet en attente
+
+en Command failed
+fr Échec de la commande
+
+en Command finished
+fr Commande terminée
+
+en To review
+fr À traiter
+
+en No active tasks
+fr Aucune tâche en cours
 
 en Text size of the shells
 fr Taille du texte des shells
@@ -382,6 +478,12 @@ fr Mises à jour
 en Rendering
 fr Rendu
 
+en Filter…
+fr Filtrer…
+
+en Sidebar options
+fr Options de la barre latérale
+
 en Connected
 fr Connecté
 
@@ -396,6 +498,30 @@ fr Refusé
 
 en New session here
 fr Nouvelle session ici
+
+en Unpin session
+fr Désépingler la session
+
+en Pin session
+fr Épingler la session
+
+en No color
+fr Aucune couleur
+
+en Blue
+fr Bleu
+
+en Green
+fr Vert
+
+en Orange
+fr Orange
+
+en Purple
+fr Violet
+
+en Hide disconnected computers
+fr Masquer les ordinateurs déconnectés
 
 en Reconnect now
 fr Reconnecter maintenant
@@ -415,8 +541,17 @@ fr SSH : Système
 en Remove this computer…
 fr Retirer cet ordinateur…
 
+en Loading preview…
+fr Chargement de l’aperçu…
+
+en Preview unavailable
+fr Aperçu indisponible
+
 en The server refused: {}
 fr Le serveur a refusé : {}
+
+en No recent close to undo
+fr Aucune fermeture récente à annuler
 
 en No command output to copy
 fr Aucune sortie de commande à copier
@@ -483,6 +618,30 @@ fr Ce n'est pas une page web : un programme de cet ordinateur l'ouvre.
 
 en Open
 fr Ouvrir
+
+en ↓ Bottom
+fr ↓ En bas
+
+en ↓ 1 new line
+fr ↓ 1 nouvelle ligne
+
+en ↓ {} new lines
+fr ↓ {} nouvelles lignes
+
+en Letter: copy · Shift+letter: open · Esc: cancel
+fr Lettre : copier · Maj+lettre : ouvrir · Échap : annuler
+
+en No visible targets
+fr Aucun élément à sélectionner
+
+en Cannot resolve this path on this computer
+fr Chemin introuvable sur cet ordinateur
+
+en Paste multiple lines?
+fr Coller plusieurs lignes ?
+
+en Line breaks can run commands immediately.
+fr Les sauts de ligne peuvent lancer des commandes immédiatement.
 
 en Update {} available
 fr Mise à jour {} disponible

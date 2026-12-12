@@ -117,11 +117,36 @@ session_kill :: proc(app: ^App) {
 }
 
 tab_new :: proc(app: ^App) {
+	if shown_session(app) == nil { session_new(app, ""); return }
+	tab_create(app, shell_layout(""))
+}
+
+shell_layout :: proc(dir: string) -> string {
+	if dir == "" { return `{"block":{"flavor":"com.superlogical.terminal.shell"}}` }
+	return fmt.temp(`{{"block":{{"flavor":"com.superlogical.terminal.shell","options":{{"cwd":{}}}}}}}`, json_quoted(dir))
+}
+
+duplicate_layout :: proc(t: ^Tab_M, n: ^Node_M) -> string {
+	if n.a == nil {
+		p := tab_pane(t, n.pane)
+		if p == nil { return "" }
+		return shell_layout(p.pwd != "" ? p.pwd : p.dir)
+	}
+	a, b := duplicate_layout(t, n.a), duplicate_layout(t, n.b)
+	if a == "" || b == "" { return "" }
+	dir := n.axis == .Right ? "horizontal" : "vertical"
+	return fmt.temp(`{{"split":{{"direction":{},"ratio":{:.4f},"before":{},"after":{}}}}}`, json_quoted(dir), n.ratio, a, b)
+}
+
+duplicate_tab :: proc(app: ^App, t: ^Tab_M) {
+	if t == nil || t.layout == nil { return }
+	if layout := duplicate_layout(t, t.layout); layout != "" { tab_create(app, layout) }
+}
+
+tab_create :: proc(app: ^App, layout: string) {
 	s := shown_session(app)
-	if s == nil { session_new(app, ""); return }
-	payload := fmt.temp(
-		`{{"session_id":{},"focus":true,"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}`,
-		json_quoted(s.rex_id))
+	if s == nil { return }
+	payload := fmt.temp(`{{"session_id":{},"focus":true,"layout":{}}}`, json_quoted(s.rex_id), layout)
 	conn_call_safe(app.conn, "session.new_window", payload, proc(user: rawptr, res, ec, em: string) {
 		app := (^App)(user)
 		if ec != "" { refused_post(app, em != "" ? em : ec); return }
@@ -134,18 +159,24 @@ tab_new :: proc(app: ^App) {
 }
 
 tab_close :: proc(app: ^App) {
-	s := shown_session(app)
-	t := shown_tab(app)
-	if s == nil || t == nil { return }
-	conn_call(app.conn, "session.close_window", fmt.temp(
-		`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
+	if t := shown_tab(app); t != nil { tab_close_id(app, t.rex_id) }
+}
+
+reopen_last :: proc(app: ^App) {
+	conn_call(app.conn, "client.undo_close", "{}", proc(user: rawptr, res, ec, em: string) {
+		app := (^App)(user)
+		if ec == "not_found" { refused_post(app, i18n.tr("No recent close to undo")); return }
+		if ec != "" { refused_reply(user, res, ec, em); return }
+		v, err := json.parse(res, allocator = context.temp_allocator)
+		if err.kind == .None { focus_post(app, json_text(v, "session_id"), json_text(v, "block_id")) }
+	}, app)
 }
 
 tab_close_id :: proc(app: ^App, tab_rex_id: string) {
 	s := shown_session(app)
 	if s == nil || tab_rex_id == "" { return }
 	conn_call(app.conn, "session.close_window", fmt.temp(
-		`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(tab_rex_id)), refused_reply, app)
+		`{{"session_id":{},"window_id":{},"undoable":true}}`, json_quoted(s.rex_id), json_quoted(tab_rex_id)), refused_reply, app)
 }
 
 tab_select :: proc(app: ^App, tab: u32) {
@@ -239,7 +270,7 @@ pane_close :: proc(app: ^App) {
 	pv := focused_pane(app)
 	if s == nil || pv == nil { return }
 	conn_call(app.conn, "block.close", fmt.temp(
-		`{{"session_id":{},"block_id":{}}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
+		`{{"session_id":{},"block_id":{},"undoable":true}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
 }
 
 pane_clear :: proc(app: ^App) {
@@ -322,6 +353,7 @@ paste_ask :: proc(app: ^App) {
 	pv := focused_pane(app)
 	if pv == nil { return }
 	app.clip_pane = pv.id
+	app.clip_target = pv
 	app.clip_id = platform.clipboard_request(app.main.win, .Text)
 }
 

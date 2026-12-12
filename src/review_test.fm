@@ -1,0 +1,83 @@
+#module ardoise
+
+#import "std:collections"
+json :: #import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+review_cycles_across_computers :: proc(t: ^testing.T) {
+	local, remote: Conn
+	local.state.store(.Ready, .Release)
+	remote.state.store(.Ready, .Release)
+	a := Pane_M{id = 1}
+	b := Pane_M{id = 2}
+	m := Model{review = []Review_Row{{pane = &a, phase = .Waiting}, {pane = &b, phase = .Working}}}
+	n := Model{review = []Review_Row{{pane = &a, phase = .Waiting}}}
+	here := Host{conn = &local, model = &m}
+	there := Host{conn = &remote, model = &n}
+	hosts := []^Host{&here, &there}
+	h, _ := review_next(hosts, &here, 1)
+	testing.expect(t, h == &there, "same block id on the next computer")
+	h, _ = review_next(hosts, &there, 1)
+	testing.expect(t, h == &here, "wrap to the first waiting pane")
+	there.model = nil
+	m.review[0].phase = .Done
+	h, _ = review_next(hosts, &here, 1)
+	testing.expect(t, h == nil, "skip disconnected computers and completed tasks")
+}
+
+@(test)
+review_long_command_finishes_once :: proc(t: ^testing.T) {
+	c: Conn
+	c.events = collections.array_make(string, 0, os.heap_allocator())
+	defer collections.destroy(&c.events)
+	l: Pane_Live
+	p, _ := json.parse(`{"ancestors":[{"name":"sh"}]}`, allocator = context.temp_allocator)
+	review_event(&c, &l, 7, "process_changed", p)
+	l.review.started -= LONG_COMMAND_MS
+	review_event(&c, &l, 7, "process_changed", p)
+	review_event(&c, &l, 7, "process_changed", nil)
+	review_event(&c, &l, 7, "process_changed", nil)
+	testing.expect_value(t, c.events.count, 1)
+	for event in collections.to_slice(&c.events) {
+		v, _ := json.parse(event, allocator = context.temp_allocator)
+		testing.expect_value(t, json_text(v, "event"), "command_finished")
+		testing.expect_value(t, json_int(v, "pane"), 7)
+		memory.free(event, os.heap_allocator())
+	}
+}
+
+@(test)
+review_preview_rejects_late_replies :: proc(t: ^testing.T) {
+	s, app := start_ui(t)
+	app.review.preview.serial = 2
+	review_preview_take(app, 2, preview_lines("old\n1\n2\n3\n4\n5\n\n  "))
+	review_preview_take(app, 1, "other pane")
+	testing.expect_value(t, app.review.preview.text, "1\n2\n3\n4\n5")
+	review_open(app)
+	review_build(app)
+	session.frames(s, 3)
+	testing.expect(t, ui.view_is_open(&app.views, "ardoise_review"), "review opens with no connections")
+	session.key(s, .Escape)
+	session.frames(s, 3)
+	testing.expect(t, !ui.view_is_open(&app.views, "ardoise_review"), "Escape closes review")
+}
+
+@(test)
+review_shows_waiting_agent :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "the shell's screen")
+	event, _ := json.parse(fmt.temp(`{{"block_id":{},"name":"program_status_changed","payload":{{"record":{{"state":"blocked","title":"Needs input"}}}}}}`,
+		json_quoted(focused_pane(app).rex_id)), allocator = context.temp_allocator)
+	pane_live_event(app.conn, event)
+	review_open(app)
+	review_build(app)
+	session.wait_text(s, "Needs input")
+	testing.expect_value(t, app.review.ids.count, 1)
+}

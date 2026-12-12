@@ -464,6 +464,10 @@ lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string) {
 		l.block_rex_id, _ = strings.clone(block_rex_id, heap)
 		l.pending = collections.array_make(u8, 0, heap)
 		_ = collections.set(&c.lanes, l.block_rex_id, l)
+	} else if l.session_rex_id != session_rex_id {
+		// Rex preserves the block ID when a tab moves between sessions.
+		memory.free(l.session_rex_id, heap)
+		l.session_rex_id, _ = strings.clone(session_rex_id, heap)
 	}
 	_ = collections.append_slice(&l.pending, transmute([]u8)data)
 	send := !l.in_flight
@@ -1011,7 +1015,10 @@ model_reconcile :: proc(app: ^App) {
 		if need_attach { conn_attach_session(app.conn, s.rex_id) }
 	}
 	// Attach every tab's panes in the shown session so tab switches are instant and never blank; detach panes of other sessions.
-	if s != nil && len(s.tabs) > 0 {
+	if s == nil || len(s.tabs) == 0 {
+		app.focus, app.focus_built = 0, 0
+	}
+	if s != nil {
 		live := collections.map_make(u32, bool, 16, context.temp_allocator)
 		sync.mutex_lock(&app.conn.lock)
 		for &tab in s.tabs {

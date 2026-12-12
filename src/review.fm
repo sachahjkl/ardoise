@@ -1,0 +1,268 @@
+#module ardoise
+
+#import "std:collections"
+json :: #import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+i18n :: #import "trame:i18n"
+#import "trame:ui"
+#import "trame:platform"
+
+Review_Phase :: enum u8 { None, Working, Waiting, Done, Failed }
+
+Review_Clock :: struct {
+	agent: Review_Phase,
+	since, started, duration, progress_since: i64,
+	command: Review_Phase,
+}
+
+review_now :: proc() -> i64 { return i64(time.monotonic_now()) / i64(time.Millisecond) }
+
+review_phase :: proc(status: string) -> Review_Phase {
+	switch status {
+	case "working": return .Working
+	case "blocked": return .Waiting
+	case "done":    return .Done
+	case "error":   return .Failed
+	}
+	return .None
+}
+
+review_status :: proc(clock: ^Review_Clock, status: string) {
+	phase := review_phase(status)
+	if phase == clock.agent { return }
+	clock.agent, clock.since = phase, review_now()
+}
+
+LONG_COMMAND_MS :: 10000
+
+// Rex reports the return to the shell even when it receives no shell integration markers.
+review_event :: proc(c: ^Conn, l: ^Pane_Live, pane: u32, name: string, p: json.Value) {
+	clock := &l.review
+	code := -1
+	switch name {
+	case "progress_report":
+		if json_text(p, "state") == "remove" {
+			clock.progress_since = 0
+		} else if clock.progress_since == 0 {
+			clock.progress_since = review_now()
+		}
+		return
+	case "process_changed":
+		ancestors, _ := json.as_array(json_field(p, "ancestors"))
+		if len(ancestors) > 0 {
+			if clock.command != .Working {
+				clock.started, clock.command = review_now(), .Working
+			}
+			return
+		}
+	case "child_exited":
+		code = int(json_int(p, "exit_code", -1))
+	case:
+		return
+	}
+	if clock.command != .Working { return }
+	clock.duration = review_now() - clock.started
+	clock.command = code > 0 || l.progress_error ? .Failed : .Done
+	if clock.duration < LONG_COMMAND_MS { return }
+	if l.progress_error && code < 0 { code = 1 }
+	_ = collections.append(&c.events, fmt.to_string(`{{"event":"command_finished","pane":{},"elapsed_ms":{},"code":{}}}`,
+		pane, clock.duration, code, allocator = os.heap_allocator()))
+}
+
+Review_Row :: struct {
+	session: ^Session_M,
+	tab: ^Tab_M,
+	pane: ^Pane_M,
+	phase: Review_Phase,
+	since, duration: i64,
+}
+
+review_index :: proc(m: ^Model) -> []Review_Row {
+	rows := collections.array_make(Review_Row, 0, memory.allocator(&m.arena))
+	for &s in m.sessions {
+		for &t in s.tabs {
+			for &p in t.panes {
+				clock := p.review
+				row := Review_Row{session = &s, tab = &t, pane = &p, phase = review_phase(p.status), since = clock.since}
+				if row.phase == .None {
+					row.phase = clock.command
+					if clock.command == .Working { row.since = clock.started }
+					else { row.since, row.duration = 0, clock.duration }
+					switch {
+					case p.exited: row.phase = p.last_exit > 0 ? .Failed : .Done
+					case p.progress_error: row.phase, row.since = .Failed, clock.progress_since
+					case p.progress != -1: row.phase, row.since = .Working, clock.progress_since
+					case p.program != "": row.phase = .Working
+					}
+				}
+				if row.phase != .None { _ = collections.append(&rows, row) }
+			}
+		}
+	}
+	return collections.to_slice(&rows)
+}
+
+Review_Target :: struct {
+	app: ^App,
+	host, session, block: string,
+	id: platform.Notification_Id,
+	pending: bool,
+	title, body: string,
+}
+
+Review_State :: struct {
+	registered, open, focus: bool,
+	list: ui.Virtual_List,
+	ids: collections.Array(u64),
+	version, signature: u64,
+	preview: Tab_Preview,
+	targets: [64]Review_Target,
+}
+
+review_release :: proc(target: ^Review_Target) {
+	heap := os.heap_allocator()
+	memory.free(target.host, heap)
+	memory.free(target.session, heap)
+	memory.free(target.block, heap)
+	memory.free(target.title, heap)
+	memory.free(target.body, heap)
+	target^ = {}
+}
+
+review_destroy :: proc(app: ^App) {
+	r := &app.review
+	for &target in r.targets { review_release(&target) }
+	ui.vlist_destroy(&r.list)
+	collections.destroy(&r.ids)
+	memory.free(r.preview.block, os.heap_allocator())
+	memory.free(r.preview.text, os.heap_allocator())
+}
+
+review_open :: proc(app: ^App) {
+	app.review.open, app.review.focus = true, true
+}
+
+review_time :: proc(ms: i64) -> string {
+	seconds := ms / 1000
+	if seconds < 60 { return fmt.temp("{}s", seconds) }
+	return fmt.temp("{}m {}s", seconds / 60, seconds % 60)
+}
+
+review_label :: proc(phase: Review_Phase) -> string {
+	switch phase {
+	case .Waiting: return i18n.tr("Waiting")
+	case .Working: return i18n.tr("Working")
+	case .Failed: return i18n.tr("Failed")
+	case .Done: return i18n.tr("Done")
+	case .None: return ""
+	}
+}
+
+review_ready :: proc(h: ^Host) -> bool {
+	return h.model != nil && h.conn != nil && h.conn.state.load(.Acquire) == .Ready
+}
+
+review_next :: proc(hosts: []^Host, current: ^Host, focus: u32) -> (^Host, Review_Row) {
+	first: ^Host
+	first_row: Review_Row
+	past := false
+	for h in hosts {
+		if !review_ready(h) { continue }
+		for row in h.model.review {
+			if row.phase == .Waiting {
+				if past { return h, row }
+				if first == nil { first, first_row = h, row }
+			}
+			if h == current && row.pane.id == focus { past = true }
+		}
+	}
+	return first, first_row
+}
+
+next_waiting :: proc(app: ^App) {
+	h, row := review_next(hosts_shown(app.hosts), app.host, app.focus)
+	if h == nil { say(app, i18n.tr("No pane is waiting")); return }
+	_ = jump_pane(app, h.label, row.session.rex_id, row.pane.rex_id)
+}
+
+review_jump :: proc(user: rawptr) {
+	target := (^Review_Target)(user)
+	_ = jump_pane(target.app, target.host, target.session, target.block)
+}
+
+// The desktop can keep a click target long after the in-window toast has disappeared.
+review_target :: proc(app: ^App) -> ^Review_Target {
+	for &target in app.review.targets {
+		if target.pending || target.id != 0 { continue }
+		used := false
+		for toast in app.main.state.toasts {
+			if toast.alive && toast.user == rawptr(&target) { used = true; break }
+		}
+		if !used { review_release(&target); return &target }
+	}
+	return nil
+}
+
+review_notification_done :: proc(user: rawptr, id: platform.Notification_Id, ok: bool) {
+	target := (^Review_Target)(user)
+	target.pending = false
+	if ok { target.id = id; return }
+	ui.announce(&target.app.announcer, .Info, target.title, target.body, action = review_jump, user = target,
+		stays = !target.app.main.win.active)
+}
+
+review_notification_event :: proc(app: ^App, e: platform.Event) -> bool {
+	if e.kind != .Notification_Click && e.kind != .Notification_Closed { return false }
+	if e.notification.id == 0 { return false }
+	for &target in app.review.targets {
+		if target.id != e.notification.id { continue }
+		if e.kind == .Notification_Click {
+			if !app.headless { platform.raise_window(app.main.win) }
+			review_jump(&target)
+		}
+		review_release(&target)
+		return true
+	}
+	return false
+}
+
+review_notify :: proc(app: ^App, c: ^Conn, pane: u32, title, body: string) {
+	if app.announcer.mode == .Off { return }
+	if app.main.win.active && app.conn == c && pane_shown(app, pane) && (app.pane_zoomed == 0 || app.pane_zoomed == pane) { return }
+	heading := title != "" ? title : APP_TITLE
+	for h in hosts_shown(app.hosts) {
+		if h.conn != c || h.model == nil { continue }
+		for s in h.model.sessions {
+			for &t in s.tabs {
+				p := tab_pane(&t, pane)
+				if p == nil { continue }
+				target := review_target(app)
+				if target == nil { return }
+				heap := os.heap_allocator()
+				target.app = app
+				target.host, _ = strings.clone(h.label, heap)
+				target.session, _ = strings.clone(s.rex_id, heap)
+				target.block, _ = strings.clone(p.rex_id, heap)
+				location := fmt.temp("{} · {} · {}", h.label, s.name, tab_label(&t))
+				target.title, _ = strings.clone(heading, heap)
+				target.body, _ = strings.clone(body == "" ? location : fmt.temp("{} · {}", location, body), heap)
+				target.pending = true
+				if app.announcer.mode == .System && !app.headless {
+					if platform.notify_async(app.main.win, {title = target.title, body = target.body}, review_notification_done, target) { return }
+				}
+				if target.pending { review_notification_done(target, 0, false) }
+				return
+			}
+		}
+	}
+	ui.announce(&app.announcer, .Info, heading, body)
+}
+
+review_finished :: proc(app: ^App, c: ^Conn, pane: u32, elapsed_ms: i64, code: int) {
+	title := code > 0 ? i18n.tr("Command failed") : i18n.tr("Command finished")
+	review_notify(app, c, pane, title, review_time(elapsed_ms))
+}

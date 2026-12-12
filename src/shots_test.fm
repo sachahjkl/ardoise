@@ -48,6 +48,18 @@ shots :: proc(t: ^testing.T) {
 			ss_ := shown_session(app)
 			return ss_ != nil && len(ss_.tabs) == 2 && shell_ready(s, app)
 		}, "a second tab")
+		// Rex assigns random names. Keep the same workspace across themes.
+		ss := shown_session(app)
+		conn_call(app.conn, "session.set_label", fmt.temp(`{{"session_id":{},"label":"ardoise"}}`, json_quoted(ss.rex_id)), refused_reply, app)
+		for name, i in ([]string{"Build", "Tests"}) {
+			conn_call(app.conn, "session.set_window_label", fmt.temp(
+				`{{"session_id":{},"window_id":{},"label":{}}}`,
+				json_quoted(ss.rex_id), json_quoted(ss.tabs[i].rex_id), json_quoted(name)), refused_reply, app)
+		}
+		session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			ss := shown_session(app)
+			return ss != nil && ss.name == "ardoise" && len(ss.tabs) == 2 && ss.tabs[0].title == "Build" && ss.tabs[1].title == "Tests"
+		}, "workspace names")
 		session.key(s, .Tab, {.Ctrl})
 		session.frames(s, 4)
 		save(s, light ? "main-light.png" : "main.png")

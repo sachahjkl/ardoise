@@ -1,0 +1,35 @@
+#module ardoise
+
+#import "std:testing"
+termview :: #import "termview"
+
+@(test)
+editor_locations_are_data :: proc(t: ^testing.T) {
+	testing.expect_value(t, editor_uri("src/main.fm:142:8", "/project #1"), "vscode://file/project%20%231/src/main.fm:142:8")
+	testing.expect_value(t, editor_uri("C:\\src\\main.fm:4", ""), "vscode://file/C:/src/main.fm:4")
+	testing.expect_value(t, editor_uri("/a?x#b%20", ""), "vscode://file/a%3Fx%23b%2520")
+	testing.expect_value(t, editor_uri("src/main.fm", ""), "")
+	testing.expect_value(t, editor_uri("//server/share", ""), "")
+	testing.expect_value(t, editor_uri("/a:42:bad", ""), "")
+	testing.expect_value(t, paste_excerpt("one\r\ntwo\r"), "one ↵\ntwo ↵\n")
+}
+
+@(test)
+bottom_button_counts_only_new_lines :: proc(t: ^testing.T) {
+	pv: Pane_View
+	app: App
+	testing.expect(t, termview.screen_init(&pv.screen, 40, 3))
+	termview.init(&pv.view, termview.screen_source(&pv.screen), 40, 3)
+	defer { termview.destroy(&pv.view); termview.screen_destroy(&pv.screen) }
+	termview.screen_feed(&pv.screen, transmute([]u8)"1\r\n2\r\n3\r\n4\r\n5")
+	termview.scroll(&pv.view, -1)
+	pane_extras(&app, &pv, nil)
+	testing.expect(t, pv.view.away)
+	termview.screen_feed(&pv.screen, transmute([]u8)"\r\n6\r\n7")
+	pane_extras(&app, &pv, nil)
+	testing.expect_value(t, pv.screen.line_feeds.load(.Relaxed) - pv.view.line_base, u64(2))
+	pv.view.bottom_rect = {{1, 1}, {20, 20}}
+	_ = termview.event(&pv.view, {kind = .Mouse_Press, button = .Left, pos = {10, 10}})
+	pane_extras(&app, &pv, nil)
+	testing.expect_value(t, pv.view.bottom_text, "")
+}

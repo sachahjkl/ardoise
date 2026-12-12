@@ -1,0 +1,160 @@
+#module termview
+
+#import "std:collections"
+#import "std:hash"
+#import "std:strings"
+draw :: #import "trame:draw"
+font :: #import "trame:font"
+
+Target_Kind :: enum { Copy, Path, Url }
+Target :: struct { x, y, end: int, kind: Target_Kind }
+Quick :: struct { items: [26]Target, count: int }
+
+@(private)
+digit :: proc(b: u8) -> bool { return b >= '0' && b <= '9' }
+
+@(private)
+letter :: proc(b: u8) -> bool { return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+// Keep the position as decimal text. No integer conversion or command parsing is needed.
+path_position :: proc(text: string) -> (path, position: string) {
+	end := len(text)
+	for _ in 0 ..< 2 {
+		i := end
+		for i > 0 && digit(text[i - 1]) { i -= 1 }
+		if i == end || i < 2 || text[i - 1] != ':' { break }
+		end = i - 1
+	}
+	return text[:end], text[end:]
+}
+
+@(private)
+looks_like_path :: proc(text: string) -> bool {
+	p, pos := path_position(text)
+	if len(p) < 2 || p[0] == '-' || p[0] == '~' { return false }
+	slash, dot := false, -1
+	for i in 0 ..< len(p) {
+		b := p[i]
+		switch b {
+		case '/', '\\': slash = true
+		case ':': if i != 1 || !letter(p[0]) || i + 1 >= len(p) || (p[i + 1] != '\\' && p[i + 1] != '/') { return false }
+		case '.': dot = i
+		}
+	}
+	return slash || (dot > 0 && dot + 1 < len(p) && (pos != "" || letter(p[dot + 1])))
+}
+
+@(private)
+copy_target :: proc(s: string) -> bool {
+	if len(s) < 4 { return false }
+	if strings.contains_rune(s, '.') {
+		ip, _ := path_position(s)
+		parts, value, digits := 0, 0, 0
+		for i in 0 ..= len(ip) {
+			if i == len(ip) || ip[i] == '.' {
+				if digits == 0 || value > 255 { return false }
+				parts += 1
+				value, digits = 0, 0
+			} else {
+				if !digit(ip[i]) || digits == 3 { return false }
+				value = value * 10 + int(ip[i] - '0')
+				digits += 1
+			}
+		}
+		return parts == 4
+	}
+	has_digit, separator, hex := false, false, true
+	for i in 0 ..< len(s) {
+		b := s[i]
+		if digit(b) { has_digit = true; continue }
+		if b == '-' || b == '_' { separator = true; continue }
+		if !letter(b) { return false }
+		if (b > 'F' && b < 'a') || b > 'f' { hex = false }
+	}
+	return (hex && len(s) >= 7) || (has_digit && (separator || len(s) >= 6))
+}
+
+@(private)
+token_byte :: proc(b: u8) -> bool {
+	return letter(b) || digit(b) || b == '-' || b == '_' || b == '/' || b == '\\' || b == '.' || b == ':'
+}
+
+// In a dirty row add paths beside existing links. Only a quick selection requests copy targets.
+@(private)
+row_targets :: proc(r: ^Row, cols: []u8, q: ^Quick, y: int) {
+	i := 0
+	for i < len(cols) {
+		if q != nil && q.count == len(q.items) { return }
+		if !token_byte(cols[i]) { i += 1; continue }
+		start := i
+		for i < len(cols) && token_byte(cols[i]) { i += 1 }
+		end := i
+		for end > start && (cols[end - 1] == '.' || cols[end - 1] == ':') { end -= 1 }
+		if end <= start { continue }
+		// A partial path after a shell variable or a home marker is not an absolute path.
+		if start > 0 && (cols[start - 1] == '~' || cols[start - 1] == '$') { continue }
+		kind := Target_Kind.Copy
+		covered := false
+		for l in collections.to_slice(&r.links) {
+			if int(l.from) >= end || int(l.to) <= start { continue }
+			covered = true
+			i = max(i, int(l.to))
+			if q != nil && l.id & 0x8000_0000 != 0 {
+				start, end = int(l.from), int(l.to)
+				kind = strings.contains(string(cols[start:end]), "://") ? .Url : .Path
+			}
+			break
+		}
+		if q != nil {
+			if covered ? kind == .Copy : !copy_target(string(cols[start:end])) { continue }
+			q.items[q.count] = {start, y, end, kind}
+			q.count += 1
+		} else if !covered && looks_like_path(string(cols[start:end])) {
+			id := u32(hash.fnv64a(cols[start:end]) & 0x7fff_ffff) | 0x8000_0000
+			_ = collections.append(&r.links, Link_Span{u16(start), u16(end), id})
+		}
+	}
+}
+
+quick_start :: proc(v: ^View) -> bool {
+	v.quick.count = 0
+	for y in 0 ..< v.rows {
+		r := row_shown(v, y)
+		if r == nil || v.quick.count == len(v.quick.items) { break }
+		row_targets(r, row_ascii(r), &v.quick, y)
+	}
+	return v.quick.count > 0
+}
+
+quick_take :: proc(v: ^View, index: int) -> (string, Target_Kind) {
+	defer v.quick.count = 0
+	if index < 0 || index >= v.quick.count { return "", .Copy }
+	t := v.quick.items[index]
+	r := row_shown(v, t.y)
+	if r == nil { return "", .Copy }
+	cols := row_ascii(r)
+	if t.end > len(cols) { return "", .Copy }
+	return string(cols[t.x:t.end]), t.kind
+}
+
+@(private)
+draw_targets :: proc(v: ^View, dc: ^draw.Context) {
+	m := v.metrics
+	v.bottom_rect = {}
+	if v.quick.count > 0 {
+		letters :: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+		for i in 0 ..< v.quick.count {
+			t := v.quick.items[i]
+			at := v.origin + [2]f32{f32(t.x) * m.cell_w, f32(t.y) * m.cell_h + v.fine}
+			draw.rect(dc, {at, at + {m.cell_w, m.cell_h}}, v.style.link)
+			draw.text_ex(dc, v.style.font, m.font_size, {at.x, at.y + m.ascent}, v.style.background, letters[i:i+1], {})
+		}
+	} else if v.bottom_text != "" {
+		w := font.text_width(v.style.fonts, v.style.font, m.font_size, v.bottom_text)
+		x := (v.rect.min.x + v.rect.max.x - w) * 0.5
+		y := v.rect.max.y - m.cell_h * 1.8
+		v.bottom_rect = {{x - m.cell_w, y - 3}, {x + w + m.cell_w, y + m.cell_h + 3}}
+		draw.rect(dc, v.bottom_rect, v.style.link, radius = 5)
+		draw.text_ex(dc, v.style.font, m.font_size, {x, y + m.ascent}, v.style.background, v.bottom_text, {})
+	}
+}

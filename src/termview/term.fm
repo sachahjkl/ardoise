@@ -10,6 +10,7 @@
 #import "std:collections"
 #import "std:hash"
 #import "std:memory"
+#import "std:strings"
 draw :: #import "trame:draw"
 tk_font :: #import "trame:font"
 platform :: #import "trame:platform"
@@ -211,6 +212,12 @@ BLINK_MS     :: 530.0 // half a cursor's blink
 
 View :: struct {
 	source:        Source,
+	quick:         Quick,
+	bottom_rect:   draw.Rect,
+	bottom_text:   string,
+	line_base:     u64,
+	away:          bool,
+	link_path:     bool,
 	read_only:     bool,     // nothing is typed: the keys that are not for reading are the program's, the pointer selects
 	// Its zoom is a zoom zone's (ui.zoom_zone): the standard zoom keys and Ctrl+wheel reach it through the interface.
 	zone:          ui.Zoom_Zone,
@@ -297,7 +304,7 @@ recolour :: proc(v: ^View) { v.stale = true }
 // Takes the source's picture and builds again the rows it says changed: none when nothing changed, and then the source
 // reads none of its cells. (The draw does it; a test, out of a frame.) False: no picture.
 refresh :: proc(v: ^View) -> bool {
-	if v.hold && v.drawn { return true }
+	if (v.hold || v.quick.count > 0) && v.drawn { return true }
 	if v.source.picture == nil { return false }
 	p, ok := v.source.picture(v.source.data)
 	if !ok { return false }
@@ -415,37 +422,34 @@ sink_cell :: proc(s: ^Sink, c: Cell) {
 sink_close :: proc(s: ^Sink) {
 	if r := s.row; r != nil {
 		run_close(r, s.run_from, s.run_col, s.run_color, s.run_bold, s.run_italic)
-		row_detect_urls(r)
+		row_detect_links(r)
 		r.sum = row_sum(r)
 	}
 	s.row = nil
 }
 
-// Fast-path byte scan: detects plain-text URLs (`http://`, `https://`, `ws://`, `wss://`, `file://`) across
-// all runs in `r` (even when syntax-highlighted across color changes) and appends them to `r.links` with
-// high-bit IDs (`0x8000_0000 | ...`) so hover underline and Ctrl+Click work identically to OSC 8 hyperlinks.
 @(private)
-row_detect_urls :: proc(r: ^Row) {
-	if r.text.count < 10 { return }
-	// Fast reject: almost no terminal row contains "://".
-	has_scheme := false
-	raw := collections.to_slice(&r.text)
-	for i := 0; i + 2 < len(raw); i += 1 {
-		if raw[i] == ':' && raw[i + 1] == '/' && raw[i + 2] == '/' {
-			has_scheme = true
-			break
+row_detect_links :: proc(r: ^Row) {
+	for b in collections.to_slice(&r.text) {
+		if b == '/' || b == '\\' || b == '.' {
+			cols := row_ascii(r)
+			if strings.contains(string(cols), "://") { row_detect_urls(r, cols) }
+			row_targets(r, cols, nil, 0)
+			return
 		}
 	}
-	if !has_scheme { return }
+}
 
-	// Reconstruct column-indexed ASCII text across all runs on this row so colored URLs stay contiguous.
+// A non-ASCII grapheme has its own run. Its byte length is not a column count.
+@(private)
+row_ascii :: proc(r: ^Row) -> []u8 {
 	max_col := 0
 	for run in collections.to_slice(&r.runs) {
 		if run.wide { continue }
 		end_c := int(run.col) + int(run.to - run.from)
 		if end_c > max_col { max_col = end_c }
 	}
-	if max_col < 10 { return }
+	if max_col == 0 { return nil }
 	if max_col > 4096 { max_col = 4096 }
 	cols, _ := memory.make_slice(u8, max_col, context.temp_allocator)
 	for i in 0 ..< max_col { cols[i] = ' ' }
@@ -459,6 +463,12 @@ row_detect_urls :: proc(r: ^Row) {
 		}
 	}
 
+	return cols
+}
+
+@(private)
+row_detect_urls :: proc(r: ^Row, cols: []u8) {
+	max_col := len(cols)
 	url_char :: proc(b: u8) -> bool {
 		if b <= 0x20 || b >= 0x7F { return false }
 		switch b {
@@ -524,7 +534,7 @@ row_detect_urls :: proc(r: ^Row) {
 	}
 }
 
-// Extracts the plain-text URL covered by a detected `Link_Span` at `cell` (when `source.link_at` has no OSC 8 link).
+// Explicit OSC 8 links take priority over visible paths and URLs.
 @(private)
 plain_link_at :: proc(v: ^View, cell: [2]int, allocator: Allocator) -> string {
 	y := cell.y + v.picture.above
@@ -540,19 +550,10 @@ plain_link_at :: proc(v: ^View, cell: [2]int, allocator: Allocator) -> string {
 		}
 	}
 	if !found || span.to <= span.from { return "" }
-	width := int(span.to - span.from)
-	out, _ := memory.make_slice(u8, width, allocator)
-	for i in 0 ..< width { out[i] = ' ' }
-	for run in collections.to_slice(&r.runs) {
-		if run.wide { continue }
-		col := int(run.col)
-		for b in r.text.data[run.from:run.to] {
-			if col >= int(span.from) && col < int(span.to) {
-				out[col - int(span.from)] = b
-			}
-			col += 1
-		}
-	}
+	cols := row_ascii(r)
+	if int(span.to) > len(cols) { return "" }
+	out, _ := memory.make_slice(u8, int(span.to - span.from), allocator)
+	for i in 0 ..< len(out) { out[i] = cols[int(span.from) + i] }
 	return string(out)
 }
 

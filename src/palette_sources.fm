@@ -14,6 +14,7 @@ lucide :: #import "trame:lucide"
 #import "trame:ui"
 
 Palette_Sources :: struct {
+	search: Search_State,
 	sessions:     ui.Palette_Source,
 	sessions_for: u64,   // the model the source last answered for
 }
@@ -25,6 +26,7 @@ palette_sources_add :: proc(app: ^App) {
 		read = sessions_read, mark = sessions_mark, poll = sessions_poll, act = sessions_act, user = app,
 	}
 	ui.palette_add(&app.palette, &ps.sessions)
+	search_sources_add(app)
 }
 
 palette_open_on :: proc(app: ^App, prefix: ui.Palette_Prefix) {

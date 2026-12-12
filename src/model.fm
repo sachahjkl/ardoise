@@ -21,6 +21,7 @@ Node_M :: struct {
 }
 
 Pane_M :: struct {
+	review: Review_Clock,
 	id:          u32,
 	rex_id:      string,
 	session_id:  string,
@@ -53,6 +54,7 @@ Session_M :: struct {
 }
 
 Model :: struct {
+	review: []Review_Row,
 	arena:    memory.Growing_Arena,
 	sessions: []Session_M,
 	serial:   u64,
@@ -137,6 +139,7 @@ model_from_rex :: proc(list: []Rex_Session_Entry, views: ^collections.Map(string
 		}
 	}
 	m.sessions = out
+	m.review = review_index(m)
 	return m
 }
 

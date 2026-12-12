@@ -22,7 +22,8 @@ build :: proc(v: ^View, style: Style, take_focus: bool = false, zoom_key: string
 	if s != nil && v.zoom_ms != 0 {
 		if left := ZOOM_REST_MS - (ui.now_ms() - v.zoom_ms); left > 0 { ui.wake_within(s, int(math.ceiling(left)) + 1) }
 	}
-	ui.next({width = ui.fill(), height = ui.fill(), cursor = v.hover_link != 0 && v.hover_ctrl ? .Hand : .Text})
+	hand := (v.hover_link != 0 && v.hover_ctrl) || draw.rect_contains(v.bottom_rect, ui.mouse_pos())
+	ui.next({width = ui.fill(), height = ui.fill(), cursor = hand ? .Hand : .Text})
 	box_id := zoom_key != "" ? fmt.temp("###term_box_{}", zoom_key) : fmt.temp("###term_box_{:x}", uintptr(v))
 	b = ui.build_box({.Clickable, .Focusable, .Clip, .View_Scroll_Y, .View_Clamp_Y}, box_id)
 	sig = ui.signal(b)
@@ -238,6 +239,7 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		}
 	}
 	draw_cursor(v, dc, {origin.x, origin.y + v.fine})
+	draw_targets(v, dc)
 	// (toward the page's own colour: dark on a dark page, pale on a light one)
 	if st.dim > 0 { draw.rect(dc, b.rect, {st.background.r, st.background.g, st.background.b, st.dim}) }
 }

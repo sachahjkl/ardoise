@@ -6,6 +6,19 @@ reference terminal fed by it.
 
 ## Decisions
 
+- **Move the running terminal, not a copy.** Rex changes window order, transfers windows between sessions on one
+  server and moves blocks beside an anchor. A drag retains IDs, never pointers into a replaceable model. Alt-drag
+  leaves normal terminal selection and mouse reporting alone. A drop outside a valid target changes nothing.
+  A transfer preserves block IDs but ends the old session's data stream. Reattach through the new session and
+  route subsequent input through that session, even if the user typed in the old one.
+- **A close and a duplicate have different lifetimes.** Rex holds undoable closes briefly for this client.
+  Undo restores the original programs. Duplication starts fresh shells in the same folders and reproduces the
+  split tree. It never replays input. Only the server knows whether a close can still be undone.
+- **Return to the previous pane.** Remember the last two distinct focus destinations, including their computers.
+  Resolve the destination against the current model when navigating. A missing pane must not select a neighbour.
+- **One split, two controls.** Keyboard resizing moves the nearest matching divider in the focused pane's ancestry.
+  It uses the same bounds and server call as dragging and double-clicking the divider.
+
 - **The model is the server's, the window draws it.** Every change (a tab opened, a split, a title, a status) sets a flag;
   the broadcaster sends the whole model as one event a few milliseconds later. A few hundred bytes per pane: simpler and
   safer than a stream of patches, and coalesced under a flood of titles.

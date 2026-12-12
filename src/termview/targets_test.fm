@@ -1,0 +1,48 @@
+#module termview
+
+#import "std:testing"
+
+@(test)
+quick_targets_stay_bound_to_visible_rows :: proc(t: ^testing.T) {
+	s: Screen
+	v: View
+	testing.expect(t, screen_init(&s, 90, 4))
+	init(&v, screen_source(&s), 90, 4)
+	defer { destroy(&v); screen_destroy(&s) }
+	v.metrics.cell_w, v.metrics.cell_h = 8, 16
+	v.rect = {{0, 0}, {720, 64}}
+	screen_feed(&s, transmute([]u8)"src/\x1b[32mmain.fm:142:8:\x1b[0m http://localhost/a?b=1 10.1.2.3 ABC-42 deadbee")
+	_ = refresh(&v)
+	out := event(&v, {kind = .Mouse_Press, button = .Left, mods = {.Ctrl}, pos = {48, 8}})
+	testing.expect_value(t, out, Outcome.Open_Link)
+	testing.expect(t, v.link_path)
+	testing.expect_value(t, v.link_uri, "src/main.fm:142:8")
+	testing.expect(t, quick_start(&v))
+	testing.expect_value(t, v.quick.count, 5)
+	screen_feed(&s, transmute([]u8)"\r\x1b[2Kchanged")
+	_ = refresh(&v)
+	for want, i in ([]string{"src/main.fm:142:8", "http://localhost/a?b=1", "10.1.2.3", "ABC-42", "deadbee"}) {
+		_ = quick_start(&v)
+		text, _ := quick_take(&v, i)
+		testing.expect_value(t, text, want)
+	}
+	_ = refresh(&v)
+	testing.expect(t, !quick_start(&v))
+}
+
+@(test)
+paste_requires_consent_before_any_return :: proc(t: ^testing.T) {
+	written := ""
+	v: View
+	v.source.data = &written
+	v.source.write = proc(data: rawptr, s: string) { (^string)(data)^ = s }
+	for s in ([]string{"one\n", "one\rtwo", "one\r\ntwo"}) {
+		testing.expect(t, !paste_direct(&v, s))
+		testing.expect_value(t, written, "")
+	}
+	testing.expect(t, paste_direct(&v, "one"))
+	testing.expect_value(t, written, "one")
+	v.source.modes = proc(_: rawptr) -> Modes { return {.Bracketed_Paste} }
+	testing.expect(t, paste_direct(&v, "one\ntwo"))
+	testing.expect_value(t, written, "\x1b[200~one\ntwo\x1b[201~")
+}

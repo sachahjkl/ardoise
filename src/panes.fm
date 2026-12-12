@@ -51,7 +51,10 @@ Pane_View :: struct {
 
 // (under the connection's lock) A pane's view, made and attached with `size` when it has none.
 pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string, size: Pane_Size) -> (pv: ^Pane_View, created: bool) {
-	if existing, has := collections.get(&c.panes, id); has && existing != nil { return existing, false }
+	if existing, has := collections.get(&c.panes, id); has && existing != nil {
+		if existing.session_rex_id == session_rex_id { return existing, false }
+		pane_view_detach(c, existing)
+	}
 	heap := os.heap_allocator()
 	pv, _ = memory.new(Pane_View, heap)
 	pv.id = id
@@ -63,6 +66,7 @@ pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string
 	pv.size_cols.store(cols, .Relaxed)
 	pv.size_rows.store(rows, .Relaxed)
 	termview.screen_init(&pv.screen, cols, rows)
+	termview.screen_effects(&pv.screen, {user = pv, semantic_prompt = command_prompt})
 	pv.screen.user = pv
 	pv.screen.on_write = proc(user: rawptr, bytes: string) {
 		pv := (^Pane_View)(user)

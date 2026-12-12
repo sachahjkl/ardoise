@@ -1,0 +1,286 @@
+#module ardoise
+
+#import "std:collections"
+json :: #import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+i18n :: #import "trame:i18n"
+#import "trame:ui"
+
+Search_State :: struct {
+	output, history: ui.Palette_Source,
+	pending: ^Terminal_Search,
+}
+
+Terminal_Search :: struct {
+	question: ui.Palette_Question,
+	answer: ui.Palette_Answer,
+	items: collections.Array(ui.Palette_Item),
+	cursors: []Search_Cursor,
+	query: string,
+	failed: int,
+}
+
+Search_Cursor :: struct {
+	host: ^Host,
+	label: string,
+	session, tab, pane: int,
+	page: ^Search_Page,
+	discard: bool,
+}
+
+// Either side can finish first: closing the window does not wait for a Rex reply.
+Search_Page :: struct {
+	refs: Atomic(int),
+	ready: Atomic(bool),
+	conn: ^Conn,
+	query, session, block, detail: string,
+	overlap, excerpt: string,
+	blob, offset: i64,
+	more, failed: bool,
+}
+
+search_sources_add :: proc(app: ^App) {
+	s := &app.palette_state.sources.search
+	s.output = {
+		name = "terminals", title = i18n.later("Search all terminals"), prefix = .Paths,
+		searches = true, enter = i18n.later("Go to pane"), read = search_read, act = search_act, user = app,
+	}
+	s.history = {
+		name = "history", title = i18n.later("Command history"), prefix = .Choose,
+		enter = i18n.later("Copy"), read = history_read, act = history_act, user = app,
+	}
+	ui.palette_add(&app.palette, &s.output)
+	ui.palette_add(&app.palette, &s.history)
+}
+
+global_search :: proc(app: ^App) {
+	app.palette_state.sources.search.output.version += 1
+	palette_open_on(app, .Paths)
+}
+
+command_history :: proc(app: ^App) {
+	app.palette_state.sources.search.history.version += 1
+	palette_open_on(app, .Choose)
+}
+
+search_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
+	app := (^App)(src.user)
+	previous := app.palette_state.sources.search.pending
+	query := strings.trim_space(q.query)
+	if query == "" || app.hosts == nil {
+		search_destroy(app)
+		a: ui.Palette_Answer
+		ui.palette_answer(q, &a)
+		return
+	}
+	if len(query) > 1024 {
+		search_destroy(app)
+		ui.palette_answer_error(q, i18n.tr("Search text exceeds 1024 bytes"))
+		return
+	}
+	s, _ := memory.new(Terminal_Search, os.heap_allocator())
+	s.question = q
+	al := ui.palette_answer_allocator(&s.answer)
+	s.query, _ = strings.to_lower(query, al)
+	s.items = collections.array_make(ui.Palette_Item, 0, al)
+	hosts := hosts_shown(app.hosts)
+	s.cursors, _ = memory.make_slice(Search_Cursor, len(hosts), al)
+	for h, i in hosts {
+		if h.conn == nil || h.conn.state.load(.Acquire) != .Ready || h.model == nil { continue }
+		s.cursors[i].host = h
+		s.cursors[i].label, _ = strings.clone(h.label, al)
+		// While typing, drain the outstanding request before sending one for the newest query.
+		if previous != nil && i < len(previous.cursors) && previous.cursors[i].host == h {
+			s.cursors[i].page = previous.cursors[i].page
+			previous.cursors[i].page = nil
+			s.cursors[i].discard = true
+		}
+	}
+	search_destroy(app)
+	app.palette_state.sources.search.pending = s
+	search_step(app, s)
+}
+
+search_destroy :: proc(app: ^App) {
+	s := app.palette_state.sources.search.pending
+	if s == nil { return }
+	app.palette_state.sources.search.pending = nil
+	for &cur in s.cursors { search_release(cur.page) }
+	ui.palette_question_drop(s.question)
+	ui.palette_answer_free(&s.answer)
+	memory.free(s, os.heap_allocator())
+}
+
+search_build :: proc(app: ^App) {
+	s := app.palette_state.sources.search.pending
+	if s == nil { return }
+	if !ui.palette_is_open(&app.palette) || app.palette.prefix != .Paths {
+		search_destroy(app)
+		return
+	}
+	search_step(app, s)
+}
+
+// Advance one page per host. Only the interface reads the current model. A worker owns the page until it signals ready.
+search_step :: proc(app: ^App, s: ^Terminal_Search) {
+	waiting := false
+	hosts := hosts_shown(app.hosts)
+	for &cur in s.cursors {
+		if cur.host == nil { continue }
+		found := false
+		for h in hosts { if h == cur.host && h.label == cur.label { found = true; break } }
+		h := cur.host
+		if !found || h.conn == nil || h.conn.state.load(.Acquire) != .Ready || h.model == nil {
+			search_release(cur.page)
+			cur.page, cur.host = nil, nil
+			s.failed += 1
+			continue
+		}
+		if cur.discard {
+			if cur.page != nil && !cur.page.ready.load(.Acquire) { waiting = true; continue }
+			search_release(cur.page)
+			cur.page, cur.discard = nil, false
+		}
+		if pg := cur.page; pg != nil {
+			if !pg.ready.load(.Acquire) { waiting = true; continue }
+			if pg.failed { s.failed += 1 }
+			if pg.excerpt != "" && s.items.count < 128 {
+				_ = collections.append(&s.items, ui.palette_item_clone({
+					id = fmt.temp("{}\x00{}\x00{}", cur.label, pg.session, pg.block),
+					title = pg.excerpt, detail = pg.detail,
+				}, ui.palette_answer_allocator(&s.answer)))
+			}
+			if pg.more && pg.conn == h.conn {
+				search_request(pg)
+				waiting = true
+				continue
+			}
+			search_release(pg)
+			cur.page = nil
+		}
+		if search_next(&cur, s.query) { waiting = true }
+	}
+	if waiting { return }
+	app.palette_state.sources.search.pending = nil
+	if s.failed > 0 {
+		_ = collections.append(&s.items, ui.palette_item_clone({
+			id = "failed", disabled = true, title = fmt.temp(i18n.tr("Search failed for {} targets"), s.failed),
+		}, ui.palette_answer_allocator(&s.answer)))
+	}
+	s.answer.items = collections.to_slice(&s.items)
+	ui.palette_answer(s.question, &s.answer)
+	memory.free(s, os.heap_allocator())
+}
+
+search_next :: proc(cur: ^Search_Cursor, query: string) -> bool {
+	h := cur.host
+	for cur.session < len(h.model.sessions) {
+		s := &h.model.sessions[cur.session]
+		if cur.tab >= len(s.tabs) { cur.session += 1; cur.tab, cur.pane = 0, 0; continue }
+		t := &s.tabs[cur.tab]
+		if cur.pane >= len(t.panes) { cur.tab += 1; cur.pane = 0; continue }
+		p := &t.panes[cur.pane]
+		cur.pane += 1
+		heap := os.heap_allocator()
+		pg, _ := memory.new(Search_Page, heap)
+		pg.refs.store(1, .Release)
+		pg.conn = h.conn
+		pg.query, _ = strings.clone(query, heap)
+		pg.session, _ = strings.clone(s.rex_id, heap)
+		pg.block, _ = strings.clone(p.rex_id, heap)
+		pg.detail = fmt.to_string("{} · {} · {} · {}:{}", h.label, s.name, t.title, cur.tab + 1, cur.pane, allocator = heap)
+		cur.page = pg
+		search_request(pg)
+		return true
+	}
+	cur.host = nil
+	return false
+}
+
+search_release :: proc(pg: ^Search_Page) {
+	if pg == nil || pg.refs.sub(1, .Acq_Rel) != 1 { return }
+	heap := os.heap_allocator()
+	for text in ([]string{pg.query, pg.session, pg.block, pg.detail, pg.overlap, pg.excerpt}) { memory.free(text, heap) }
+	memory.free(pg, heap)
+}
+
+search_request :: proc(pg: ^Search_Page) {
+	method := "com.superlogical.terminal.format"
+	args := `{"format":"text","trim":true,"unwrap":true,"max_bytes":262144}`
+	if pg.more {
+		method = "com.superlogical.terminal.blob_read"
+		args = fmt.temp(`{{"id":{},"offset":{},"max_bytes":262144}}`, pg.blob, pg.offset)
+	}
+	pg.ready.store(false, .Release)
+	_ = pg.refs.add(1, .Acq_Rel)
+	conn_call(pg.conn, method, fmt.temp(`{{"session_id":{},"block_id":{},"args":{}}}`,
+		json_quoted(pg.session), json_quoted(pg.block), args), search_reply, pg)
+}
+
+search_reply :: proc(user: rawptr, res, ec, em: string) {
+	pg := (^Search_Page)(user)
+	defer search_release(pg)
+	if pg.refs.load(.Acquire) == 1 { return }
+	pg.failed = ec != "" || !search_scan(pg, res)
+	if pg.failed { pg.more = false }
+	pg.ready.store(true, .Release)
+	conn_wake(pg.conn)
+}
+
+// Rex offsets count original bytes, not folded text or JSON bytes. Keep enough of a long line for the next page.
+search_scan :: proc(pg: ^Search_Page, res: string) -> bool {
+	v, err := json.parse(res, allocator = context.temp_allocator)
+	if err.kind != .None { return false }
+	part := json_text(v, pg.more ? "data" : "content")
+	if pg.more {
+		if json_int(v, "id", -1) != pg.blob || part == "" { return false }
+		pg.more = !json_bool(v, "eof")
+	} else {
+		pg.blob = json_int(v, "id", -1)
+		pg.more = pg.blob >= 0
+	}
+	pg.offset += i64(len(part))
+	joined, _ := strings.concatenate([]string{pg.overlap, part}, context.temp_allocator)
+	heap := os.heap_allocator()
+	memory.free(pg.overlap, heap)
+	pg.overlap = ""
+	for len(joined) > 0 {
+		end := strings.index_byte(joined, '\n')
+		line := end < 0 ? joined : joined[:end]
+		if end < 0 && pg.more {
+			start := max(0, len(line) - 4 * len(pg.query) - 100)
+			for start < len(line) && line[start] & 0xc0 == 0x80 { start += 1 }
+			pg.overlap, _ = strings.clone(line[start:], heap)
+		}
+		folded, _ := strings.to_lower(line, context.temp_allocator)
+		if pos := strings.index_string(folded, pg.query); pos >= 0 {
+			// A Unicode case mapping can change the byte length.
+			at := pos
+			if len(line) != len(folded) {
+				n := 0
+				for _, i in folded { if i >= pos { break }; n += 1 }
+				for _, i in line { if n == 0 { at = i; break }; n -= 1 }
+			}
+			a, b := max(0, at - 48), min(len(line), at + len(pg.query) + 100)
+			for a > 0 && line[a] & 0xc0 == 0x80 { a -= 1 }
+			for b < len(line) && line[b] & 0xc0 == 0x80 { b += 1 }
+			pg.excerpt, _ = strings.clone(strings.trim_space(line[a:b]), heap)
+			pg.more = false
+			break
+		}
+		if end < 0 { break }
+		joined = joined[end + 1:]
+	}
+	return true
+}
+
+search_act :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
+	app := (^App)(src.user)
+	ids, _ := strings.split(c.id, "\x00", context.temp_allocator)
+	if len(ids) != 3 || !jump_pane(app, ids[0], ids[1], ids[2]) {
+		say(app, i18n.tr("Pane no longer available"))
+	}
+}

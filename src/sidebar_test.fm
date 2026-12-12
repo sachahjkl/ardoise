@@ -1,0 +1,93 @@
+#module ardoise
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+time :: #import "std:temporal"
+host :: #import "trame:host"
+#import "trame:testkit"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+sidebar_filter_keeps_shell_input_separate :: proc(t: ^testing.T) {
+	s, app := start_ui(t)
+	session.frames(s, 2)
+	session.click(s, "sidebar_filter")
+	session.type_text(s, "no-such-computer")
+	session.frames(s, 2)
+	testing.expect(t, sidebar_filter_focused(app))
+	testing.expect_value(t, ui.line_edit_string(&app.sidebar.filter), "no-such-computer")
+	testing.expect_value(t, app.sidebar.rows.count, 0)
+	session.key(s, .Escape)
+	session.frames(s, 2)
+	testing.expect(t, !sidebar_filter_focused(app))
+	testing.expect_value(t, app.sidebar.rows.count, 1)
+	h := app.hosts.local
+	model := Model{sessions = []Session_M{{id = 1, rex_id = "a", name = "first"}, {id = 2, rex_id = "b", name = "second"}}}
+	h.model = &model
+	defer { h.model = nil }
+	session.frames(s, 2)
+	session.click(s, fmt.temp("sess_pin_{:x}_2", uintptr(h)))
+	session.frames(s, 2)
+	testing.expect(t, app.sidebar.rows.data[1].pinned)
+	from := session.center(session.wait_box(s, fmt.temp("sess_{:x}_1", uintptr(h))))
+	to := session.center(session.wait_box(s, fmt.temp("sess_{:x}_2", uintptr(h))))
+	session.drag(s, from, to)
+	session.frames(s, 2)
+	testing.expect(t, app.sidebar.rows.data[2].pinned, "dropping into the pinned group adopts its pin")
+	session.click(s, fmt.temp("host_fold_{:x}", uintptr(h)))
+	session.frames(s, 2)
+	testing.expect_value(t, app.sidebar.rows.count, 1)
+}
+
+@(test)
+sidebar_restores_order_and_folds :: proc(t: ^testing.T) {
+	path := fmt.to_string("{}/sidebar.txt", testkit.temp_folder(t, "ardoise-sidebar"), allocator = os.heap_allocator())
+	defer memory.free(path, os.heap_allocator())
+	for i in 0 ..< 2 {
+		app := app_open({headless = true, size = {900, 600}, pref_args = test_prefs(nil), zoom_path = path})
+		if !testing.expect(t, app != nil) { return }
+		defer app_close(app)
+		side := &app.sidebar
+		began := time.monotonic_now()
+		for !side.loaded && time.monotonic_since(began) < 5 * time.Second { host.host_frame(&app.main) }
+		if !testing.expect(t, side.loaded) { return }
+		m := Model{sessions = []Session_M{
+			{id = 1, rex_id = "session:a", name = "first"},
+			{id = 2, rex_id = "session:b", name = "other", tabs = []Tab_M{
+				{id = 3, title = "build", panes = []Pane_M{{pwd = "/home/Project"}}},
+			}},
+		}}
+		a := Host{label = "local"}
+		b := Host{id = "remote", label = "work", model = &m}
+		hosts := []^Host{&a, &b}
+		sidebar_project(side, hosts)
+		if i == 0 {
+			sidebar_set(app, "width", "19.5")
+			sidebar_set(app, "pin:6:remote:session:b", "1")
+			sidebar_set(app, "fold:6:remote:session:b", "1")
+			sidebar_move_host(app, &b, &a, false)
+			continue
+		}
+		testing.expect_value(t, app.sidebar_width_em, f32(19.5))
+		testing.expect_value(t, side.rows.count, 4)
+		testing.expect(t, side.rows.data[0].host == &b)
+		testing.expect(t, side.rows.data[1].pinned && side.rows.data[1].folded)
+		ui.line_edit_set(&side.filter, "PROJECT")
+		side.dirty = true
+		sidebar_project(side, hosts)
+		testing.expect_value(t, side.rows.count, 3)
+		testing.expect(t, side.rows.data[2].tab == &m.sessions[1].tabs[0])
+	}
+}
+
+@(test)
+sidebar_move_uses_rex_neighbors :: proc(t: ^testing.T) {
+	m := Model{sessions = []Session_M{{id = 1, rex_id = "a"}, {id = 2, rex_id = "b"}, {id = 3, rex_id = "c"}}}
+	testing.expect_value(t, sidebar_move_payload(&m, 1, 2, true), `{"session_id":"a","before_session_id":"c"}`)
+	testing.expect_value(t, sidebar_move_payload(&m, 2, 1, true), `{"session_id":"b","before_session_id":"c"}`)
+	testing.expect_value(t, sidebar_move_payload(&m, 2, 3, true), `{"session_id":"b"}`)
+	testing.expect_value(t, sidebar_move_payload(&m, 2, 4, true), "")
+}

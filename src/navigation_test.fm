@@ -1,0 +1,225 @@
+#module ardoise
+
+fmt :: #import "std:format"
+#import "std:collections"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+
+@(test)
+reorder_sessions_on_server :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "first shell")
+	session_new(app, "another")
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return len(app.model.sessions) == 2
+	}, "two sessions")
+	first, second := app.model.sessions[0].id, app.model.sessions[1].id
+	sidebar_move_session(app, app.host, second, first, false)
+	session.wait_until(s, second, proc(s: ^session.Session, id: u32) -> bool {
+		return (^App)(s.user).model.sessions[0].id == id
+	}, "Rex publishes the new order")
+}
+
+@(test)
+duplicate_split_in_reported_folder :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "first shell")
+	session.type_text(s, "cd /; printf '\\033]7;file:///\\007'")
+	session.key(s, .Return)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		p := tab_pane(shown_tab(app), app.focus)
+		return p != nil && p.pwd == "/"
+	}, "shell reports its folder")
+	first := app.focus
+	session.key(s, .D, {.Ctrl, .Shift})
+	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return app.focus != id && shell_ready(s, app) && len(shown_tab(app).panes) == 2
+	}, "second shell")
+	tab := shown_tab(app).id
+	session.key(s, .T, {.Ctrl, .Alt})
+	session.wait_until(s, tab, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		next := shown_tab(app)
+		return next != nil && next.id != id && len(next.panes) == 2 && next.layout.a != nil &&
+			next.layout.axis == .Right && next.layout.a.pane == app.focus && shell_ready(s, app)
+	}, "duplicate split")
+	testing.expect(t, app.focus != first)
+	session.type_text(s, "echo folder=$PWD:end")
+	session.key(s, .Return)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return pane_says(s, app, "folder=/:end")
+	}, "fresh shell starts in the reported folder")
+}
+
+@(test)
+drag_tabs_and_undo_close :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "first shell")
+	first := shown_tab(app).id
+	session.key(s, .T, {.Ctrl, .Alt})
+	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return shown_tab(app) != nil && shown_tab(app).id != id && shell_ready(s, app)
+	}, "duplicate shell")
+	second := shown_tab(app).id
+	block := app.focus
+	session.key(s, .Return, {.Ctrl, .Alt})
+	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
+		return shown_tab((^App)(s.user)).id == id
+	}, "previous tab")
+	a := session.wait_box(s, fmt.temp("tab{}", first))
+	b := session.wait_box(s, fmt.temp("tab{}", second))
+	dest := session.center(b)
+	dest.x = b.rect.max.x - 6
+	session.drag(s, session.center(a), dest)
+	session.wait_until(s, second, proc(s: ^session.Session, id: u32) -> bool {
+		ss := shown_session((^App)(s.user))
+		return len(ss.tabs) == 2 && ss.tabs[0].id == id
+	}, "drag moves the first tab to the end")
+	session.click(s, fmt.temp("tab{}", second), .Middle)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return len(shown_session(app).tabs) == 1
+	}, "close hides the second tab")
+	session.key(s, .T, {.Ctrl, .Alt, .Shift})
+	session.wait_until(s, block, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return app.focus == id && shell_ready(s, app)
+	}, "undo reattaches to the same Rex block")
+	session.type_text(s, "echo reop''ened")
+	session.key(s, .Return)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return pane_says(s, app, "reopened")
+	}, "reopened shell responds")
+}
+
+@(test)
+transfer_keeps_the_shell_and_routes_new_input :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "first shell")
+	target := app.session
+	session_new(app, "source")
+	session.wait_until(s, target, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return app.session != id && shell_ready(s, app)
+	}, "new session")
+	tab := shown_tab(app).id
+	block := app.focus
+	session.type_text(s, "export MARKER=kept; echo re''ady")
+	session.key(s, .Return)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return pane_says(s, app, "ready")
+	}, "input before transfer")
+	source := session.wait_box(s, fmt.temp("tab{}", tab))
+	dest := session.wait_box(s, fmt.temp("sess_{:x}_{}", uintptr(app.host), target))
+	session.drag(s, session.center(source), session.center(dest))
+	session.wait_until(s, target, proc(s: ^session.Session, id: u32) -> bool {
+		ss := model_session((^App)(s.user).model, id)
+		return ss != nil && len(ss.tabs) == 2
+	}, "tab appears in target session")
+	session_show(app, target)
+	tab_select(app, tab)
+	session.wait_until(s, block, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return app.focus == id && shell_ready(s, app)
+	}, "transferred pane attached")
+	session.type_text(s, "echo $MARKER-here")
+	session.key(s, .Return)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return pane_says(s, app, "kept-here")
+	}, "same running shell receives input after transfer")
+}
+
+@(test)
+resize_reset_and_move_running_pane :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "first shell")
+	first := app.focus
+	session.key(s, .D, {.Ctrl, .Shift})
+	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return app.focus != id && shell_ready(s, app) && len(shown_tab(app).panes) == 2
+	}, "second shell")
+	second := app.focus
+	session.key(s, .Right, {.Ctrl, .Shift, .Alt})
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return shown_tab(app).layout.ratio > 0.51
+	}, "divider moves right")
+	handle := session.wait_box(s, fmt.temp("handle_{}_", shown_tab(app).id))
+	pt := session.center(handle)
+	for _ in 0 ..< 2 { session.press(s, pt); session.release(s, pt) }
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return shown_tab(app).layout.ratio == 0.5
+	}, "double click restores equal widths")
+	a := pane_view_of(app, first).view.rect
+	b := pane_view_of(app, second).view.rect
+	from := (a.min + a.max) * 0.5
+	to := (b.min + b.max) * 0.5
+	to.y = b.max.y - 8
+	session.event(s, {kind = .Mouse_Press, button = .Left, pos = from, mods = {.Alt}})
+	session.move(s, to)
+	session.release(s, to)
+	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
+		n := shown_tab((^App)(s.user)).layout
+		return n.axis == .Down && n.b != nil && n.b.pane == id
+	}, "same block moves below the other one")
+	testing.expect_value(t, shown_tab(app).layout.a.pane, second)
+}
+
+@(test)
+preview_search_and_notification_reach_an_inactive_tab :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "first shell")
+	tab, first := shown_tab(app).id, app.focus
+	session.type_text(s, "echo UNIQUE''MARKER")
+	session.key(s, .Return)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return pane_says(s, app, "UNIQUEMARKER")
+	}, "first tab has output")
+	session.key(s, .T, {.Ctrl, .Shift})
+	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return app.focus != id && shell_ready(s, app)
+	}, "another tab is active")
+	second := app.focus
+	session.move(s, session.center(session.wait_box(s, fmt.temp("tab{}", tab))))
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return strings.contains(app.review.preview.text, "UNIQUEMARKER")
+	}, "hover reads the inactive shell", 6 * time.Second)
+	testing.expect_value(t, app.focus, second)
+	session.key(s, .R, {.Ctrl, .Shift})
+	session.frames(s, 2)
+	session.type_text(s, "uniquemarker")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		for st in collections.to_slice(&app.palette.states) {
+			if st.snap == nil || st.snap.source != &app.palette_state.sources.search.output { continue }
+			return len(st.snap.items) == 1 && strings.contains(st.snap.items[0].title, "UNIQUEMARKER")
+		}
+		return false
+	}, "global search returns inactive tab", 6 * time.Second)
+	session.key(s, .Return)
+	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
+		return (^App)(s.user).focus == id
+	}, "search activates the result", 6 * time.Second)
+
+	// Feed the desktop's acknowledgement and click without showing a real notification.
+	target := review_target(app)
+	target.app = app
+	target.host, _ = strings.clone(app.host.label, os.heap_allocator())
+	target.session, _ = strings.clone(shown_session(app).rex_id, os.heap_allocator())
+	target.block, _ = strings.clone(pane_view_of(app, second).rex_id, os.heap_allocator())
+	review_notification_done(target, 42, true)
+	session.event(s, {kind = .Notification_Click, notification = {id = 42}})
+	session.frames(s, 2)
+	testing.expect_value(t, app.focus, second)
+	testing.expect(t, target.id == 0, "a click releases the destination")
+}

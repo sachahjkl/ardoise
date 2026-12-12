@@ -22,6 +22,36 @@ Every terminal session you have, on this computer and on the others, in one wind
 
 One file for Windows and Linux, in English and in French. It installs itself and updates itself.
 
+## Work across terminals
+
+Filter the sidebar by computer, session, tab or folder. Pin a session to keep it above the other sessions on its computer.
+Drag computers or sessions to reorder them. Right-click a computer to choose its color. The sidebar menu can hide
+disconnected computers. Hover over a tab to see its folder and recent output.
+
+Drag a tab to reorder it or drop it on a session on the same computer. To move a pane, hold Alt and drag it
+to an edge of another pane. Double-click a divider to give both sides equal space.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+Alt+Enter | Return to the previous pane, even on another computer. |
+| Ctrl+Alt+T | Duplicate the tab layout with new shells in the reported folders. |
+| Ctrl+Alt+Shift+T | Undo a recent tab or pane close. Rex keeps it running for about a minute. |
+| Ctrl+Alt+Shift+Arrow | Move the nearest divider on that axis. |
+| F2 | Rename a focused sidebar item. |
+| Ctrl+Shift+J | Jump to the next pane waiting for input. |
+| Ctrl+Shift+R | Search output on connected computers. Press Enter to switch to a matching pane. |
+| Ctrl+Shift+U | Show up to 26 targets. Press a letter to copy, Shift+letter to open, or Escape to cancel. |
+
+Open **To review** from the sidebar menu to see task states and elapsed times. If a hidden command takes at
+least ten seconds, click its completion notification to return to the pane.
+
+In the command palette, **Command history** searches the last 128 commands reported by the shell in this pane.
+Select one to copy it. **Copy last command** copies the latest command directly. Both use OSC 133 shell integration.
+
+Ctrl+click a local path such as `src/main.fm:142:8` to open it in VS Code. Relative paths need a folder reported
+by the shell. Remote paths can be copied. When you scroll up, the bottom button counts incoming lines.
+If the shell lacks bracketed paste, Ardoise previews text with line breaks before sending it.
+
 ## Build
 
 ```sh

@@ -45,6 +45,11 @@ code has its shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's 
 
 ## File Index
 
+- [features/sidebar.md](features/sidebar.md): local ordering, pins, filters and Rex session order
+- [features/review.md](features/review.md): task states, clocks, notification destinations and tab previews
+- [features/global-search.md](features/global-search.md): search cursors and shell command history
+- [features/terminal-comfort.md](features/terminal-comfort.md): keyboard targets, local paths, paste and scrollback
+
 - [api/protocol.md](api/protocol.md): Ardoise as a Rex client: the connections, the model from views, block events, the
   write lane
 - [features/hosts.md](features/hosts.md): every host in one window: Rex's host list, one connection per host, endpoints,

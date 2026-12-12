@@ -1,0 +1,194 @@
+#module ardoise
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+i18n :: #import "trame:i18n"
+#import "trame:platform"
+tasks :: #import "trame:tasks"
+#import "trame:ui"
+vt :: #import "vt"
+
+Command_Record :: struct {
+	text, folder: string,
+	started: time.Monotonic_Instant,
+	elapsed: time.Duration,
+	status: i32,
+	has_status, ended: bool,
+}
+
+Command_Log :: struct {
+	refs: Atomic(int),
+	lock: sync.Mutex,
+	entries: [128]Command_Record,
+	next, count: int,
+	running: bool,
+}
+
+history_release :: proc(log: ^Command_Log) {
+	if log == nil || log.refs.sub(1, .Acq_Rel) != 1 { return }
+	heap := os.heap_allocator()
+	for e in log.entries { memory.free(e.text, heap); memory.free(e.folder, heap) }
+	memory.free(log, heap)
+}
+
+// Ghostty calls this on the stream thread under the screen lock. Snapshot replay is not a new command.
+command_prompt :: proc(user: rawptr, event: ^vt.Terminal_Semantic_Prompt) {
+	pv := (^Pane_View)(user)
+	if !pv.loaded.load(.Acquire) || pv.gone.load(.Acquire) { return }
+	start := event.kind == vt.SEMANTIC_PROMPT_OUTPUT_START
+	end := event.kind == vt.SEMANTIC_PROMPT_COMMAND_END
+	if !start && !end && event.kind != vt.SEMANTIC_PROMPT_PROMPT_START { return }
+	heap := os.heap_allocator()
+	text := vt.text(event.command)
+	b := strings.builder_make(0, heap)
+	defer strings.destroy(&b)
+	if start && text == "" {
+		command_cells(pv, &b)
+		text = strings.trim_space(strings.to_string(&b))
+	}
+	c := pv.conn
+	sync.mutex_lock(&c.lock)
+	defer sync.mutex_unlock(&c.lock)
+	l := live_of_locked(c, pv.rex_id)
+	if l.history == nil {
+		if !start { return }
+		l.history, _ = memory.new(Command_Log, heap)
+		l.history.refs.store(1, .Release)
+	}
+	log := l.history
+	sync.mutex_lock(&log.lock)
+	defer sync.mutex_unlock(&log.lock)
+	if end && log.running {
+		e := &log.entries[(log.next + len(log.entries) - 1) % len(log.entries)]
+		e.elapsed, e.ended = time.monotonic_since(e.started), true
+		e.status, e.has_status = event.exit_code, event.has_exit_code
+	}
+	log.running = false
+	if !start || text == "" || len(text) > 8192 { return }
+	e := &log.entries[log.next]
+	memory.free(e.text, heap)
+	memory.free(e.folder, heap)
+	e^ = {started = time.monotonic_now()}
+	e.text, _ = strings.clone(text, heap)
+	e.folder, _ = strings.clone(l.pwd, heap)
+	log.next = (log.next + 1) % len(log.entries)
+	log.count = min(log.count + 1, len(log.entries))
+	log.running = true
+}
+
+// Shells can omit the command from OSC 133;C. Only use cells that the shell marked as input.
+command_cells :: proc(pv: ^Pane_View, b: ^strings.Builder) {
+	s := &pv.screen
+	cursor: u16
+	if vt.terminal_get(s.term, vt.TERMINAL_DATA_CURSOR_Y, &cursor) != vt.SUCCESS { return }
+	last := int(cursor)
+	point := vt.Point{tag = vt.POINT_TAG_ACTIVE}
+	ref: vt.Grid_Ref
+	for first := last; first >= max(0, last - 16); first -= 1 {
+		point.value.coordinate = {y = u32(first)}
+		if vt.terminal_grid_ref(s.term, point, &ref) != vt.SUCCESS { return }
+		row: vt.Row
+		prompt: u8
+		if vt.grid_ref_row(&ref, &row) != vt.SUCCESS || vt.row_get(row, vt.ROW_DATA_SEMANTIC_PROMPT, &prompt) != vt.SUCCESS { return }
+		if prompt != vt.ROW_SEMANTIC_PROMPT { continue }
+		for y in first ..< last + 1 {
+			for x in 0 ..< s.cols {
+				point.value.coordinate = {x = u16(x), y = u32(y)}
+				cell: vt.Cell
+				kind: u8
+				if vt.terminal_grid_ref(s.term, point, &ref) != vt.SUCCESS || vt.grid_ref_cell(&ref, &cell) != vt.SUCCESS { continue }
+				if vt.cell_get(cell, vt.CELL_DATA_SEMANTIC_CONTENT, &kind) != vt.SUCCESS || kind != vt.CELL_SEMANTIC_INPUT { continue }
+				codes: [32]u32
+				n: uint
+				if vt.grid_ref_graphemes(&ref, &codes[0], len(codes), &n) != vt.SUCCESS { return }
+				for i in 0 ..< int(n) { if codes[i] != 0 { _ = strings.builder_write_rune(b, rune(codes[i])) } }
+			}
+		}
+		return
+	}
+}
+
+focused_history :: proc(app: ^App) -> ^Command_Log {
+	pv := focused_pane(app)
+	if pv == nil { return nil }
+	c := pv.conn
+	sync.mutex_lock(&c.lock)
+	defer sync.mutex_unlock(&c.lock)
+	if l, ok := collections.get(&c.live, pv.rex_id); ok && l.history != nil {
+		_ = l.history.refs.add(1, .Acq_Rel)
+		return l.history
+	}
+	return nil
+}
+
+History_Job :: struct {
+	log: ^Command_Log,
+	question: ui.Palette_Question,
+}
+
+history_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
+	app := (^App)(src.user)
+	log := focused_history(app)
+	if log == nil {
+		ui.palette_answer_error(q, i18n.tr("No shell commands recorded in this pane"))
+		return
+	}
+	job, _ := memory.new(History_Job, os.heap_allocator())
+	job^ = {log, q}
+	if !tasks.add(&app.pool, history_answer, job) {
+		history_release(log)
+		memory.free(job, os.heap_allocator())
+		ui.palette_question_drop(q)
+	}
+}
+
+history_answer :: proc(data: rawptr) {
+	job := (^History_Job)(data)
+	defer memory.free(job, os.heap_allocator())
+	log := job.log
+	defer history_release(log)
+	a: ui.Palette_Answer
+	al := ui.palette_answer_allocator(&a)
+	sync.mutex_lock(&log.lock)
+	a.items, _ = memory.make_slice(ui.Palette_Item, log.count, al)
+	for &it, i in a.items {
+		e := log.entries[(log.next + len(log.entries) - 1 - i) % len(log.entries)]
+		detail := e.folder
+		if e.ended {
+			detail = fmt.temp("{} ms{}{}", i64(e.elapsed / time.Millisecond), detail != "" ? " · " : "", detail)
+		}
+		if e.has_status { detail = fmt.to_string("exit {} · {}", e.status, detail, allocator = al) }
+		it = ui.palette_item_clone({id = fmt.temp("{}\x00{}", i, e.text), title = e.text, detail = detail, last = detail}, al)
+	}
+	sync.mutex_unlock(&log.lock)
+	ui.palette_answer(job.question, &a)
+}
+
+history_act :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
+	command_to_clipboard((^App)(src.user), c.id[strings.index_byte(c.id, 0) + 1:])
+}
+
+copy_command :: proc(app: ^App) {
+	text: string
+	if log := focused_history(app); log != nil {
+		sync.mutex_lock(&log.lock)
+		if log.count > 0 {
+			e := &log.entries[(log.next + len(log.entries) - 1) % len(log.entries)]
+			text, _ = strings.clone(e.text, context.temp_allocator)
+		}
+		sync.mutex_unlock(&log.lock)
+		history_release(log)
+	}
+	command_to_clipboard(app, text)
+}
+
+command_to_clipboard :: proc(app: ^App, text: string) {
+	if text == "" { say(app, i18n.tr("No shell commands recorded in this pane")); return }
+	platform.set_clipboard(app.main.win, text)
+	ui.announce(&app.announcer, .Good, i18n.tr("Copied command"))
+}

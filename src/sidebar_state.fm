@@ -1,0 +1,177 @@
+#module ardoise
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+strconv :: #import "std:text/strconv"
+#import "trame:store"
+#import "trame:ui"
+
+Sidebar :: struct {
+	file: store.Store,
+	filter: ui.Line_Edit,
+	filter_key, row_key: ui.Key,
+	focus, drag, target: Sidebar_Item,
+	drag_key: ui.Key,
+	after, cancelled: bool,
+	loaded, hide, dirty: bool,
+	hosts: collections.Array(Sidebar_Host),
+	rows: collections.Array(Sidebar_Row),
+}
+
+Sidebar_Item :: struct {
+	host: ^Host,
+	session, tab: u32,
+}
+
+Sidebar_Host :: struct {
+	host: ^Host,
+	model: ^Model,
+	serial: u64,
+	lost: bool,
+	rank: int,
+}
+
+Sidebar_Row :: struct {
+	host: ^Host,
+	session: ^Session_M,
+	tab: ^Tab_M,
+	folded, pinned: bool,
+}
+
+// The startup worker opens both state files. The UI reads them after the same publication.
+sidebar_open :: proc(side: ^Sidebar, path: string) {
+	store.open(&side.file, path, allocator = os.heap_allocator())
+}
+
+sidebar_load :: proc(app: ^App) {
+	side := &app.sidebar
+	if side.loaded { return }
+	side.loaded = true
+	if app.headless && app.zoom_path == "" { sidebar_open(side, "") }
+	side.rows = collections.array_make(Sidebar_Row, 32, os.heap_allocator())
+	side.hosts = collections.array_make(Sidebar_Host, 4, os.heap_allocator())
+	side.hide = sidebar_value(side, "hide") == "1"
+	if w, ok := strconv.parse_f32(sidebar_value(side, "width")); ok && w >= SIDEBAR_MIN_EM && w <= SIDEBAR_MAX_EM {
+		app.sidebar_width_em = w
+	}
+}
+
+sidebar_destroy :: proc(side: ^Sidebar) {
+	ui.line_edit_destroy(&side.filter)
+	collections.destroy(&side.rows)
+	collections.destroy(&side.hosts)
+	store.close(&side.file)
+}
+
+sidebar_value :: proc(side: ^Sidebar, key: string) -> string {
+	return store.get(&side.file, key) or_else ""
+}
+
+sidebar_set :: proc(app: ^App, key, value: string) {
+	side := &app.sidebar
+	if value == "" { store.remove(&side.file, key) } else { store.set(&side.file, key, value) }
+	side.dirty = true
+	host_settle(app)
+}
+
+sidebar_key :: proc(h: ^Host, s: ^Session_M = nil) -> string {
+	return fmt.temp("{}:{}:{}", len(h.id), h.id, s != nil ? s.rex_id : "")
+}
+
+sidebar_dir :: proc(t: ^Tab_M) -> string {
+	if t == nil { return "" }
+	p := tab_pane(t, t.active)
+	if p == nil && len(t.panes) > 0 { p = &t.panes[0] }
+	if p == nil { return "" }
+	return p.pwd != "" ? p.pwd : p.dir
+}
+
+sidebar_match :: proc(text, query: string) -> bool {
+	return query == "" || strings.contains(ui.fuzzy_text(text).low, query)
+}
+
+sidebar_project :: proc(side: ^Sidebar, hosts: []^Host) {
+	// Model swaps invalidate every borrowed session and tab pointer, even for an unchanged query.
+	changed := side.dirty || side.hosts.count != len(hosts)
+	for h, i in hosts {
+		state := h.conn != nil ? h.conn.state.load(.Acquire) : Conn_State.Lost
+		stamp := Sidebar_Host{h, h.model, h.model_serial, state == .Lost || state == .Refused, 0}
+		if i >= side.hosts.count {
+			collections.append(&side.hosts, stamp)
+		} else if side.hosts.data[i] != stamp {
+			side.hosts.data[i] = stamp
+			changed = true
+		}
+	}
+	side.hosts.count = len(hosts)
+	if !changed { return }
+	side.dirty = false
+	side.rows.count = 0
+	ordered, _ := slice.clone(collections.to_slice(&side.hosts), context.temp_allocator)
+	for &entry, i in ordered {
+		rank, ok := strconv.parse_int(sidebar_value(side, fmt.temp("rank:{}", sidebar_key(entry.host))), 10)
+		entry.rank = ok && rank >= 0 ? int(rank) : len(hosts) + i
+	}
+	slice.sort_by(ordered, proc(a, b: Sidebar_Host) -> bool { return a.rank < b.rank })
+	query := ui.fuzzy_text(strings.trim_space(ui.line_edit_string(&side.filter))).low
+	for entry in ordered {
+		if side.hide && entry.lost { continue }
+		h := entry.host
+		all := sidebar_match(h.label, query)
+		start := side.rows.count
+		fold := query == "" && sidebar_value(side, fmt.temp("fold:{}", sidebar_key(h))) == "1"
+		collections.append(&side.rows, Sidebar_Row{host = h, folded = fold})
+		if !fold && h.model != nil {
+			for pinned in ([]bool{true, false}) {
+				for &s in h.model.sessions {
+					key := sidebar_key(h, &s)
+					if (sidebar_value(side, fmt.temp("pin:{}", key)) == "1") != pinned { continue }
+					show := all || sidebar_match(s.name, query) || sidebar_match(s.dir, query)
+					at := side.rows.count
+					closed := query == "" && sidebar_value(side, fmt.temp("fold:{}", key)) == "1"
+					collections.append(&side.rows, Sidebar_Row{host = h, session = &s, folded = closed, pinned = pinned})
+					if !closed {
+						for &t in s.tabs {
+							if show || sidebar_match(tab_label(&t), query) || sidebar_match(sidebar_dir(&t), query) {
+								collections.append(&side.rows, Sidebar_Row{host = h, session = &s, tab = &t})
+							}
+						}
+					}
+					if !show && side.rows.count == at + 1 { side.rows.count = at }
+				}
+			}
+		}
+		if !all && side.rows.count == start + 1 { side.rows.count = start }
+	}
+}
+
+sidebar_filter_focused :: proc(app: ^App) -> bool {
+	return app.settings.sidebar && !app.sidebar_auto_hidden && app.sidebar.filter_key != 0 &&
+		ui.focus_key_of(&app.main.state) == app.sidebar.filter_key
+}
+
+sidebar_row_focused :: proc(app: ^App) -> bool {
+	return app.settings.sidebar && !app.sidebar_auto_hidden && app.sidebar.row_key != 0 &&
+		ui.focus_key_of(&app.main.state) == app.sidebar.row_key
+}
+
+sidebar_rename :: proc(app: ^App) {
+	item := app.sidebar.focus
+	for h in hosts_shown(app.hosts) {
+		if h != item.host { continue }
+		if item.session == 0 {
+			if h.from_saved { host_edit_ask(app, h) }
+			return
+		}
+		s := model_session(h.model, item.session)
+		if s == nil { return }
+		if item.tab != 0 && session_tab(s, item.tab) == nil { return }
+		host_show(app, h, item.session)
+		if item.tab != 0 { tab_select(app, item.tab) }
+		rename_ask(app, item.tab != 0 ? Rename_What.Tab : .Session)
+		return
+	}
+}

@@ -1,0 +1,79 @@
+#module ardoise
+
+fmt :: #import "std:format"
+i18n :: #import "trame:i18n"
+
+// A model refresh replaces every pointer, even for panes that did not move.
+Pane_Address :: struct { host, session, block: u32 }
+
+remember_pane :: proc(app: ^App) {
+	if app.host == nil || app.focus == 0 || app.session == 0 { return }
+	next := Pane_Address{rex_id_u32(app.host.id), app.session, app.focus}
+	if next == app.current_pane { return }
+	app.previous_pane, app.current_pane = app.current_pane, next
+}
+
+jump_pane :: proc(app: ^App, host_label, session_id, block_id: string) -> bool {
+	for h in hosts_shown(app.hosts) {
+		if h.label != host_label && !(host_label == "" && h == app.hosts.local) { continue }
+		return show_block(app, h, model_session_by_rex(h.model, session_id), rex_id_u32(block_id))
+	}
+	return false
+}
+
+show_block :: proc(app: ^App, h: ^Host, s: ^Session_M, id: u32) -> bool {
+	if s == nil || h.conn == nil || h.conn.state.load(.Acquire) != .Ready { return false }
+	for &t in s.tabs {
+		if tab_pane(&t, id) == nil { continue }
+		app.focus_asked = 0
+		app.settings_open = false
+		if app.host != h || app.session != s.id { host_show(app, h, s.id) }
+		if app.focus != id { app.pane_zoomed = 0 }
+		s.active, t.active = t.id, id
+		app.focus, app.focus_built = id, 0
+		conn_call(h.conn, "session.focus_block", fmt.temp(
+			`{{"session_id":{},"block_id":{}}}`, json_quoted(s.rex_id), json_quoted(tab_pane(&t, id).rex_id)), refused_reply, app)
+		host_settle(app)
+		return true
+	}
+	return false
+}
+
+return_to_pane :: proc(app: ^App) {
+	a := app.previous_pane
+	for h in hosts_shown(app.hosts) {
+		if rex_id_u32(h.id) == a.host && show_block(app, h, model_session(h.model, a.session), a.block) { return }
+	}
+	say(app, i18n.tr("The previous pane is no longer available"))
+}
+
+// Match the innermost divider first. In a nested split the immediate parent can have the other axis.
+divider_for :: proc(n: ^Node_M, pane: u32, axis: Axis_M) -> (divider: ^Node_M, contains: bool) {
+	if n == nil { return nil, false }
+	if n.a == nil { return nil, n.pane == pane }
+	d, found := divider_for(n.a, pane, axis)
+	if !found { d, found = divider_for(n.b, pane, axis) }
+	if found && d == nil && n.axis == axis { d = n }
+	return d, found
+}
+
+resize_focused :: proc(app: ^App, axis: Axis_M, delta: f32) {
+	t := shown_tab(app)
+	if t == nil { return }
+	if n, _ := divider_for(t.layout, app.focus, axis); n != nil {
+		resize_divider(app, t, n, clamp(n.ratio + delta, 0.1, 0.9))
+	}
+}
+
+resize_divider :: proc(app: ^App, t: ^Tab_M, n: ^Node_M, size: f32) {
+	s := shown_session(app)
+	before := tab_pane(t, node_first_pane(n.a))
+	after := tab_pane(t, node_first_pane(n.b))
+	if s == nil || before == nil || after == nil { return }
+	dir := n.axis == .Right ? "horizontal" : "vertical"
+	conn_call(app.conn, "session.resize_pane", fmt.temp(
+		`{{"session_id":{},"direction":{},"before_block_id":{},"after_block_id":{},"ratio":{:.4f}}}`,
+		json_quoted(s.rex_id), json_quoted(dir), json_quoted(before.rex_id), json_quoted(after.rex_id), size), refused_reply, app)
+	n.ratio = size
+	host_settle(app)
+}

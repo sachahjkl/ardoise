@@ -70,6 +70,9 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 		return .Taken
 	case .Mouse_Press:
 		switch {
+		case e.button == .Left && draw.rect_contains(v.bottom_rect, e.pos):
+			scroll_bottom(v)
+			return .Taken
 		case on_bar(v, e.pos):
 			// (the scroll bar is the toolkit's: its press goes to the interface, whatever the program asks of the mouse)
 		case e.button == .Right && (!tracks_mouse(v) || .Shift in e.mods):
@@ -80,7 +83,11 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 		case e.button == .Left && .Ctrl in e.mods && link_under(v, e.pos) != 0:
 			c := cell_at(v, e.pos)
 			v.link_uri = v.source.link_at != nil ? v.source.link_at(v.source.data, c, context.temp_allocator) : ""
-			if v.link_uri == "" { v.link_uri = plain_link_at(v, c, context.temp_allocator) }
+			v.link_path = false
+			if v.link_uri == "" {
+				v.link_uri = plain_link_at(v, c, context.temp_allocator)
+				v.link_path = !strings.contains(v.link_uri, "://")
+			}
 			if v.link_uri != "" { return .Open_Link }
 		case e.button == .Left && v.press == .None:
 			if v.mark.active { mark_exit(v, true) }
@@ -269,6 +276,18 @@ paste_text :: proc(v: ^View, s: string, allocator: Allocator = context.temp_allo
 	flat, _ := strings.replace_all(s, "\r\n", "\r", allocator)
 	flat, _ = strings.replace_all(flat, "\n", "\r", allocator)
 	return flat
+}
+
+// Check the mode once. A change between checking and encoding must not turn a paste into returns.
+paste_direct :: proc(v: ^View, s: string) -> bool {
+	if !typed(v) || s == "" { return true }
+	if !strings.contains_rune(s, '\r') && !strings.contains_rune(s, '\n') {
+		paste(v, s)
+		return true
+	}
+	if .Bracketed_Paste not_in modes(v) { return false }
+	send_typed(v, fmt.temp("\x1b[200~{}\x1b[201~", s))
+	return true
 }
 
 // The clipboard's text, typed in (Outcome.Paste).

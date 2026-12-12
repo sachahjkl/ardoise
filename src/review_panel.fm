@@ -1,0 +1,94 @@
+#module ardoise
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+i18n :: #import "trame:i18n"
+#import "trame:ui"
+
+review_ids :: proc(r: ^Review_State, hosts: []^Host) {
+	signature: u64 = 1
+	for h in hosts {
+		if !review_ready(h) { continue }
+		signature = (signature * 16777619 + u64(rex_id_u32(h.label))) * 16777619 + h.model.serial
+	}
+	if signature == r.signature { return }
+	r.signature = signature
+	r.version += 1
+	if r.version == 1 { r.ids = collections.array_make(u64, 0, os.heap_allocator()) }
+	collections.clear(&r.ids)
+	for h in hosts {
+		if !review_ready(h) { continue }
+		host_id := u64(rex_id_u32(h.label)) << 32
+		for row in h.model.review { _ = collections.append(&r.ids, host_id | u64(row.pane.id)) }
+	}
+}
+
+review_item :: proc(hosts: []^Host, index: int) -> (^Host, Review_Row) {
+	at := index
+	for h in hosts {
+		if !review_ready(h) { continue }
+		if at < len(h.model.review) { return h, h.model.review[at] }
+		at -= len(h.model.review)
+	}
+	return nil, {}
+}
+
+review_build :: proc(app: ^App) {
+	r := &app.review
+	if !r.registered {
+		ui.view_register(&app.views, "ardoise_review", review_panel, {
+			title = i18n.later("To review"), width_em = 48, height_em = 24, quick = true,
+		})
+		r.registered = true
+	}
+	if r.open {
+		r.open = false
+		ui.view_open(&app.views, "ardoise_review", app)
+	}
+}
+
+review_panel :: proc(v: ^ui.View, app: ^App) {
+	r := &app.review
+	if ui.dialog_body("review_body", stretch = true) {
+		hosts := hosts_shown(app.hosts)
+		review_ids(r, hosts)
+		em := ui.font_size()
+		if r.ids.count == 0 {
+			ui.label(i18n.tr("No active tasks"))
+		} else {
+			now := review_now()
+			chosen := -1
+			ui.next({width = ui.fill(), height = ui.fill()})
+			if rows, ok := ui.vlist("###review_tasks", &r.list, collections.to_slice(&r.ids), ids_version = r.version); ok {
+				if r.focus { ui.set_focus(r.list.key); r.focus = false }
+				for i in rows.first ..< rows.last {
+					h, row := review_item(hosts, i)
+					if h == nil { continue }
+					p := row.pane
+					title := p.status_title
+					if title == "" { title = p.status_app }
+					if title == "" { title = p.program }
+					if title == "" { title = tab_label(row.tab) }
+					sig := ui.list_row(&r.list.list, i, title)
+					if sig.clicked { chosen = i }
+					if ui.parent(sig.box) {
+						ui.next({width = ui.px(7 * em)})
+						ui.label(review_label(row.phase))
+						ui.next({width = ui.fill()})
+						ui.label_tip(fmt.temp("{} · {} · {}  {}", h.label, row.session.name, title, p.status_message))
+						elapsed := row.since > 0 ? now - row.since : row.duration
+						if row.since > 0 { ui.wake_within(&app.main.state, 1000) }
+						if elapsed > 0 || row.since > 0 { ui.label(review_time(elapsed)) }
+					}
+				}
+			}
+			if r.list.cancelled { ui.view_end(v, ui.VIEW_CANCELLED) }
+			if r.list.activated { chosen = r.list.sel }
+			if chosen >= 0 {
+				h, row := review_item(hosts, chosen)
+				if h != nil && jump_pane(app, h.label, row.session.rex_id, row.pane.rex_id) { ui.view_end(v, 1) }
+			}
+		}
+	}
+}

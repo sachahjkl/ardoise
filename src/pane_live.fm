@@ -15,8 +15,11 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 #import "std:sync"
+#import "trame:location"
 
 Pane_Live :: struct {
+	review: Review_Clock,
+	history: ^Command_Log,
 	title, pwd, program: string,                                             // owned
 	status, status_kind, status_message, status_title, status_app: string,   // owned: the root record of OSC 7501
 	progress:       int,    // -1 none, -2 indeterminate
@@ -27,7 +30,6 @@ Pane_Live :: struct {
 	probed:         bool,   // its first values asked
 }
 
-@(private = "file")
 live_of_locked :: proc(c: ^Conn, block_rex_id: string) -> ^Pane_Live {
 	if l, has := collections.get(&c.live, block_rex_id); has && l != nil { return l }
 	heap := os.heap_allocator()
@@ -45,6 +47,7 @@ pane_live_free :: proc(c: ^Conn) {
 		if entry.state != .Occupied { continue }
 		memory.free(entry.key, heap)
 		l := entry.value
+		history_release(l.history)
 		for s in ([]string{l.title, l.pwd, l.program, l.status, l.status_kind, l.status_message, l.status_title, l.status_app}) {
 			memory.free(s, heap)
 		}
@@ -73,13 +76,14 @@ program_name :: proc(p: json.Value) -> string {
 pwd_path :: proc(pwd: string) -> string {
 	if !strings.has_prefix(pwd, "file://") { return pwd }
 	rest := pwd[len("file://"):]
-	if i := strings.index_byte(rest, '/'); i >= 0 { return rest[i:] }
+	if i := strings.index_byte(rest, '/'); i >= 0 { return location.percent_decode(rest[i:]) }
 	return rest
 }
 
 @(private = "file")
 status_set :: proc(l: ^Pane_Live, rec: json.Value) {
 	set(&l.status, json_text(rec, "state"))
+	review_status(&l.review, l.status)
 	set(&l.status_kind, json_text(rec, "kind"))
 	set(&l.status_message, json_text(rec, "msg"))
 	set(&l.status_title, json_text(rec, "title"))
@@ -96,6 +100,7 @@ pane_live_event :: proc(c: ^Conn, pl: json.Value) {
 	heap := os.heap_allocator()
 	sync.mutex_lock(&c.lock)
 	l := live_of_locked(c, bid)
+	review_event(c, l, pane, json_text(pl, "name"), p)
 	switch json_text(pl, "name") {
 	case "title_changed":
 		set(&l.title, json_text(p, "title"))
@@ -206,6 +211,7 @@ pane_live_probe :: proc(c: ^Conn, session_rex_id, block_rex_id: string) {
 // The live state of a pane into the model's copy of it (the model's allocator).
 pane_live_copy :: proc(alloc: Allocator, p: ^Pane_M, l: ^Pane_Live) {
 	if l == nil { return }
+	p.review = l.review
 	if l.title != "" { p.title, _ = strings.clone(l.title, alloc) }
 	p.pwd, _ = strings.clone(l.pwd, alloc)
 	p.program, _ = strings.clone(l.program, alloc)

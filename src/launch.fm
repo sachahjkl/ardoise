@@ -1,7 +1,7 @@
 #module ardoise
 
 // What starts another program or speaks to the desktop: a page of the site or a link of a shell, a folder in the file
-// manager, a new ardoise, a notification. Each may wait (a portal asked, a process spawned, D-Bus): a task of the pool
+// manager, a new ardoise. Each can wait (a portal asked, a process spawned, D-Bus): a task of the pool
 // does it, never the interface's thread, and a failure comes back to the status. Headless (the tests), nothing starts:
 // what would have is noted in `app.opened`.
 
@@ -21,7 +21,6 @@ Launch_Kind :: enum u8 {
 	Url,          // a page or a link in the program that opens it
 	Folder,       // a folder in the file manager
 	New_Window,   // ardoise again
-	Notify,       // a notification of the desktop (`path`: its title, `id`: its text)
 }
 
 @(private = "file")
@@ -29,7 +28,6 @@ Launch :: struct {
 	app:      ^App,
 	kind:     Launch_Kind,
 	path:     string,   // owned
-	id:       string,   // owned
 	headless: bool,
 }
 
@@ -38,18 +36,16 @@ LAUNCH_KIND_NAMES := [Launch_Kind]string{
 	.Url        = "Url",
 	.Folder     = "Folder",
 	.New_Window = "New_Window",
-	.Notify     = "Notify",
 }
 
-launch :: proc(app: ^App, kind: Launch_Kind, path: string, id: string = "") {
+launch :: proc(app: ^App, kind: Launch_Kind, path: string) {
 	alloc := os.heap_allocator()
 	if app.headless {
 		_ = collections.append(&app.opened, fmt.to_string("{}:{}", LAUNCH_KIND_NAMES[kind], path, allocator = alloc))
 	}
 	l, _ := memory.new(Launch, alloc)
 	path_copy, _ := strings.clone(path, alloc)
-	id_copy, _ := strings.clone(id, alloc)
-	l^ = {app = app, kind = kind, path = path_copy, id = id_copy, headless = app.headless}
+	l^ = {app = app, kind = kind, path = path_copy, headless = app.headless}
 	if !tasks.add(&app.pool, launch_run, l) { launch_free(l) }
 }
 
@@ -62,7 +58,6 @@ launch_run :: proc(data: rawptr) {
 		case .Url:        ok = platform.open_url(l.path)
 		case .Folder:     ok = platform.open_path(l.path)
 		case .New_Window: ok = setup.launch(l.path)
-		case .Notify:     _, ok = platform.notify(l.app.main.win, {title = l.path, body = l.id})
 		}
 	}
 	if ok || !ui.post(&l.app.main.state, launch_failed, l) { launch_free(l) }
@@ -77,7 +72,6 @@ launch_failed :: proc(data: rawptr, _: u64) {
 	case .Url:        say(app, i18n.tr("Nothing opens {}"), l.path)
 	case .Folder:     say(app, i18n.tr("No file manager opens {}"), l.path)
 	case .New_Window: say(app, i18n.tr("No window could be started"))
-	case .Notify:
 	}
 	host.host_settle(&app.main)
 }
@@ -86,6 +80,5 @@ launch_failed :: proc(data: rawptr, _: u64) {
 launch_free :: proc(l: ^Launch) {
 	alloc := os.heap_allocator()
 	memory.free(l.path, alloc)
-	memory.free(l.id, alloc)
 	memory.free(l, alloc)
 }

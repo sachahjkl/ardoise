@@ -12,7 +12,6 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 config :: #import "trame:config"
 crash_bar :: #import "trame:crash_bar"
 #import "trame:devtools"
@@ -33,6 +32,7 @@ PROGRAM_CATALOGUES := [1]i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
 CHANGELOG :: #load("../CHANGELOG.md", string)
 
 App :: struct {
+	review:        Review_State,
 	shared:        host.Shared,
 	main:          host.Host,
 	headless:      bool,
@@ -79,6 +79,9 @@ App :: struct {
 	model_serial:  u64,
 	session:       u32,                       // the session shown
 	focus:         u32,                       // the pane with the keyboard
+	current_pane, previous_pane: Pane_Address,
+	tab_drag: Tab_Drag,
+	pane_drag: Pane_Drag,
 	focus_asked:   u32,                       // a pane the server is making (a new tab, a split): it takes the keyboard when it comes
 	focus_built:   u32,                       // the pane the last build gave the keyboard to (another: given again)
 	pane_zoomed:   u32,                       // pane temporarily maximized to fill its tab (0: normal split layout)
@@ -92,12 +95,15 @@ App :: struct {
 	zoom_path:     string,
 	zooms_ready:   bool,
 	ratios:              collections.Map(u32, f32),  // a split's share while its handle is dragged, by its first pane
-	collapsed_sessions:  collections.Map(u64, bool), // sidebar sessions whose tab sub-tree is collapsed
+	sidebar:             Sidebar,
 	sidebar_width_em:    f32,                        // user-resized sidebar width in em (0: default SIDEBAR_EM)
 	sidebar_dragging:    bool,                       // true while dragging the sidebar resize handle
 	sidebar_auto_hidden: bool,                       // true when a narrow window auto-collapsed an open sidebar
 	clip_id:       u64,                       // the clipboard read asked (a paste), and for which pane
 	clip_pane:     u32,
+	clip_target:   ^Pane_View,
+	paste_preview: Paste_Preview,
+	quick_key:     platform.Key,
 	glyphs_seen:   bool,                      // (the start's trace: a frame drew a pane's text)
 	menu_host:     ^Host,                     // the host a right click opened the menu of
 	menu_tab:      u32,                       // the tab a right click opened the menu of
@@ -189,7 +195,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	app.zoom_path, _ = strings.clone(o.zoom_path, heap)
 	app.zooms_ready = o.headless && o.zoom_path == ""
 	if !app.zooms_ready {
-		if !tasks.add(&app.pool, load_pane_zooms, app) { app.zooms_ready = true }
+		if !tasks.add(&app.pool, load_window_state, app) { app.zooms_ready = true }
 	}
 	if !o.headless { ui.views_init(&app.views, {path = views_path()}) } else { ui.views_init(&app.views, {}) }
 	ui.set_views(&h.state, &app.views)
@@ -221,7 +227,6 @@ app_open :: proc(o: App_Options) -> ^App {
 	debug_panel_register(app)
 	host_add_register(app)
 	app.ratios = collections.map_make(u32, f32, 8, heap)
-	app.collapsed_sessions = collections.map_make(u64, bool, 8, heap)
 	// Apply global SSH transport preference, load locally saved remote computers, and wire the window wake hook.
 	hosts_set_ssh_transport(app.hosts, app.settings.ssh_transport)
 	hosts_load_saved(app.hosts)
@@ -237,11 +242,12 @@ app_open :: proc(o: App_Options) -> ^App {
 }
 
 // Publish the loaded memory before the first pane uses it, so a late read cannot overwrite a zoom change.
-load_pane_zooms :: proc(data: rawptr) {
+load_window_state :: proc(data: rawptr) {
 	app := (^App)(data)
 	path := app.zoom_path
 	if path == "" { path = fmt.temp("{}/zooms.txt", platform.user_dir(.State, APP_FOLDER, context.temp_allocator)) }
 	store.open(&app.zoom_store, path)
+	sidebar_open(&app.sidebar, fmt.temp("{}.sidebar", path))
 	ui.zoom_memory_load(&app.zooms, &app.zoom_store)
 	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
 		app := (^App)(data)
@@ -300,6 +306,7 @@ app_free :: proc(app: ^App) {
 	memory.free(app.status, heap)
 	memory.free(app.exe, heap)
 	memory.free(app.link_asked, heap)
+	memory.free(app.paste_preview.text, heap)
 	memory.free(app.title_said, heap)
 	memory.free(app.host_add_error, heap)
 	memory.free(app.last_session_path, heap)
@@ -313,7 +320,9 @@ app_free :: proc(app: ^App) {
 	for o in collections.to_slice(&app.opened) { memory.free(o, heap) }
 	collections.destroy(&app.opened)
 	collections.destroy(&app.ratios)
-	collections.destroy(&app.collapsed_sessions)
+	sidebar_destroy(&app.sidebar)
+	review_destroy(app)
+	search_destroy(app)
 	ui.zoom_memory_destroy(&app.zooms)
 	store.close(&app.zoom_store)
 	memory.free(app.zoom_path, heap)

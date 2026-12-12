@@ -1,0 +1,108 @@
+#module ardoise
+
+#import "std:collections"
+json :: #import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+i18n :: #import "trame:i18n"
+#import "trame:ui"
+
+Tab_Preview :: struct {
+	conn: ^Conn,
+	block, text: string,
+	serial: i64,
+	requested: f64,
+	pending: bool,
+}
+
+Preview_Request :: struct {
+	conn: ^Conn,
+	session, block: string,
+	serial: i64,
+	tail: bool,
+}
+
+preview_lines :: proc(text: string) -> string {
+	trimmed := strings.trim_right(text, " \r\n\t")
+	rest := trimmed
+	for i := 0; i < 5; i += 1 {
+		at := strings.last_index_byte(rest, '\n')
+		if at < 0 { return trimmed }
+		rest = rest[:at]
+	}
+	return trimmed[len(rest) + 1:]
+}
+
+preview_reply :: proc(user: rawptr, result, code, message: string) {
+	req := (^Preview_Request)(user)
+	c := req.conn
+	heap := os.heap_allocator()
+	text := ""
+	if code == "" {
+		if v, err := json.parse(result, allocator = context.temp_allocator); err.kind == .None {
+			id, total := json_int(v, "id"), json_int(v, "total")
+			if !req.tail && id > 0 && total > 0 {
+				// Skip the middle of the scrollback. Leave room for JSON escaping in the last chunk.
+				req.tail = true
+				args := fmt.temp(`{{"session_id":{},"block_id":{},"args":{{"id":{},"offset":{},"max_bytes":98304}}}}`,
+					json_quoted(req.session), json_quoted(req.block), id, max(i64(0), total - 16384))
+				conn_call(c, "com.superlogical.terminal.blob_read", args, preview_reply, req)
+				return
+			}
+			text = preview_lines(json_text(v, req.tail ? "data" : "content"))
+		}
+	}
+	event := fmt.to_string(`{{"event":"preview","serial":{},"text":{}}}`, req.serial, json_quoted(text), allocator = heap)
+	memory.free(req.session, heap)
+	memory.free(req.block, heap)
+	memory.free(req, heap)
+	sync.mutex_lock(&c.lock)
+	_ = collections.append(&c.events, event)
+	sync.mutex_unlock(&c.lock)
+	conn_wake(c)
+}
+
+review_preview_take :: proc(app: ^App, serial: i64, text: string) {
+	p := &app.review.preview
+	if p.serial != serial { return }
+	memory.free(p.text, os.heap_allocator())
+	p.text, _ = strings.clone(text, os.heap_allocator())
+	p.pending = false
+}
+
+tab_preview :: proc(app: ^App, h: ^Host, s: ^Session_M, t: ^Tab_M, box: ^ui.Box) {
+	if h == nil || h.conn == nil || !ui.hovered_box_for(box) { return }
+	pane := tab_pane(t, t.active)
+	if pane == nil { return }
+	p := &app.review.preview
+	changed := p.conn != h.conn || p.block != pane.rex_id
+	age := ui.now_ms() - p.requested
+	if changed || age >= (p.pending ? 10000 : 2000) {
+		heap := os.heap_allocator()
+		if changed {
+			memory.free(p.text, heap)
+			p.text = ""
+			memory.free(p.block, heap)
+			p.block, _ = strings.clone(pane.rex_id, heap)
+			p.conn = h.conn
+		}
+		p.serial += 1
+		p.requested, p.pending = ui.now_ms(), true
+		req, _ := memory.new(Preview_Request, heap)
+		req.conn, req.serial = h.conn, p.serial
+		req.session, _ = strings.clone(s.rex_id, heap)
+		req.block, _ = strings.clone(pane.rex_id, heap)
+		args := fmt.temp(`{{"session_id":{},"block_id":{},"args":{{"format":"text","trim":true,"max_bytes":16384}}}}`,
+			json_quoted(s.rex_id), json_quoted(pane.rex_id))
+		conn_call(h.conn, "com.superlogical.terminal.format", args, preview_reply, req)
+	}
+	ui.wake_within(&app.main.state, 2000)
+	if ui.tooltip() {
+		dir := pane.pwd != "" ? pane.pwd : pane.dir
+		text := p.text != "" ? p.text : (p.pending ? i18n.tr("Loading preview…") : i18n.tr("Preview unavailable"))
+		ui.tooltip_text(dir == "" ? text : fmt.temp("{}\n{}", dir, text))
+	}
+}

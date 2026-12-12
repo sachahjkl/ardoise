@@ -47,6 +47,7 @@ Screen :: struct {
 	on_resize:  proc(user: rawptr, cols, rows: int, cell: [2]int),       // the grid laid out at another size
 	// shared with the writing thread
 	fed:        Atomic(u64),    // bytes written in since the start
+	line_feeds: Atomic(u64),
 	changed:    Atomic(bool),   // written since the last picture: the interface has something to draw
 	held:       Atomic(bool),   // the program holds its output (mode 2026)
 	held_tick:  time.Monotonic_Instant,
@@ -124,6 +125,9 @@ screen_feed :: proc(s: ^Screen, data: []u8) {
 		sync.mutex_unlock(&s.lock)
 		rest = rest[n:]
 	}
+	lines: u64
+	for b in data { if b == '\n' { lines += 1 } }
+	if lines > 0 { _ = s.line_feeds.add(lines, .Relaxed) }
 	_ = s.fed.add(u64(len(data)), .Relaxed)
 	s.changed.store(true, .Release)
 }
