@@ -19,7 +19,9 @@ reference terminal fed by it.
 - **On disk**: state.json in the state folder (0600), written a second after a change and at the end: the sessions, their
   tabs and layouts, each pane's folder and title, its resume command. A server started again brings them back: each pane
   is a shell in its folder; a resume command trusted by a rule is typed into it.
-- **Ids are the server's**, new at each start: a client keeps none across a restart of the server.
+- **Text zoom follows the Rex block.** A view can disappear when the user changes sessions. The full Rex block ID
+  identifies the same pane when the window reconnects or reopens. A new block starts at the default zoom.
+  Trame stores the zoom on this computer. Resetting the zoom removes the entry. Maximizing a split remains temporary.
 
 ## State machines
 

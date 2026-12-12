@@ -452,7 +452,7 @@ split_key :: proc(tab: u32, path: string) -> u32 {
 @(private = "file")
 pane_build :: proc(app: ^App, id: u32) {
 	pv := pane_view_of(app, id)
-	if pv == nil || !pv.loaded.load(.Acquire) {
+	if pv == nil || !pv.loaded.load(.Acquire) || !app.zooms_ready {
 		ui.next({width = ui.fill(), height = ui.fill(), bg = color_of(app.colors.background)})
 		ui.build_box({.Draw_Background}, fmt.temp("###pane_wait_{}", id))
 		return
@@ -461,7 +461,8 @@ pane_build :: proc(app: ^App, id: u32) {
 	style := term_style(app)
 	if app.settings.dim && id != app.focus { style.dim = 0.32 }
 	take := id == app.focus && app.focus_built != id
-	b, _ := termview.build(&pv.view, style, take_focus = take, zoom_key = fmt.temp("pane{}", id))
+	pv.view.zone.memory = &app.zooms
+	b, _ := termview.build(&pv.view, style, take_focus = take, zoom_key = pv.rex_id)
 	termview.find_build(&pv.view, b, &pv.screen)
 	if id == app.focus { app.focus_built = id }
 	if pv.loaded.load(.Acquire) && !app.glyphs_seen {

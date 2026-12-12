@@ -662,6 +662,59 @@ no_local_server_shows_empty_state_and_adds_persisted_computer :: proc(t: ^testin
 	session.wait_text(s2, "house-desktop")
 }
 
+@(test)
+split_panes_keep_independent_zooms :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return shell_ready(s, app) && app.focus_built == app.focus
+	}, "first pane has focus")
+	first := app.focus
+	session.key(s, .Equal, {.Ctrl})
+	session.frames(s, 2)
+	zoom := focused_pane(app).view.zoom
+	testing.expect(t, zoom > 1, "Ctrl+= enlarges the first pane")
+	session.key(s, .D, {.Ctrl, .Shift})
+	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return app.focus != id && shell_ready(s, app)
+	}, "new split has focus")
+	session.frames(s, 2)
+	testing.expect_value(t, focused_pane(app).view.zoom, f32(1))
+	session.key(s, .Minus, {.Ctrl})
+	session.frames(s, 2)
+	testing.expect(t, focused_pane(app).view.zoom < 1, "Ctrl+- shrinks the second pane")
+	session.key(s, .N0, {.Ctrl})
+	session.frames(s, 2)
+	testing.expect_value(t, focused_pane(app).view.zoom, f32(1))
+	testing.expect_value(t, pane_view_of(app, first).view.zoom, zoom)
+}
+
+@(test)
+pane_zoom_survives_reopen_and_reset :: proc(t: ^testing.T) {
+	tr := test_rex_start(t, name = "ardoise-zoom")
+	defer test_rex_stop(tr)
+	if !tr.has { return }
+	path := fmt.to_string("{}/zooms.txt", testkit.temp_folder(t, "ardoise-zoom-state"), allocator = os.heap_allocator())
+	defer memory.free(path, os.heap_allocator())
+	for expected, i in ([3]f32{1, 1.5, 1}) {
+		conn := conn_start([]string{tr.sock})
+		app := app_open({conn = conn, headless = true, size = {900, 600}, pref_args = test_prefs(nil), zoom_path = path})
+		if !testing.expect(t, app != nil, "window opens") { conn_stop(conn); return }
+		defer app_close(app)
+		began := time.monotonic_now()
+		for time.monotonic_since(began) < 5 * time.Second {
+			host.host_frame(&app.main)
+			if pv := focused_pane(app); pv != nil && pv.view.zone.key != "" { break }
+		}
+		pv := focused_pane(app)
+		if !testing.expect(t, pv != nil && pv.view.zone.key != "", "pane drawn") { return }
+		testing.expect_value(t, pv.view.zoom, expected)
+		if i == 0 { ui.zoom_zone_set(&pv.view.zone, 1.5) }
+		if i == 1 { ui.zoom_zone_reset(&pv.view.zone) }
+	}
+}
+
 // Closing and reopening Ardoise restores the last focused session instead of resetting to the first session in the list.
 @(test)
 last_focused_session_restores_across_restarts :: proc(t: ^testing.T) {

@@ -24,6 +24,7 @@ prefs_page :: #import "trame:prefs_page"
 process :: #import "trame:process"
 #import "trame:render"
 setup :: #import "trame:setup"
+#import "trame:store"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
 update :: #import "trame:update"
@@ -86,7 +87,10 @@ App :: struct {
 	colors_key:    u64,                       // the theme they were made for
 	term_font, term_bold, term_italic, term_bold_italic: font.Font_Id,
 	term_font_serial: u64,
-	zooms:         ui.Zoom_Memory,            // each pane's zoom, by its id
+	zooms:         ui.Zoom_Memory,
+	zoom_store:    store.Store,
+	zoom_path:     string,
+	zooms_ready:   bool,
 	ratios:              collections.Map(u32, f32),  // a split's share while its handle is dragged, by its first pane
 	collapsed_sessions:  collections.Map(u64, bool), // sidebar sessions whose tab sub-tree is collapsed
 	sidebar_width_em:    f32,                        // user-resized sidebar width in em (0: default SIDEBAR_EM)
@@ -128,6 +132,7 @@ App_Options :: struct {
 	last_crash:        string,
 	hosts_path:        string,   // override path for saved remote computers (non-headless defaults to hosts_file())
 	last_session_path: string,   // override path for last focused session (non-headless defaults to last_session_path())
+	zoom_path:         string,   // tests use a private state folder
 }
 
 app_open :: proc(o: App_Options) -> ^App {
@@ -181,6 +186,11 @@ app_open :: proc(o: App_Options) -> ^App {
 	}
 	prefs_page.install_vendor_mark(&app.install, &app.shared.r, VENDOR_MARK_PNG)
 	tasks.start(&app.pool, {threads = 1, grow = 2})
+	app.zoom_path, _ = strings.clone(o.zoom_path, heap)
+	app.zooms_ready = o.headless && o.zoom_path == ""
+	if !app.zooms_ready {
+		if !tasks.add(&app.pool, load_pane_zooms, app) { app.zooms_ready = true }
+	}
 	if !o.headless { ui.views_init(&app.views, {path = views_path()}) } else { ui.views_init(&app.views, {}) }
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
@@ -224,6 +234,20 @@ app_open :: proc(o: App_Options) -> ^App {
 		}, app)
 	}, app)
 	return app
+}
+
+// Publish the loaded memory before the first pane uses it, so a late read cannot overwrite a zoom change.
+load_pane_zooms :: proc(data: rawptr) {
+	app := (^App)(data)
+	path := app.zoom_path
+	if path == "" { path = fmt.temp("{}/zooms.txt", platform.user_dir(.State, APP_FOLDER, context.temp_allocator)) }
+	store.open(&app.zoom_store, path)
+	ui.zoom_memory_load(&app.zooms, &app.zoom_store)
+	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
+		app := (^App)(data)
+		app.zooms_ready = true
+		host.host_settle(&app.main)
+	}, app)
 }
 
 // One turn of the program's loop after the wait.
@@ -291,6 +315,8 @@ app_free :: proc(app: ^App) {
 	collections.destroy(&app.ratios)
 	collections.destroy(&app.collapsed_sessions)
 	ui.zoom_memory_destroy(&app.zooms)
+	store.close(&app.zoom_store)
+	memory.free(app.zoom_path, heap)
 	if app.hosts != nil { hosts_free(app.hosts) }
 	ui.palette_destroy(&app.palette)
 	ui.shortcuts_sheet_destroy(&app.sheet)
