@@ -3,6 +3,11 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.13.4] - 2026-12-12 08:39
+
+### Fixed
+- **Ardoise remembers each pane's text zoom.** When you return to a Rex session or reopen Ardoise, each pane keeps its zoom. Ctrl+0 resets only the focused pane.
+
 ## [0.13.3] - 2026-12-11 22:29
 
 ### Fixed
@@ -169,6 +174,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.13.4]: https://github.com/sachahjkl/ardoise/releases/tag/v0.13.4
 [0.13.3]: https://github.com/sachahjkl/ardoise/releases/tag/v0.13.3
 [0.13.2]: https://github.com/sachahjkl/ardoise/releases/tag/v0.13.2
 [0.13.1]: https://github.com/sachahjkl/ardoise/releases/tag/v0.13.1
