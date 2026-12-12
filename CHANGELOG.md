@@ -3,6 +3,18 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.14.0] - 2026-12-12 12:16
+
+### Added
+- **Select visible links, paths, addresses and IDs.** Press Ctrl+Shift+U and a letter to copy. Ctrl+click a local file reference to open it at the reported line and column in VS Code.
+- **Search every connected terminal.** Ctrl+Shift+R finds output in other sessions and computers. Hover over a tab to preview its latest lines without switching.
+- **Follow work across computers.** Open To review for task states and elapsed times. Ctrl+Shift+J jumps to a waiting pane. Click a notification to return to a background command that took at least ten seconds.
+- **Preview multiline pastes.** Ardoise asks before pasting multiple lines into a shell without bracketed paste. While reading earlier output, use the new line count to return to the bottom.
+- **Navigate and resize panes from the keyboard.** Ctrl+Alt+Enter returns to the previous pane. Ctrl+Alt+Shift and an arrow move a divider. In the light theme, inactive text has more contrast.
+- **Find and copy recent commands.** With shell integration, the command history shows folders, durations and exit codes. Copy a command without running it.
+- **Move and reopen running terminals.** Drag tabs between sessions on the same computer. Alt-drag a pane onto a split edge. Duplicate a layout with fresh shells, or undo a recent close with Ctrl+Alt+Shift+T.
+- **Organize the sidebar.** Filter computers, sessions and tabs. Pin sessions, drag rows to reorder them, and choose computer colors. Ardoise remembers the width, folded sections and disconnected computer visibility.
+
 ## [0.13.4] - 2026-12-12 08:39
 
 ### Fixed
@@ -174,6 +186,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.14.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.14.0
 [0.13.4]: https://github.com/sachahjkl/ardoise/releases/tag/v0.13.4
 [0.13.3]: https://github.com/sachahjkl/ardoise/releases/tag/v0.13.3
 [0.13.2]: https://github.com/sachahjkl/ardoise/releases/tag/v0.13.2
