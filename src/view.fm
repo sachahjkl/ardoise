@@ -277,11 +277,33 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 			tab_return_preview(app, tabs, boxes, bar, add, room)
 		}
 		if side_width == 0 {
-			name := s != nil ? fmt.temp("{} ▾", s.name) : APP_TITLE
-			ui.next({width = ui.text_size(), height = ui.px(em * TOOL_EM), radius = em * 0.4})
-			sig_sess := ui.button("###session", text = name, icon = lucide.LAYERS_2, o = {tip = ui.command_tip(ACTIONS[.Sessions]), icon_font = ui.lucide_icons()})
-			if sig_sess.clicked { action_run(app, .Sessions) }
-			if sig_sess.right_clicked { ui.menu_open(SESSION_MENU, ui.mouse_pos()) }
+			name := s != nil ? s.name : APP_TITLE
+			tip := ui.command_tip(ACTIONS[.Sessions])
+			if ui.tags("button") {
+				ui.next({width = ui.children_sum(), height = ui.px(math.round(em * 2.25)), radius = em * 0.4, axis = .X, cross = .Center})
+				ui.a11y({role = .Button, name = name, description = tip})
+				picker := ui.build_box({.Clickable, .Focusable, .Draw_Background, .Draw_Border, .Draw_Hot_Effects}, "###session")
+				if ui.parent(picker) {
+					ui.space(ui.SPACE_2)
+					ui.icon(lucide.LAYERS_2, em, nil, ui.lucide_icons())
+					ui.space(ui.ICON_GAP)
+					ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
+					ui.build_box({.Draw_Text}, fmt.temp("{}###session_name", ui.text_shown(name)))
+					ui.space(ui.ICON_GAP)
+					if ui.machined() {
+						ui.next({width = ui.px(2 * max(1, math.round(ui.scale()))), height = ui.px(math.round(em * 1.25)), bg = ui.color("border")})
+						ui.build_box({.Draw_Background, .Groove}, "###session_groove")
+						ui.space(ui.SPACE_2)
+					}
+					ui.next({width = ui.px(em * 0.85), height = ui.pct(1), text_pad = 0, font = ui.lucide_icons(), font_size = math.round(em * 0.85), text_align = .Center})
+					ui.build_box({.Draw_Text, .No_Text_Trunc}, lucide.CHEVRON_DOWN + "###session_chevron")
+					ui.space(ui.SPACE_2)
+				}
+				sig := ui.signal(picker)
+				if ui.hovered_for(sig) { if ui.tooltip() { ui.tooltip_text(tip) } }
+				if sig.clicked { action_run(app, .Sessions) }
+				if sig.right_clicked { ui.menu_open(SESSION_MENU, ui.mouse_pos()) }
+			}
 			ui.space(ui.CONTROL_GAP)
 		}
 		if app.settings_open {

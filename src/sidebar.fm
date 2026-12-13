@@ -203,6 +203,24 @@ host_row :: proc(app: ^App, h: ^Host, em, pitch: f32, folded: bool) {
 }
 
 @(private = "file")
+session_action_draw :: proc(row: ^ui.Box, user: rawptr, dc: ^draw.Context) {
+	state := (^ui.State)(user)
+	for b := row.first; b != nil; b = b.next {
+		if .Custom_Ground not_in b.flags || b.hot_t <= 0 { continue }
+		tint := ui.color_from_tags(state, b.tags_key, "hover_fill")
+		press := ui.color_from_tags(state, b.tags_key, "press_fill")
+		activity := ui.face_state(b)
+		base := ui.face_over(ui.row_face(state, row).color, ui.box_under(row.parent), state.space)
+		lit := ui.face_of(base, base, {tint.r, tint.g, tint.b, 1}, activity, tint.a, press.a, 0, state.space)
+		// The row owns the corners. The button limits only the width of the tint.
+		face, radii, _, _, _ := ui.row_face_of(state, row)
+		draw.push_clip(dc, {{b.rect.min.x, row.rect.min.y}, {b.rect.max.x, row.rect.max.y}})
+		ui.row_face_paint(dc, face, radii, lit.color, .Chosen in row.flags ? 1 : 0.5, lit.sunk)
+		draw.pop_clip(dc)
+	}
+}
+
+@(private = "file")
 session_row :: proc(app: ^App, row: Sidebar_Row, em, pitch: f32) {
 	h, s := row.host, row.session
 	shown := app.host == h && app.session == s.id
@@ -213,17 +231,21 @@ session_row :: proc(app: ^App, row: Sidebar_Row, em, pitch: f32) {
 		flags: ui.Box_Flags = {.Row, .Clip}
 		if shown { flags += {.Draw_Background, .Chosen} }
 		band = ui.build_box(flags, fmt.temp("###session_row_{:x}_{}", uintptr(h), s.id))
+		band.custom, band.custom_user = session_action_draw, ui.current_state()
 	}
 	if ui.parent(band) {
 		actions := sidebar_actions(band)
 		if actions && !shown { band.flags += {.Draw_Hot_Effects, .Lit} }
-		chev_w := math.round(em * 1.9)
+		size := math.round(em * 1.7)
+		end_pad := math.round(em * 0.25)
+		chev_w := size + 2 * end_pad
 		if row.terminals > 0 {
 			ui.next({font_size = math.round(em * 0.9)})
 			chev := ui.button(fmt.temp("###sess_chev_{:x}_{}", uintptr(h), s.id),
 				icon = row.folded ? lucide.CHEVRON_RIGHT : lucide.CHEVRON_DOWN,
 				o = {quiet = true, width = ui.px(chev_w), height = row_h, icon_font = ui.lucide_icons(),
 					tip = row.folded ? i18n.tr("Show terminals") : i18n.tr("Hide terminals")})
+			chev.box.flags += {.Custom_Ground}
 			ui.a11y_set(chev.box, {expanded = !row.folded, description = s.name})
 			if chev.clicked {
 				if row.forced { ui.line_edit_set(&app.sidebar.filter, "") }
@@ -258,17 +280,18 @@ session_row :: proc(app: ^App, row: Sidebar_Row, em, pitch: f32) {
 				status_dot_box(fmt.temp("###sess_st_{:x}_{}", uintptr(h), s.id), st, math.round(em * 0.50), app.theme_shown.light)
 			}
 		}
-		size := math.round(em * 1.7)
 		if actions || row.pinned {
 			ui.next({font_size = em * 0.85})
 			pin := ui.button(fmt.temp("###sess_pin_{:x}_{}", uintptr(h), s.id), icon = lucide.PIN,
 				o = {quiet = !row.pinned, selected = row.pinned, width = ui.px(size), height = size,
 					tip = row.pinned ? i18n.tr("Unpin session") : i18n.tr("Pin session"), icon_font = ui.lucide_icons()})
+			pin.box.flags += {.Custom_Ground}
 			if pin.clicked { sidebar_set(app, fmt.temp("pin:{}", sidebar_key(h, s)), row.pinned ? "" : "1") }
 		}
 		if actions {
 			add := ui.button(fmt.temp("###sess_add_{:x}_{}", uintptr(h), s.id), icon = lucide.PLUS,
 				o = {width = ui.px(size), height = size, tip = i18n.tr("New terminal"), icon_font = ui.lucide_icons()})
+			add.box.flags += {.Custom_Ground}
 			if add.clicked {
 				host_show(app, h, s.id)
 				tab_new(app)
@@ -279,7 +302,7 @@ session_row :: proc(app: ^App, row: Sidebar_Row, em, pitch: f32) {
 				ui.build_box({.Draw_Text}, fmt.temp("{}###sess_count_{:x}_{}", row.terminals, uintptr(h), s.id))
 			}
 		}
-		ui.spacer(ui.px(em * 0.25))
+		ui.spacer(ui.px(end_pad))
 	}
 	ui.spacer(ui.px(2))
 }

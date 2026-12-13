@@ -32,6 +32,7 @@ If Ardoise shows a remote computer, the new tab still opens on this computer.
 From a launcher, use `ardoise --working-directory <folder>` to specify a folder even when starting from home.
 
 Select a session by name. Its number counts terminals in this window. Use the arrow to show its tabs.
+When the sidebar is hidden, click the session name in the title bar to switch sessions.
 Search by computer, session, tab or folder. A tab match reveals the tab even in a closed group.
 Hover over a session or focus it to add a terminal or pin the session above the others on its computer.
 Drag computers or sessions to reorder them. Right-click a computer to choose its color. The sidebar menu can hide
