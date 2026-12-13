@@ -12,6 +12,7 @@ Resolve the visible width once per frame. The first tab and the resize handle sh
 When the sidebar closes, the terminal and the strip both start at zero. Keep controls out of that alignment.
 The search field and session actions share the first row with the terminal tabs. Keep them outside the
 draggable caption so a text selection cannot move the window. In full screen, keep them above the list.
+The first computer row supplies the space below search. Reserve top padding only above the full-screen search field.
 The sidebar, resize handle and caption form one surface. Only the selected tab uses the terminal background.
 
 The session is the selection unit. Keep it highlighted when its tabs are visible. Computers are group headings

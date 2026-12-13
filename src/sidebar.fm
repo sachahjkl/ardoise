@@ -100,9 +100,11 @@ sidebar_build :: proc(app: ^App, em, width: f32, full, reset_list: bool) {
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		if ui.column() {
-			ui.space(ui.SPACE_2)
 			reset := reset_list
-			if full { reset = sidebar_header(app, em) }
+			if full {
+				ui.space(ui.SPACE_2)
+				reset = sidebar_header(app, em)
+			}
 			ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 			list := ui.build_box({.Clip, .View_Scroll_Y, .View_Clamp_Y}, "###sidebar_list")
 			if reset { ui.view_top(list) }
