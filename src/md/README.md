@@ -45,6 +45,9 @@ code has its shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's 
 - The window never parses on its interface thread, and never holds the pane's lock while it draws.
 - Tests run their own Rex server in their own folder, with their own home and a plain sh: never the person's.
 
+On a tag push, publication requires the master CI run for the same commit.
+Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
+
 ## File Index
 
 - [features/sidebar.md](features/sidebar.md): local ordering, pins, filters and Rex session order
