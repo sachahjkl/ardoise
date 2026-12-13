@@ -29,6 +29,7 @@ sidebar_filter_keeps_shell_input_separate :: proc(t: ^testing.T) {
 	h.model = &model
 	defer { h.model = nil }
 	session.frames(s, 2)
+	session.move(s, session.center(session.wait_box(s, fmt.temp("sess_{:x}_2", uintptr(h)))))
 	session.click(s, fmt.temp("sess_pin_{:x}_2", uintptr(h)))
 	session.frames(s, 2)
 	testing.expect(t, app.sidebar.rows.data[1].pinned)
@@ -37,6 +38,7 @@ sidebar_filter_keeps_shell_input_separate :: proc(t: ^testing.T) {
 	session.drag(s, from, to)
 	session.frames(s, 2)
 	testing.expect(t, app.sidebar.rows.data[2].pinned, "dropping into the pinned group adopts its pin")
+	session.move(s, session.center(session.wait_box(s, fmt.temp("host_{:x}", uintptr(h)))))
 	session.click(s, fmt.temp("host_fold_{:x}", uintptr(h)))
 	session.frames(s, 2)
 	testing.expect_value(t, app.sidebar.rows.count, 1)
@@ -67,20 +69,63 @@ sidebar_restores_order_and_folds :: proc(t: ^testing.T) {
 		if i == 0 {
 			sidebar_set(app, "width", "19.5")
 			sidebar_set(app, "pin:6:remote:session:b", "1")
-			sidebar_set(app, "fold:6:remote:session:b", "1")
+			sidebar_set(app, "open:6:remote:session:b", "1")
 			sidebar_move_host(app, &b, &a, false)
 			continue
 		}
 		testing.expect_value(t, app.sidebar_width_em, f32(19.5))
-		testing.expect_value(t, side.rows.count, 4)
+		testing.expect_value(t, side.rows.count, 5)
 		testing.expect(t, side.rows.data[0].host == &b)
-		testing.expect(t, side.rows.data[1].pinned && side.rows.data[1].folded)
+		testing.expect(t, side.rows.data[1].pinned && !side.rows.data[1].folded)
 		ui.line_edit_set(&side.filter, "PROJECT")
 		side.dirty = true
 		sidebar_project(side, hosts)
 		testing.expect_value(t, side.rows.count, 3)
 		testing.expect(t, side.rows.data[2].tab == &m.sessions[1].tabs[0])
 	}
+}
+
+@(test)
+sidebar_reveals_matching_terminals_only :: proc(t: ^testing.T) {
+	s, app := start_ui(t)
+	h := app.hosts.local
+	model := Model{sessions = []Session_M{{id = 1, rex_id = "a", name = "work", tabs = []Tab_M{
+		{id = 2, title = "build"}, {id = 3, title = "notes"},
+	}}}}
+	h.model = &model
+	defer { h.model = nil }
+	session.move(s, {600, 300})
+	session.frames(s, 2)
+	side := &app.sidebar
+	if !testing.expect_value(t, side.rows.count, 2) { return }
+	testing.expect_value(t, side.rows.data[1].terminals, 2)
+	testing.expect(t, session.find(s, fmt.temp("sess_count_{:x}_1", uintptr(h))) != nil)
+	testing.expect(t, session.find(s, fmt.temp("sess_add_{:x}_1", uintptr(h))) == nil)
+	session.click(s, "sidebar_filter")
+	session.type_text(s, "work")
+	session.frames(s, 2)
+	testing.expect_value(t, side.rows.count, 2)
+	session.key(s, .Escape)
+	session.click(s, "sidebar_filter")
+	session.type_text(s, "NOTES")
+	session.frames(s, 2)
+	if !testing.expect_value(t, side.rows.count, 3) { return }
+	testing.expect(t, side.rows.data[2].tab == &model.sessions[0].tabs[1])
+	testing.expect_value(t, side.rows.data[1].terminals, 2)
+	arrow := fmt.temp("sess_chev_{:x}_1", uintptr(h))
+	session.click(s, arrow)
+	session.frames(s, 2)
+	testing.expect_value(t, ui.line_edit_string(&side.filter), "")
+	testing.expect_value(t, side.rows.count, 2)
+	session.click(s, arrow)
+	session.frames(s, 2)
+	testing.expect_value(t, side.rows.count, 4)
+	sidebar_expand_all(app, false)
+	session.frames(s, 2)
+	testing.expect_value(t, side.rows.count, 2)
+	sidebar_expand_all(app, true)
+	session.frames(s, 2)
+	testing.expect_value(t, side.rows.count, 4)
 }
 
 @(test)

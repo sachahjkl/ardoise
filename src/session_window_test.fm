@@ -1,0 +1,130 @@
+#module ardoise
+
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
+#import "trame:platform"
+session :: #import "trame:testkit/session"
+termview :: #import "termview"
+
+wait_sidebar_window :: proc(s: ^session.Session, app: ^App) -> ^session.Session {
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil && app.tab_windows.data[0].win.active
+	}, "sidebar item detached")
+	if app.tab_windows.count != 1 { return nil }
+	return session.view_window(s, &app.views, TAB_VIEW, tab_instance(app.tab_windows.data[0].address))
+}
+
+@(test)
+sidebar_session_keeps_tabs_and_splits :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "first shell")
+	id, first := app.session, shown_tab(app).id
+	first_pane := focused_pane(app)
+	session.key(s, .T, {.Ctrl, .Alt})
+	session.wait_until(s, first, proc(s: ^session.Session, first: u32) -> bool {
+		app := (^App)(s.user)
+		return shown_tab(app) != nil && shown_tab(app).id != first && shell_ready(s, app)
+	}, "second shell")
+	second, before := shown_tab(app).id, focused_pane(app)
+	session.key(s, .D, {.Ctrl, .Shift})
+	session.wait_until(s, before, proc(s: ^session.Session, before: ^Pane_View) -> bool {
+		app := (^App)(s.user)
+		return focused_pane(app) != before && shell_ready(s, app) && len(shown_tab(app).panes) == 2
+	}, "split shell")
+	pane := focused_pane(app)
+	name := fmt.temp("sess_{:x}_{}", uintptr(app.host), id)
+	row := session.wait_box(s, name)
+	session.press(s, session.center(row))
+	session.move(s, {1100, 340})
+	testing.expect(t, row.transparency > 0 && row.transparency < 1)
+	session.release(s, {1100, 340})
+	other := wait_sidebar_window(s, app)
+	if !testing.expect(t, other != nil) { return }
+	testing.expect(t, shown_session(app) == nil && session.find(s, name) == nil)
+	session.click(other, fmt.temp("session_tab_{}", first))
+	session.frame(other)
+	testing.expect(t, session.get(other, "session_tabs_0").first.ink == color_of(app.colors.foreground))
+	testing.expect_value(t, session.get(other, "session_tabs_0").rect.min.x, session.get(other, "view_header").rect.min.x)
+	session.type_text(other, "echo de''tached")
+	session.key(other, .Return)
+	session.wait_until(s, first_pane, proc(_: ^session.Session, pv: ^Pane_View) -> bool {
+		return strings.contains(termview.screen_text(&pv.screen, context.temp_allocator), "detached")
+	}, "the first shell receives input")
+	session.click(other, fmt.temp("session_tab_{}", second))
+	session.drag(other, session.center(session.wait_box(other, "session_tabs_1")), {1150, 380})
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return app.tab_windows.count == 2 && app.tab_windows.data[1].win != nil && app.tab_windows.data[1].win.active
+	}, "split tab detaches from its session window")
+	if !testing.expect_value(t, app.tab_windows.count, 2) { return }
+	child := session.view_window(s, &app.views, TAB_VIEW, tab_instance(app.tab_windows.data[1].address))
+	if !testing.expect(t, child != nil) { return }
+	dest := session.center(session.wait_box(other, "session_tabs_0"))
+	delta := platform.client_origin(other.win) - platform.client_origin(child.win)
+	dest += {f32(delta.x) + 10, f32(delta.y)}
+	session.drag(child, session.center(session.wait_box(child, fmt.temp("tab{}", second))), dest)
+	session.wait_until(s, second, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return app.tab_windows.count == 1 && app.tab_windows.data[0].selected == id
+	}, "split tab returns to its session window")
+	session.system_close(other)
+	session.wait_until(s, pane, proc(s: ^session.Session, pane: ^Pane_View) -> bool {
+		app := (^App)(s.user)
+		return app.tab_windows.count == 0 && focused_pane(app) == pane
+	}, "the split returns with focus")
+	testing.expect(t, pane_view_of(app, before.id) == before && pane_view_of(app, first_pane.id) == first_pane)
+	testing.expect(t, session.wait_box(s, name) != nil)
+}
+
+@(test)
+sidebar_session_returns_to_pin_group :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "first shell")
+	target := app.session
+	session.move(s, session.center(session.wait_box(s, fmt.temp("sess_{:x}_{}", uintptr(app.host), target))))
+	session.click(s, fmt.temp("sess_pin_{:x}_{}", uintptr(app.host), target))
+	session_new(app, "source")
+	session.wait_until(s, target, proc(s: ^session.Session, target: u32) -> bool {
+		app := (^App)(s.user)
+		return app.session != target && shell_ready(s, app)
+	}, "second session")
+	id := app.session
+	session.drag(s, session.center(session.wait_box(s, fmt.temp("sess_{:x}_{}", uintptr(app.host), id))), {1100, 340})
+	other := wait_sidebar_window(s, app)
+	if !testing.expect(t, other != nil) { return }
+	dest := session.wait_box(s, fmt.temp("sess_{:x}_{}", uintptr(app.host), target))
+	delta := platform.client_origin(s.win) - platform.client_origin(other.win)
+	point := session.center(dest) + [2]f32{f32(delta.x), f32(delta.y) - 5}
+	session.press(other, session.center(session.wait_box(other, fmt.temp("session_window_{}", id))))
+	session.move(other, point)
+	session.frame(s)
+	testing.expect(t, session.find(s, "drop_mark") != nil)
+	session.release(other, point)
+	session.wait_until(s, id, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return app.tab_windows.count == 0 && app.model.sessions[0].id == id && app.sidebar.rows.count > 1 &&
+			app.sidebar.rows.data[1].pinned && app.sidebar.rows.data[1].session.id == id
+	}, "Rex order and local pin agree")
+}
+
+@(test)
+sidebar_tab_returns_on_close :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "first shell")
+	pane := focused_pane(app)
+	name := fmt.temp("stab_{:x}_{}_{}", uintptr(app.host), app.session, shown_tab(app).id)
+	session.click(s, fmt.temp("sess_chev_{:x}_{}", uintptr(app.host), app.session))
+	session.drag(s, session.center(session.wait_box(s, name)), {1100, 340})
+	other := wait_sidebar_window(s, app)
+	if !testing.expect(t, other != nil) { return }
+	testing.expect(t, shown_tab(app) == nil && session.find(s, name) == nil)
+	session.system_close(other)
+	session.wait_until(s, pane, proc(s: ^session.Session, pane: ^Pane_View) -> bool {
+		app := (^App)(s.user)
+		return app.tab_windows.count == 0 && focused_pane(app) == pane
+	}, "the same terminal returns")
+	testing.expect(t, session.wait_box(s, name) != nil)
+}

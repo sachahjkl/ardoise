@@ -10,8 +10,9 @@ Every terminal session you have, on this computer and on the others, in one wind
 - **Sessions, tabs and panes.** A session holds tabs, each split into panes. Ctrl+K opens the command palette;
   Ctrl+Shift+K switches sessions. Ardoise remembers each pane's text zoom when you reopen the window.
   Ctrl+0 or the title bar zoom pill resets the focused pane's zoom.
-- **Separate windows.** Drag a tab out of the title bar. To place it back, drag its label between the other tabs.
-  Closing the separate window returns the tab to its original position.
+- **Separate windows.** Drag a session or tab out of the sidebar, or drag a tab out of the title bar.
+  Drag the label back to choose its position. Drop a session on its computer to keep its position.
+  Closing the separate window also returns the session or tab to its original position.
 - **Shells that stay.** Shells run in Rex. Close the window and open it again: each pane comes back on your last
   focused session with its screen and scroll position intact.
 - **What runs is visible.** Tabs and sidebar rows show program brand icons, build progress (OSC 9;4), agent attention
@@ -30,7 +31,9 @@ In Classeur, press F4 to open a local shell in the current folder. Press Shift+F
 If Ardoise shows a remote computer, the new tab still opens on this computer.
 From a launcher, use `ardoise --working-directory <folder>` to specify a folder even when starting from home.
 
-Filter the sidebar by computer, session, tab or folder. Pin a session to keep it above the other sessions on its computer.
+Select a session by name. Its number counts terminals in this window. Use the arrow to show its tabs.
+Search by computer, session, tab or folder. A tab match reveals the tab even in a closed group.
+Hover over a session or focus it to add a terminal or pin the session above the others on its computer.
 Drag computers or sessions to reorder them. Right-click a computer to choose its color. The sidebar menu can hide
 disconnected computers. Hover over a tab to see its folder and recent output.
 

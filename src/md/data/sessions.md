@@ -19,7 +19,9 @@ reference terminal fed by it.
   The selected title and shell icon use the terminal foreground, independent of window focus.
   Keep brand colours in the icon. Neither selection nor insertion adds a stripe to the tab.
 - **A native window is a place to draw one tab.** Keep its host, session and tab IDs across model changes.
-  Exactly one window draws each pane and sends its size. Keep the same stream and terminal view even when
+  A detached session owns its entire strip and draws its selected tab. Only one window sends each pane's size.
+  Keep the session grip and terminal tabs in one caption. The selected tab uses the same terminal colours as the main window.
+  Keep the same stream and terminal view even when
   the main window switches sessions. Closing the extra window returns the tab to its place in Rex.
   A drop in the main strip selects a gap among visible tabs. Resolve that gap to a Rex neighbour before
   moving the tab. A drop on another session still transfers the tab through Rex.
@@ -28,7 +30,7 @@ reference terminal fed by it.
   for the next hit test makes a stationary pointer change its own destination.
 - **Move the running terminal, not a copy.** Rex changes window order, transfers windows between sessions on one
   server and moves blocks beside an anchor. A drag retains IDs, never pointers into a replaceable model. Alt-drag
-  leaves normal terminal selection and mouse reporting alone. Only a tab from the title bar can open a window.
+  leaves normal terminal selection and mouse reporting alone. Sidebar rows and title tabs can open windows.
   A transfer preserves block IDs but ends the old session's data stream. Reattach through the new session and
   route subsequent input through that session, even if the user typed in the old one.
   The shell can replace a command title with a short prompt during pointer movement.

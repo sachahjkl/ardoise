@@ -2,6 +2,7 @@
 
 fmt :: #import "std:format"
 i18n :: #import "trame:i18n"
+#import "trame:platform"
 
 // A model refresh replaces every pointer, even for panes that did not move.
 Pane_Address :: struct { host, session, block: u32 }
@@ -27,10 +28,17 @@ show_block :: proc(app: ^App, h: ^Host, s: ^Session_M, id: u32) -> bool {
 		if tab_pane(&t, id) == nil { continue }
 		app.focus_asked = 0
 		app.settings_open = false
-		if app.host != h || app.session != s.id { host_show(app, h, s.id) }
-		if app.focus != id { app.pane_zoomed = 0 }
-		s.active, t.active = t.id, id
-		app.focus, app.focus_built = id, 0
+		if w := window_owner(app, h, s.id, t.id); w != nil {
+			if w.focus != id { w.zoomed = 0 }
+			w.selected, w.focus, w.built = t.id, id, 0
+			if w.win != nil { platform.raise_window(w.win) }
+		} else {
+			if app.host != h || app.session != s.id { host_show(app, h, s.id) }
+			if app.focus != id { app.pane_zoomed = 0 }
+			s.active = t.id
+			app.focus, app.focus_built = id, 0
+		}
+		t.active = id
 		conn_call(h.conn, "session.focus_block", fmt.temp(
 			`{{"session_id":{},"block_id":{}}}`, json_quoted(s.rex_id), json_quoted(tab_pane(&t, id).rex_id)), refused_reply, app)
 		host_settle(app)

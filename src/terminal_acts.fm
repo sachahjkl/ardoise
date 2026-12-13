@@ -370,7 +370,7 @@ paste_ask :: proc(app: ^App) {
 	app.clip_pane = pv.id
 	app.clip_target = pv
 	win := app.main.win
-	if w := tab_window(app, app.session, app.drawing_tab); w != nil && w.win != nil { win = w.win }
+	if w := window_owner(app, app.host, app.session, app.drawing_tab); w != nil && w.win != nil { win = w.win }
 	app.clip_id = platform.clipboard_request(win, .Text)
 }
 

@@ -38,7 +38,8 @@ Sidebar_Row :: struct {
 	host: ^Host,
 	session: ^Session_M,
 	tab: ^Tab_M,
-	folded, pinned: bool,
+	folded, pinned, forced: bool,
+	terminals: int,
 }
 
 // The startup worker opens both state files. The UI reads them after the same publication.
@@ -93,7 +94,7 @@ sidebar_match :: proc(text, query: string) -> bool {
 	return query == "" || strings.contains(ui.fuzzy_text(text).low, query)
 }
 
-sidebar_project :: proc(side: ^Sidebar, hosts: []^Host) {
+sidebar_project :: proc(side: ^Sidebar, hosts: []^Host, windows: []Tab_Window = nil) {
 	// Model swaps invalidate every borrowed session and tab pointer, even for an unchanged query.
 	changed := side.dirty || side.hosts.count != len(hosts)
 	for h, i in hosts {
@@ -127,17 +128,18 @@ sidebar_project :: proc(side: ^Sidebar, hosts: []^Host) {
 		if !fold && h.model != nil {
 			for pinned in ([]bool{true, false}) {
 				for &s in h.model.sessions {
+					if window_for(windows, h, s.id, 0) != nil { continue }
 					key := sidebar_key(h, &s)
 					if (sidebar_value(side, fmt.temp("pin:{}", key)) == "1") != pinned { continue }
 					show := all || sidebar_match(s.name, query) || sidebar_match(s.dir, query)
 					at := side.rows.count
-					closed := query == "" && sidebar_value(side, fmt.temp("fold:{}", key)) == "1"
-					collections.append(&side.rows, Sidebar_Row{host = h, session = &s, folded = closed, pinned = pinned})
-					if !closed {
-						for &t in s.tabs {
-							if show || sidebar_match(tab_label(&t), query) || sidebar_match(sidebar_dir(&t), query) {
-								collections.append(&side.rows, Sidebar_Row{host = h, session = &s, tab = &t})
-							}
+					closed := show && sidebar_value(side, fmt.temp("open:{}", key)) != "1"
+					collections.append(&side.rows, Sidebar_Row{host = h, session = &s, folded = closed, pinned = pinned, forced = !show})
+					for &t in s.tabs {
+						if window_for(windows, h, s.id, t.id) != nil { continue }
+						side.rows.data[at].terminals += 1
+						if !closed && (show || sidebar_match(tab_label(&t), query) || sidebar_match(sidebar_dir(&t), query)) {
+							collections.append(&side.rows, Sidebar_Row{host = h, session = &s, tab = &t})
 						}
 					}
 					if !show && side.rows.count == at + 1 { side.rows.count = at }
@@ -146,6 +148,20 @@ sidebar_project :: proc(side: ^Sidebar, hosts: []^Host) {
 		}
 		if !all && side.rows.count == start + 1 { side.rows.count = start }
 	}
+}
+
+sidebar_expand_all :: proc(app: ^App, expand: bool) {
+	side := &app.sidebar
+	for h in hosts_shown(app.hosts) {
+		if h.model == nil { continue }
+		if expand { store.remove(&side.file, fmt.temp("fold:{}", sidebar_key(h))) }
+		for &s in h.model.sessions {
+			key := fmt.temp("open:{}", sidebar_key(h, &s))
+			if expand { store.set(&side.file, key, "1") } else { store.remove(&side.file, key) }
+		}
+	}
+	side.dirty = true
+	host_settle(app)
 }
 
 sidebar_filter_focused :: proc(app: ^App) -> bool {

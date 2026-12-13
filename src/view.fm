@@ -61,11 +61,43 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	tab_windows_follow(app)
 	remember_pane(app)
 	full := platform.is_fullscreen(app.main.win)
+	// Auto-collapse the sidebar when the window narrows below 44 em, and auto-expand it back above 48 em.
+	win_w := size.x
+	if win_w > 1 {
+		if app.settings.sidebar && !app.sidebar_auto_hidden && win_w < em * 44 {
+			app.sidebar_auto_hidden = true
+		} else if app.sidebar_auto_hidden && win_w >= em * 48 {
+			app.sidebar_auto_hidden = false
+		}
+	}
+	side_width := f32(0)
+	if app.zooms_ready && app.settings.sidebar && !app.sidebar_auto_hidden && !app.settings_open {
+		sidebar_load(app)
+		w := app.sidebar_width_em > 0 ? clamp(app.sidebar_width_em, SIDEBAR_MIN_EM, SIDEBAR_MAX_EM) : SIDEBAR_EM
+		side_width = math.round(em * w)
+	}
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 	page := ui.build_box({.Draw_Background}, "###page")
 	if ui.parent(page) {
+		reset_list := false
 		if !full {
-			build_title(app, em)
+			top: ^ui.Box
+			if ui.tags("bar") {
+				ui.next({width = ui.fill(), height = ui.px(math.round(em * TAB_BAR_EM)), axis = .X, cross = .Center})
+				top = ui.build_box({.Draw_Background}, "###window_top")
+			}
+			if ui.parent(top) {
+				if side_width > 0 {
+					width := side_width + SIDEBAR_HANDLE_PX - max(1, math.round(ui.scale()))
+					ui.next({width = ui.px(width), height = ui.pct(1), axis = .X, cross = .Center})
+					if ui.parent(ui.build_box({}, "###sidebar_top")) {
+						ui.space(ui.SPACE_2)
+						reset_list = sidebar_header(app, em)
+						ui.space(ui.SPACE_2)
+					}
+				}
+				build_title(app, em, side_width)
+			}
 			crash_bar.bar(&app.crash_bar, {name = APP_TITLE, version = APP_VERSION, repository = "sachahjkl/ardoise"})
 		}
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
@@ -81,7 +113,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 				search_build(app)
 				ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 				if ui.column() {
-					if app.settings_open { settings_build(app) } else { build_main(app, em) }
+					if app.settings_open { settings_build(app) } else { build_main(app, em, side_width, full, reset_list) }
 				}
 				menus_build(app, em)
 				drag_follow(app)
@@ -178,28 +210,12 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 }
 
 @(private = "file")
-build_title :: proc(app: ^App, em: f32) {
+build_title :: proc(app: ^App, em, side_width: f32) {
 	ui.next({width = ui.fill(), height = ui.px(math.round(em * TAB_BAR_EM))})
 	if ui.title_bar("###titlebar") {
 		caption := ui.parent_box()
 		if caption.custom == nil { caption.custom, caption.custom_user = ui.tab_line_draw, ui.tab_strip_look({}) }
-		ui.space(ui.SPACE_2)
-		if !app.settings_open {
-			tool(app, .Sidebar, em)
-			ui.space(ui.CONTROL_GAP)
-		}
 		s := shown_session(app)
-		// the session: left click switches sessions, right click renames/creates/ends sessions
-		// (with the sidebar, the session shown is its selected row: the title bar does not say it again)
-		sidebar_shown := app.settings.sidebar && !app.sidebar_auto_hidden
-		if !sidebar_shown || app.settings_open {
-			name := s != nil ? fmt.temp("{} ▾", s.name) : APP_TITLE
-			ui.next({width = ui.text_size(), height = ui.px(em * TOOL_EM), radius = em * 0.4})
-			sig_sess := ui.button("###session", text = name, icon = lucide.LAYERS_2, o = {tip = ui.command_tip(ACTIONS[.Sessions]), icon_font = ui.lucide_icons()})
-			if sig_sess.clicked { action_run(app, .Sessions) }
-			if sig_sess.right_clicked { ui.menu_open(SESSION_MENU, ui.mouse_pos()) }
-			ui.space(ui.CONTROL_GAP)
-		}
 		tabs: []^Tab_M
 		boxes: []^ui.Box
 		bar: ui.Rect
@@ -260,6 +276,14 @@ build_title :: proc(app: ^App, em: f32) {
 		if add != nil && app.tab_out.phase == .Lifted && len(s.tabs) > 0 {
 			tab_return_preview(app, tabs, boxes, bar, add, room)
 		}
+		if side_width == 0 {
+			name := s != nil ? fmt.temp("{} ▾", s.name) : APP_TITLE
+			ui.next({width = ui.text_size(), height = ui.px(em * TOOL_EM), radius = em * 0.4})
+			sig_sess := ui.button("###session", text = name, icon = lucide.LAYERS_2, o = {tip = ui.command_tip(ACTIONS[.Sessions]), icon_font = ui.lucide_icons()})
+			if sig_sess.clicked { action_run(app, .Sessions) }
+			if sig_sess.right_clicked { ui.menu_open(SESSION_MENU, ui.mouse_pos()) }
+			ui.space(ui.CONTROL_GAP)
+		}
 		if app.settings_open {
 			ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM), radius = em * 0.4})
 			if ui.button("back", icon = lucide.ARROW_LEFT, o = {tip = ui.key_tip(i18n.tr("Back to the shells"), {.Escape, {}}), icon_font = ui.lucide_icons()}).clicked { app.settings_open = false }
@@ -285,6 +309,8 @@ build_title :: proc(app: ^App, em: f32) {
 					ui.space(ui.CONTROL_GAP)
 				}
 			}
+			tool(app, .Sidebar, em)
+			ui.space(ui.CONTROL_GAP)
 			tool(app, .Split_Right, em)
 			tool(app, .Split_Down, em)
 			ui.space(ui.CONTROL_GAP)
@@ -336,20 +362,11 @@ program_icon :: proc(program: string) -> string {
 // The body: the sidebar of hosts, then the tab's panes
 
 @(private = "file")
-build_main :: proc(app: ^App, em: f32) {
-	// Auto-collapse the sidebar when the window narrows below 44 em, and auto-expand it back above 48 em.
-	win_w := app.main.state.root.rect.max.x - app.main.state.root.rect.min.x
-	if win_w > 1 {
-		if app.settings.sidebar && !app.sidebar_auto_hidden && win_w < em * 44 {
-			app.sidebar_auto_hidden = true
-		} else if app.sidebar_auto_hidden && win_w >= em * 48 {
-			app.sidebar_auto_hidden = false
-		}
-	}
-	if !app.settings.sidebar || app.sidebar_auto_hidden { build_body(app, em); return }
+build_main :: proc(app: ^App, em, side_width: f32, full, reset_list: bool) {
+	if side_width == 0 { build_body(app, em); return }
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
 	if ui.row() {
-		sidebar_build(app, em)
+		sidebar_build(app, em, side_width, full, reset_list)
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		if ui.column() { build_body(app, em) }
 	}

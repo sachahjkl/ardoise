@@ -1,0 +1,188 @@
+#module ardoise
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "trame:platform"
+#import "trame:ui"
+
+// Tab zero denotes the session itself. Its selected tab can change without replacing the view.
+window_for :: proc(windows: []Tab_Window, h: ^Host, session, tab: u32) -> ^Tab_Window {
+	if len(windows) == 0 || h == nil { return nil }
+	a := Tab_Address{rex_id_u32(h.id), session, tab}
+	for &w in windows { if w.address == a { return &w } }
+	return nil
+}
+
+HOST_RETURN :: u64(1)
+
+window_open :: proc(app: ^App, h: ^Host, w: Tab_Window) {
+	collections.append(&app.tab_windows, w)
+	app.sidebar.dirty = true
+	key := tab_instance(w.address)
+	ui.view_open(&app.views, TAB_VIEW, app, key, &app.main.state)
+	ui.view_present(&app.views, TAB_VIEW, .External, instance = key)
+	if h == app.host { model_reconcile(app) } else { window_panes(app, h, h.conn, h.model, nil) }
+}
+
+window_owner :: proc(app: ^App, h: ^Host, session, tab: u32) -> ^Tab_Window {
+	windows := collections.to_slice(&app.tab_windows)
+	if w := window_for(windows, h, session, tab); w != nil { return w }
+	return window_for(windows, h, session, 0)
+}
+
+sidebar_window_drag :: proc(app: ^App, item: Sidebar_Item, sig: ui.Signal) {
+	m := &app.tab_out
+	h := rex_id_u32(item.host.id)
+	bar := (u64(item.session) << 32) | u64(item.tab)
+	if item.session == 0 { bar = HOST_RETURN }
+	if sig.pointer_pressed && item.session != 0 && m.phase == .Idle && app.pane_drag.from.block == 0 {
+		app.tab_source = {h, item.session, item.tab}
+		ui.tab_out_signal(m, app.main.win, bar, 0, u64(item.tab), sig)
+	}
+	a := app.tab_source
+	if a.session == 0 || a.host != h { return }
+	if a.tab != 0 && item.session == 0 { return }
+	r := sig.box.rect
+	ui.tab_out_bar(m, app.main.win, bar, r, []f32{r.min.y, r.max.y}, true)
+	if ui.tab_out_lifted(m, app.main.win, bar, 0) && (!m.picture_asked || m.started) {
+		sig.box.transparency = 0.65
+	}
+	if m.phase != .Lifted || m.place.window != app.main.win || m.place.bar != bar { return }
+	if a.session == item.session && a.tab == item.tab && m.from.window == app.main.win { return }
+	if item.session != 0 && (a.tab == 0 || a.session == item.session && item.tab != 0) {
+		if m.place.gap > 0 || a.tab == 0 && item.tab != 0 { r.min.y = r.max.y - 3 } else { r.max.y = r.min.y + 3 }
+	}
+	drop_mark(r)
+}
+
+session_window_end :: proc(app: ^App, h: ^Host, s: ^Session_M, e: ui.Tab_Out_End) {
+	switch e.kind {
+	case .Cancelled, .Taken: return
+	case .New_Window:
+		if e.from.window != app.main.win {
+			if at, ok := e.at.?; ok { platform.move_window(e.from.window, at.x, at.y) }
+			return
+		}
+		w := Tab_Window{address = app.tab_source, at = e.at, selected = s.active}
+		if app.host == h && app.session == s.id {
+			w.focus, w.zoomed = app.focus, app.pane_zoomed
+			app.pane_zoomed = 0
+		}
+		if len(s.tabs) == 0 { conn_attach_session(h.conn, s.rex_id) }
+		window_open(app, h, w)
+	case .Moved:
+		if e.to.window != app.main.win || e.to.bar == TITLE_BAR { return }
+		if e.to.bar != HOST_RETURN {
+			target := u32(e.to.bar >> 32)
+			if model_session(h.model, target) == nil { return }
+			sidebar_move_session(app, h, s.id, target, e.to.gap > 0 || u32(e.to.bar) != 0)
+		}
+		for w, i in collections.to_slice(&app.tab_windows) {
+			if w.address == app.tab_source {
+				session_window_follow(app, i, h, s, false)
+				platform.raise_window(app.main.win)
+				return
+			}
+		}
+	}
+}
+
+session_window_follow :: proc(app: ^App, i: int, h: ^Host, s: ^Session_M, open: bool) {
+	w := &app.tab_windows.data[i]
+	if s == nil || !open {
+		selected, focus, zoomed := w.selected, w.focus, w.zoomed
+		tab_forget(app, i)
+		if s == nil { return }
+		if t := session_tab(s, selected); t != nil {
+			s.active = selected
+			if tab_pane(t, focus) != nil { t.active = focus }
+		}
+		host_show(app, h, s.id)
+		app.pane_zoomed = zoomed
+		return
+	}
+	windows := collections.to_slice(&app.tab_windows)
+	t := session_tab(s, w.selected)
+	if t == nil || window_for(windows, h, s.id, w.selected) != nil {
+		t = nil
+		for &candidate in s.tabs {
+			if window_for(windows, h, s.id, candidate.id) != nil { continue }
+			if t == nil || candidate.id == s.active { t = &candidate }
+		}
+		w.selected, w.zoomed = t != nil ? t.id : 0, 0
+		w.focus, w.built = 0, 0
+	}
+	if t != nil && tab_pane(t, w.focus) == nil { w.focus, w.built = t.active, 0 }
+}
+
+session_window_build :: proc(app: ^App, w: ^Tab_Window, v: ^ui.View) {
+	s := shown_session(app)
+	if s == nil { return }
+	w.win = ui.current_state().window
+	ui.view_title(v, s.name)
+	extras_build(app)
+	if ui.view_header_tools(v) {
+		if ui.tabs_over(.Folder, {ground = color_of(app.colors.background), flush = true}) {
+			session_window_tabs(app, w, s)
+		}
+		ui.spacer(ui.fill())
+		label := ui.button(fmt.temp("###session_window_{}", s.id), text = s.name, o = {face = .Ghost})
+		m := &app.tab_out
+		if label.pointer_pressed && m.phase == .Idle { app.tab_source = w.address }
+		ui.tab_out_signal(m, w.win, HOST_RETURN, 0, 0, label)
+		r := label.box.rect
+		ui.tab_out_bar(m, w.win, HOST_RETURN, r, []f32{r.min.x, r.max.x})
+		if ui.tab_out_lifted(m, w.win, HOST_RETURN, 0) && (!m.picture_asked || m.started) {
+			label.box.transparency = 0.65
+		}
+	}
+	if t := session_tab(s, w.selected); t != nil { window_terminal(app, t) }
+}
+
+session_window_tabs :: proc(app: ^App, w: ^Tab_Window, s: ^Session_M) {
+	tabs := main_tabs(app, s)
+	if len(tabs) == 0 {
+		ui.next({width = ui.px(8 * ui.font_size()), height = ui.pct(1)})
+		r := ui.build_box({.Draw_Border}, "###session_return").rect
+		ui.tab_out_bar(&app.tab_out, w.win, TITLE_BAR, r, []f32{r.min.x})
+		if app.tab_out.place.window == w.win && app.tab_out.place.bar == TITLE_BAR { drop_mark(r) }
+		return
+	}
+	labels, _ := memory.make_slice(string, len(tabs), context.temp_allocator)
+	edges, _ := memory.make_slice(f32, len(tabs)+1, context.temp_allocator)
+	selected := 0
+	for t, i in tabs {
+		labels[i] = fmt.temp("{}###session_tab_{}", tab_label(t), t.id)
+		if t.id == w.selected { selected = i }
+	}
+	Strip :: struct { app: ^App, w: ^Tab_Window, s: ^Session_M, tabs: []^Tab_M, edges: []f32, rect: ui.Rect }
+	strip := Strip{app = app, w = w, s = s, tabs = tabs, edges = edges}
+	ui.next({height = ui.pct(1)})
+	res := ui.tabs_ex("###session_tabs", labels, nil, &selected, {style = .Folder, framed = true, user = &strip,
+		content = proc(user: rawptr, it: ui.Tab_Content) {
+			c := (^Strip)(user)
+			r := it.box.rect
+			if it.index == 0 { c.rect = r }
+			c.rect.max.x = r.max.x
+			c.edges[it.index], c.edges[it.index+1] = r.min.x, r.max.x
+			tab_signal(c.app, c.w.win, c.app.host, c.s, c.tabs[it.index], it.index, it.box)
+			tab_source_fade(&c.app.tab_out, c.w.win, it.index, it.box)
+			title_tab_content(c.app, c.tabs[it.index], it.on, it.label)
+		}})
+	m := &app.tab_out
+	ui.tab_out_bar(m, w.win, TITLE_BAR, strip.rect, edges)
+	if m.phase == .Lifted && m.place.window == w.win && m.place.bar == TITLE_BAR && app.tab_source.tab != 0 {
+		r := strip.rect
+		r.min.x = edges[clamp(m.place.gap, 0, len(tabs))]
+		r.max.x = r.min.x + 3
+		drop_mark(r)
+	}
+	if res.changed {
+		t := tabs[selected]
+		w.selected, app.drawing_tab = t.id, t.id
+		app.focus, app.focus_built, app.pane_zoomed = t.active, 0, 0
+		conn_call(app.conn, "session.focus_window", fmt.temp(
+			`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
+	}
+}

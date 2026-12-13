@@ -11,6 +11,28 @@ session :: #import "trame:testkit/session"
 termview :: #import "termview"
 
 @(test)
+first_tab_follows_the_terminal_edge :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "first shell")
+	for width in ([2]f32{13, 19.5}) {
+		app.sidebar_width_em = width
+		session.frames(s, 2)
+		edge := session.get(s, "sidebar_rule_line").rect.min.x
+		testing.expect_value(t, session.get(s, "tabs_0").rect.min.x, edge)
+		search := session.get(s, "sidebar_filter").rect
+		ground := session.get(s, "session_sidebar").target_bg
+		testing.expect(t, session.get(s, "window_top").target_bg == ground && session.get(s, "sidebar_rule").target_bg == ground)
+		strip := session.get(s, "titlebar").rect
+		testing.expect(t, search.max.x <= edge && search.min.y >= strip.min.y && search.max.y <= strip.max.y)
+	}
+	session.key(s, .B, {.Ctrl, .Shift})
+	session.frames(s, 2)
+	testing.expect(t, session.find(s, "sidebar_rule") == nil)
+	testing.expect_value(t, session.get(s, "tabs_0").rect.min.x, session.get(s, "page").rect.min.x)
+}
+
+@(test)
 cancel_then_detach_only_tab_and_close_window :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
 	if !ok { return }

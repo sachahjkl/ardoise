@@ -957,6 +957,7 @@ host_take :: proc(app: ^App, h: ^Host) {
 		h.model_serial = h.model.serial
 		sync.mutex_unlock(&c.lock)
 		model_free(old)
+		if h != app.host && app.tab_windows.count > 0 { window_panes(app, h, c, h.model, nil) }
 		sync.mutex_lock(&c.lock)
 	}
 	if h == app.host && h.model_serial != app.model_serial {
@@ -990,6 +991,7 @@ model_reconcile :: proc(app: ^App) {
 	m := app.model
 	if m == nil || app.conn == nil { return }
 	s := model_session(m, app.session)
+	if s != nil && tab_window(app, s.id, 0) != nil { s = nil }
 	if s == nil {
 		// If restoring a saved session on this host, select it directly on the first model frame without flashing sessions[0].
 		if app.restore_pending {
@@ -997,7 +999,7 @@ model_reconcile :: proc(app: ^App) {
 				(app.host != nil && app.hosts != nil && app.host != app.hosts.local && ascii.equal_fold(app.host.label, app.restore_host))
 			if host_matches {
 				for &cand in m.sessions {
-					if cand.rex_id == app.restore_session {
+					if cand.rex_id == app.restore_session && tab_window(app, cand.id, 0) == nil {
 						s = &cand
 						app.restore_pending = false
 						break
@@ -1008,10 +1010,11 @@ model_reconcile :: proc(app: ^App) {
 		if s == nil {
 			// Prefer a session that already has tabs loaded (the bootstrapped/attached one), else the first session.
 			for &cand in m.sessions {
+				if tab_window(app, cand.id, 0) != nil { continue }
+				if s == nil { s = &cand }
 				if len(cand.tabs) > 0 { s = &cand; break }
 			}
 		}
-		if s == nil && len(m.sessions) > 0 { s = &m.sessions[0] }
 		app.session = s != nil ? s.id : 0
 		app.focus = 0
 	}
@@ -1028,39 +1031,7 @@ model_reconcile :: proc(app: ^App) {
 	if s == nil || len(s.tabs) == 0 {
 		app.focus, app.focus_built = 0, 0
 	}
-	if s != nil {
-		live := collections.map_make(u32, bool, 16, context.temp_allocator)
-		// A detached tab stays subscribed when the main window changes sessions.
-		tabs := collections.array_make(^Tab_M, len(s.tabs) + app.tab_windows.count, context.temp_allocator)
-		for &tab in s.tabs { collections.append(&tabs, &tab) }
-		for w in collections.to_slice(&app.tab_windows) {
-			if w.address.session == s.id || app.host == nil || w.address.host != rex_id_u32(app.host.id) { continue }
-			tab := session_tab(model_session(m, w.address.session), w.address.tab)
-			if tab != nil { collections.append(&tabs, tab) }
-		}
-		sync.mutex_lock(&app.conn.lock)
-		for tab in collections.to_slice(&tabs) {
-			for &p in tab.panes {
-				_ = collections.set(&live, p.id, true)
-				sz := Pane_Size{cols = u16(max(p.cols, 2)), rows = u16(max(p.rows, 2))}
-				pv, created := pane_view_attach(app.conn, p.id, p.rex_id, p.session_id, sz)
-				if created {
-					termview.screen_colors(&pv.screen, app.colors.background, app.colors.foreground, app.colors.cursor, &app.colors.palette)
-				}
-			}
-		}
-		stale := collections.array_make(^Pane_View, 0, context.temp_allocator)
-		for entry in app.conn.panes.entries {
-			if entry.state != .Occupied { continue }
-			if !collections.has(&live, entry.key) {
-				_ = collections.append(&stale, entry.value)
-			}
-		}
-		for pv in collections.to_slice(&stale) { pane_view_detach(app.conn, pv) }
-		sync.mutex_unlock(&app.conn.lock)
-		// (every tab's label and icon says what its panes run: each pane of the session is asked once)
-		for &tab in s.tabs { for &p in tab.panes { pane_live_probe(app.conn, p.session_id, p.rex_id) } }
-	}
+	window_panes(app, app.host, app.conn, m, s)
 	t := shown_tab(app)
 	if t != nil {
 		ids := collections.array_make(u32, 0, context.temp_allocator)
@@ -1072,4 +1043,41 @@ model_reconcile :: proc(app: ^App) {
 			app.focus_built = 0
 		}
 	}
+}
+
+// A host can own visible panes even when the main window shows another computer.
+window_panes :: proc(app: ^App, h: ^Host, c: ^Conn, m: ^Model, s: ^Session_M) {
+	if c == nil { return }
+	live := collections.map_make(u32, bool, 16, context.temp_allocator)
+	tabs := collections.array_make(^Tab_M, 8, context.temp_allocator)
+	if s != nil { for &tab in s.tabs { collections.append(&tabs, &tab) } }
+	windows := collections.to_slice(&app.tab_windows)
+	for w in windows {
+		if h == nil || w.address.host != rex_id_u32(h.id) { continue }
+		other := model_session(m, w.address.session)
+		if other == nil || other == s { continue }
+		if w.address.tab == 0 {
+			for &tab in other.tabs { collections.append(&tabs, &tab) }
+		} else if window_for(windows, h, other.id, 0) == nil {
+			if tab := session_tab(other, w.address.tab); tab != nil { collections.append(&tabs, tab) }
+		}
+	}
+	sync.mutex_lock(&c.lock)
+	for tab in collections.to_slice(&tabs) {
+		for &p in tab.panes {
+			_ = collections.set(&live, p.id, true)
+			sz := Pane_Size{cols = u16(max(p.cols, 2)), rows = u16(max(p.rows, 2))}
+			pv, created := pane_view_attach(c, p.id, p.rex_id, p.session_id, sz)
+			if created {
+				termview.screen_colors(&pv.screen, app.colors.background, app.colors.foreground, app.colors.cursor, &app.colors.palette)
+			}
+		}
+	}
+	stale := collections.array_make(^Pane_View, 0, context.temp_allocator)
+	for entry in c.panes.entries {
+		if entry.state == .Occupied && !collections.has(&live, entry.key) { collections.append(&stale, entry.value) }
+	}
+	for pv in collections.to_slice(&stale) { pane_view_detach(c, pv) }
+	sync.mutex_unlock(&c.lock)
+	for tab in collections.to_slice(&tabs) { for &p in tab.panes { pane_live_probe(c, p.session_id, p.rex_id) } }
 }

@@ -15,6 +15,7 @@ Tab_Address :: struct { host, session, tab: u32 }
 
 Tab_Window :: struct {
 	address: Tab_Address,
+	selected: u32,
 	win: ^platform.Window,
 	at: Maybe([2]int),
 	focus, built, zoomed: u32,
@@ -54,16 +55,18 @@ tab_host :: proc(app: ^App, a: Tab_Address) -> ^Host {
 
 tab_window :: proc(app: ^App, session, tab: u32) -> ^Tab_Window {
 	if app.tab_windows.count == 0 || app.host == nil { return nil }
-	a := Tab_Address{rex_id_u32(app.host.id), session, tab}
-	for &w in collections.to_slice(&app.tab_windows) { if w.address == a { return &w } }
-	return nil
+	return window_for(collections.to_slice(&app.tab_windows), app.host, session, tab)
 }
 
 main_tabs :: proc(app: ^App, s: ^Session_M) -> []^Tab_M {
+	return window_tabs(app, app.host, s)
+}
+
+window_tabs :: proc(app: ^App, h: ^Host, s: ^Session_M) -> []^Tab_M {
 	tabs, _ := memory.make_slice(^Tab_M, len(s.tabs), context.temp_allocator)
 	n := 0
 	for &t in s.tabs {
-		if tab_window(app, s.id, t.id) != nil { continue }
+		if window_for(collections.to_slice(&app.tab_windows), h, s.id, t.id) != nil { continue }
 		tabs[n] = &t
 		n += 1
 	}
@@ -83,6 +86,7 @@ main_tab_follow :: proc(app: ^App) {
 }
 
 tab_forget :: proc(app: ^App, i: int) {
+	app.sidebar.dirty = true
 	w := app.tab_windows.data[i]
 	memory.free(w.paste.text, os.heap_allocator())
 	if w.win != nil { ui.tab_out_window_gone(&app.tab_out, w.win) }
@@ -99,6 +103,10 @@ tab_windows_follow :: proc(app: ^App) {
 		s := h != nil ? model_session(h.model, a.session) : nil
 		t := session_tab(s, a.tab)
 		info, open := ui.view_info(&app.views, TAB_VIEW, tab_instance(a))
+		if a.tab == 0 {
+			session_window_follow(app, i, h, s, open && info.presentation == .External)
+			continue
+		}
 		if t == nil || !open || info.presentation != .External {
 			focus, zoomed := w.focus, w.zoomed
 			tab_forget(app, i)
@@ -106,7 +114,7 @@ tab_windows_follow :: proc(app: ^App) {
 				if tab_pane(t, focus) != nil { t.active = focus }
 				tab_select(app, a.tab)
 				app.pane_zoomed = zoomed
-			} else if h == app.host { model_reconcile(app) }
+			} else if h == app.host { model_reconcile(app) } else if h != nil { window_panes(app, h, h.conn, h.model, nil) }
 			continue
 		}
 		if tab_pane(t, w.focus) == nil { w.focus, w.built = t.active, 0 }
@@ -132,6 +140,7 @@ tab_source_fade :: proc(m: ^ui.Tab_Out, win: ^platform.Window, i: int, box: ^ui.
 
 main_tab_bar :: proc(app: ^App, rect: ui.Rect, edges: []f32) {
 	m := &app.tab_out
+	if app.tab_source.session != 0 && app.tab_source.tab == 0 { return }
 	ui.tab_out_bar(m, app.main.win, TITLE_BAR, rect, edges)
 	if m.phase != .Lifted { return }
 	a := app.tab_source
@@ -161,28 +170,34 @@ tab_ended :: proc(user: rawptr, e: ui.Tab_Out_End) {
 	h := tab_host(app, a)
 	if h == nil || a.tab != u32(e.tab) { return }
 	s := model_session(h.model, a.session)
+	if a.tab == 0 {
+		if s != nil { session_window_end(app, h, s, e) }
+		return
+	}
 	t := session_tab(s, a.tab)
 	if t == nil { return }
 	switch e.kind {
 	case .Cancelled, .Taken: return
 	case .New_Window:
-		if e.from.window != app.main.win {
+		owner := window_owner(app, h, s.id, t.id)
+		if owner != nil && owner.address.tab != 0 {
 			if at, ok := e.at.?; ok { platform.move_window(e.from.window, at.x, at.y) }
 			return
 		}
 		w := Tab_Window{address = a, at = e.at, focus = t.active}
-		if app.host == h && app.session == s.id && s.active == t.id {
+		if owner != nil && owner.selected == t.id {
+			w.focus, w.zoomed = owner.focus, owner.zoomed
+		} else if app.host == h && app.session == s.id && s.active == t.id {
 			w.focus, w.zoomed = app.focus, app.pane_zoomed
 		}
-		collections.append(&app.tab_windows, w)
-		key := tab_instance(a)
-		ui.view_open(&app.views, TAB_VIEW, app, key, &app.main.state)
-		ui.view_present(&app.views, TAB_VIEW, .External, instance = key)
-		model_reconcile(app)
+		window_open(app, h, w)
 	case .Moved:
-		if e.to.window != app.main.win { return }
+		session_owner := window_for(collections.to_slice(&app.tab_windows), h, s.id, 0)
 		dest := shown_session(app)
-		if e.to.bar != TITLE_BAR {
+		if e.to.window != app.main.win {
+			if session_owner == nil || e.to.window != session_owner.win || e.to.bar != TITLE_BAR { return }
+			dest = s
+		} else if e.to.bar != TITLE_BAR {
 			dest = model_session(h.model, u32(e.to.bar >> 32))
 		} else if h != app.host { return }
 		if dest == nil { return }
@@ -191,16 +206,22 @@ tab_ended :: proc(user: rawptr, e: ui.Tab_Out_End) {
 			return
 		}
 		if e.to.bar != TITLE_BAR {
-			if target := session_tab(s, u32(e.to.bar)); target != nil { move_tab(app, h, s, t, target, e.to.gap > 0) }
+			if target := session_tab(s, u32(e.to.bar)); target != nil && target != t { move_tab(app, h, s, t, target, e.to.gap > 0) }
 		} else {
-			tabs := main_tabs(app, s)
+			tabs := window_tabs(app, h, s)
 			gap := clamp(e.to.gap, 0, len(tabs))
 			if gap < len(tabs) {
-				move_tab(app, h, s, t, tabs[gap], false)
-			} else if gap > 0 { move_tab(app, h, s, t, tabs[gap-1], true) }
+				if tabs[gap] != t { move_tab(app, h, s, t, tabs[gap], false) }
+			} else if gap > 0 && tabs[gap-1] != t { move_tab(app, h, s, t, tabs[gap-1], true) }
 		}
 		for w, i in collections.to_slice(&app.tab_windows) {
 			if w.address != a { continue }
+			if session_owner != nil {
+				session_owner.selected, session_owner.focus, session_owner.built, session_owner.zoomed = t.id, w.focus, 0, w.zoomed
+				if session_owner.win != nil { platform.raise_window(session_owner.win) }
+				tab_forget(app, i)
+				return
+			}
 			tab_forget(app, i)
 			if app.host != h || app.session != s.id { host_show(app, h, s.id) }
 			t.active = w.focus
@@ -223,7 +244,7 @@ tab_enter :: proc(app: ^App, w: ^Tab_Window, h: ^Host) -> Tab_Selection {
 	old := Tab_Selection{app.host, app.conn, app.model, app.session, app.focus, app.focus_built, app.pane_zoomed}
 	app.host, app.conn, app.model = h, h.conn, h.model
 	app.session, app.focus, app.focus_built, app.pane_zoomed = w.address.session, w.focus, w.built, w.zoomed
-	app.drawing_tab = w.address.tab
+	app.drawing_tab = w.address.tab != 0 ? w.address.tab : w.selected
 	app.paste_preview, w.paste = w.paste, app.paste_preview
 	return old
 }
@@ -244,6 +265,10 @@ tab_window_build :: proc(v: ^ui.View, app: ^App) {
 		if h == nil { return }
 		old := tab_enter(app, &w, h)
 		defer tab_leave(app, &w, old)
+		if w.address.tab == 0 {
+			session_window_build(app, &w, v)
+			return
+		}
 		t := shown_tab(app)
 		if t == nil { return }
 		w.win = ui.current_state().window
@@ -264,10 +289,14 @@ tab_window_build :: proc(v: ^ui.View, app: ^App) {
 				tab_source_fade(&app.tab_out, w.win, 0, tab)
 			}
 		}
-		if w.zoomed != 0 && tab_pane(t, w.zoomed) != nil {
-			pane_build(app, w.zoomed)
-		} else if t.layout != nil { node_build(app, t.layout, t, "") }
-		pane_menu_build(app, ui.font_size())
+		window_terminal(app, t)
 		return
 	}
+}
+
+window_terminal :: proc(app: ^App, t: ^Tab_M) {
+	if app.pane_zoomed != 0 && tab_pane(t, app.pane_zoomed) != nil {
+		pane_build(app, app.pane_zoomed)
+	} else if t.layout != nil { node_build(app, t.layout, t, "") }
+	pane_menu_build(app, ui.font_size())
 }

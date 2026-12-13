@@ -9,6 +9,7 @@
 json :: #import "std:encoding/json"
 fmt :: #import "std:format"
 #import "std:memory"
+#import "trame:platform"
 #import "std:os"
 #import "std:slice"
 #import "std:strings"
@@ -490,6 +491,12 @@ hosts_free :: proc(hs: ^Hosts) {
 // The window shows `h`'s session `session` (0: the one it shows, else its first).
 host_show :: proc(app: ^App, h: ^Host, session: u32, user_action: bool = true) {
 	if h == nil { return }
+	if session != 0 {
+		if w := window_for(collections.to_slice(&app.tab_windows), h, session, 0); w != nil {
+			if w.win != nil { platform.raise_window(w.win) }
+			return
+		}
+	}
 	if user_action { app.restore_pending = false }
 	switched := app.host != h
 	if switched {
