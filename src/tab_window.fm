@@ -126,7 +126,7 @@ tab_signal :: proc(app: ^App, win: ^platform.Window, h: ^Host, s: ^Session_M, t:
 tab_source_fade :: proc(m: ^ui.Tab_Out, win: ^platform.Window, i: int, box: ^ui.Box) {
 	// The system takes its card from the first rendered frame after lift.
 	if ui.tab_out_lifted(m, win, TITLE_BAR, i) && (!m.picture_asked || m.started) {
-		box.transparency = 0.65
+		if body := box.first; body != nil { body.transparency = 0.5 }
 	}
 }
 
@@ -257,7 +257,7 @@ tab_window_build :: proc(v: ^ui.View, app: ^App) {
 				tab := ui.build_box({.Clickable, .Focusable}, fmt.temp("###tab{}", t.id))
 				ui.tab_face(tab, true)
 				ui.a11y_set(tab, {role = .Tab, name = label, selected = true})
-				if ui.parent(tab) { if ui.tab_body() { title_tab_content(app, t, tab, true, label) } }
+				if ui.parent(tab) { if ui.tab_body() { title_tab_content(app, t, true, label) } }
 				tab_signal(app, w.win, h, shown_session(app), t, 0, tab)
 				r := tab.rect
 				ui.tab_out_bar(&app.tab_out, w.win, TITLE_BAR, r, []f32{r.min.x, r.max.x})

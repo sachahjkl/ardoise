@@ -14,6 +14,10 @@ reference terminal fed by it.
 - **One terminal strip.** The active tab joins the terminal surface. A detached tab keeps its title,
   program icon and status dot in the same compact caption. Its title replaces the repeated window heading.
   The returning tab uses the same dimensions, so lifting the tab does not change its grip.
+  The caption owns the only baseline. The active tab interrupts it. A tinted folder shows the return position.
+  Keep the terminal background opaque even while dragging. Fade only the content of the source tab.
+  The selected title and shell icon use the terminal foreground, independent of window focus.
+  Keep brand colours in the icon. Neither selection nor insertion adds a stripe to the tab.
 - **A native window is a place to draw one tab.** Keep its host, session and tab IDs across model changes.
   Exactly one window draws each pane and sends its size. Keep the same stream and terminal view even when
   the main window switches sessions. Closing the extra window returns the tab to its place in Rex.

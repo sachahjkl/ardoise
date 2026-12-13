@@ -66,7 +66,6 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	if ui.parent(page) {
 		if !full {
 			build_title(app, em)
-			ui.hline(ui.fill())
 			crash_bar.bar(&app.crash_bar, {name = APP_TITLE, version = APP_VERSION, repository = "sachahjkl/ardoise"})
 		}
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
@@ -112,13 +111,13 @@ tool :: proc(app: ^App, a: Action, em: f32) -> ^ui.Box {
 	return sig.box
 }
 
-title_tab_content :: proc(app: ^App, t: ^Tab_M, box: ^ui.Box, on: bool, label: string) {
+title_tab_content :: proc(app: ^App, t: ^Tab_M, on: bool, label: string) {
 	prog := ""
 	if p := tab_pane(t, t.active); p != nil { prog = p.program }
 	brand := tab_brand(t)
 	st := tab_status(t)
 	light := app.theme_shown.light
-	if on && brand != .None { ui.tab_face(box, true, mark = brand_color(brand, light)) }
+	if on { ui.parent_box().ink = color_of(app.colors.foreground) }
 	te := ui.font_size()
 	pad := math.round(te * 0.6)
 	ui.spacer(ui.px(pad))
@@ -162,15 +161,17 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 				copy := ui.build_box({.Clip}, fmt.temp("###tab_shift_{}", t.id))
 				on := t.id == shown_session(app).active
 				ui.tab_face(copy, on)
-				if ui.parent(copy) { if ui.tab_body() { title_tab_content(app, t, copy, on, tab_label(t)) } }
+				if ui.parent(copy) { if ui.tab_body() { title_tab_content(app, t, on, tab_label(t)) } }
 			}
 		}
-		if marker := ui.tab_out_marker(m, win, TITLE_BAR, ui.font_size() * 0.3); marker != nil {
-			marker.flags += {.Clip}
-			if ui.parent(marker) {
-				ui.next({width = ui.fill(), height = ui.pct(1), text_align = .Center})
-				ui.build_box({.Draw_Text}, tab_label(source))
-			}
+		accent := ui.theme_color("accent")
+		tint := draw.mix(color_of(app.colors.background), accent, 0.16)
+		if ui.tabs_over(.Folder, {ground = tint, flush = true}) {
+			ui.next({fixed_x = slot.min.x - rect.min.x, fixed_y = 0, fixed_w = slot.max.x - slot.min.x, fixed_h = height})
+			marker := ui.build_box({.Clip}, "###tab_out_marker")
+			ui.tab_face(marker, true)
+			if ui.parent(marker) { if ui.tab_body() { title_tab_content(app, source, false, tab_label(source)) } }
+			m.preview_drawn = true
 		}
 	}
 	if rect.max.x + slot.max.x - slot.min.x > add.rect.min.x { add.transparency = 1 }
@@ -180,6 +181,8 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 build_title :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(math.round(em * TAB_BAR_EM))})
 	if ui.title_bar("###titlebar") {
+		caption := ui.parent_box()
+		if caption.custom == nil { caption.custom, caption.custom_user = ui.tab_line_draw, ui.tab_strip_look({}) }
 		ui.space(ui.SPACE_2)
 		if !app.settings_open {
 			tool(app, .Sidebar, em)
@@ -215,7 +218,7 @@ build_title :: proc(app: ^App, em: f32) {
 			ui.next({height = ui.pct(1)})
 			res: ui.Tabs_Result
 			if ui.tabs_over(.Folder, {ground = color_of(app.colors.background), flush = true}) {
-				res = ui.tabs_ex("###tabs", labels, nil, &selected, {style = .Folder, content = proc(user: rawptr, it: ui.Tab_Content) {
+				res = ui.tabs_ex("###tabs", labels, nil, &selected, {style = .Folder, framed = true, content = proc(user: rawptr, it: ui.Tab_Content) {
 					ctx := (^Tab_Draw_Ctx)(user)
 					if it.index < 0 || it.index >= len(ctx.tabs) { return }
 					it.box.flags += {.Middle_Click}
@@ -226,7 +229,7 @@ build_title :: proc(app: ^App, em: f32) {
 					if ctx.app.tab_out.phase == .Idle && ctx.app.tab_source.tab == 0 { tab_drag_row(ctx.app, ctx.app.host, ctx.session, t, it.box) }
 					tab_preview(ctx.app, ctx.app.host, ctx.session, t, it.box)
 					if ui.signal(it.box).double_clicked { ctx.rename_tab = t.id }
-					title_tab_content(ctx.app, t, it.box, it.on, it.label)
+					title_tab_content(ctx.app, t, it.on, it.label)
 				}, user = &tctx})
 			}
 			if res.changed { tab_select(app, tabs[selected].id) }
