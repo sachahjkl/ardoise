@@ -478,11 +478,14 @@ fr Mises à jour
 en Rendering
 fr Rendu
 
-en Filter…
-fr Filtrer…
+en Find a session
+fr Chercher une session
 
 en Sidebar options
 fr Options de la barre latérale
+
+en No matching sessions
+fr Aucune session trouvée
 
 en Connected
 fr Connecté
@@ -496,14 +499,35 @@ fr Injoignable : nouvel essai
 en Refused
 fr Refusé
 
+en Show sessions
+fr Afficher les sessions
+
+en Hide sessions
+fr Masquer les sessions
+
 en New session here
 fr Nouvelle session ici
+
+en Show terminals
+fr Afficher les terminaux
+
+en Hide terminals
+fr Masquer les terminaux
+
+en terminal
+fr terminal
+
+en terminals
+fr terminaux
 
 en Unpin session
 fr Désépingler la session
 
 en Pin session
 fr Épingler la session
+
+en New terminal
+fr Nouveau terminal
 
 en No color
 fr Aucune couleur
@@ -519,6 +543,12 @@ fr Orange
 
 en Purple
 fr Violet
+
+en Expand all sessions
+fr Déplier toutes les sessions
+
+en Collapse all sessions
+fr Replier toutes les sessions
 
 en Hide disconnected computers
 fr Masquer les ordinateurs déconnectés
