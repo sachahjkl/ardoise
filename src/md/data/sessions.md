@@ -11,9 +11,14 @@ reference terminal fed by it.
   between a new tab and the first shell. An explicit folder overrides session restoration. A normal first launch
   from home restores the workspace. A second launch always requests a local tab.
 
+- **A native window is a place to draw one tab.** Keep its host, session and tab IDs across model changes.
+  Exactly one window draws each pane and sends its size. Keep the same stream and terminal view even when
+  the main window switches sessions. Closing the extra window returns the tab to its place in Rex.
+  A drop in the main strip selects a gap among visible tabs. Resolve that gap to a Rex neighbour before
+  moving the tab. A drop on another session still transfers the tab through Rex.
 - **Move the running terminal, not a copy.** Rex changes window order, transfers windows between sessions on one
   server and moves blocks beside an anchor. A drag retains IDs, never pointers into a replaceable model. Alt-drag
-  leaves normal terminal selection and mouse reporting alone. A drop outside a valid target changes nothing.
+  leaves normal terminal selection and mouse reporting alone. Only a tab from the title bar can open a window.
   A transfer preserves block IDs but ends the old session's data stream. Reattach through the new session and
   route subsequent input through that session, even if the user typed in the old one.
   The shell can replace a command title with a short prompt during pointer movement.

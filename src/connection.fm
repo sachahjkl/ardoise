@@ -1024,14 +1024,22 @@ model_reconcile :: proc(app: ^App) {
 		sync.mutex_unlock(&app.conn.lock)
 		if need_attach { conn_attach_session(app.conn, s.rex_id) }
 	}
-	// Attach every tab's panes in the shown session so tab switches are instant and never blank; detach panes of other sessions.
+	main_tab_follow(app)
 	if s == nil || len(s.tabs) == 0 {
 		app.focus, app.focus_built = 0, 0
 	}
 	if s != nil {
 		live := collections.map_make(u32, bool, 16, context.temp_allocator)
+		// A detached tab stays subscribed when the main window changes sessions.
+		tabs := collections.array_make(^Tab_M, len(s.tabs) + app.tab_windows.count, context.temp_allocator)
+		for &tab in s.tabs { collections.append(&tabs, &tab) }
+		for w in collections.to_slice(&app.tab_windows) {
+			if w.address.session == s.id || app.host == nil || w.address.host != rex_id_u32(app.host.id) { continue }
+			tab := session_tab(model_session(m, w.address.session), w.address.tab)
+			if tab != nil { collections.append(&tabs, tab) }
+		}
 		sync.mutex_lock(&app.conn.lock)
-		for &tab in s.tabs {
+		for tab in collections.to_slice(&tabs) {
 			for &p in tab.panes {
 				_ = collections.set(&live, p.id, true)
 				sz := Pane_Size{cols = u16(max(p.cols, 2)), rows = u16(max(p.rows, 2))}

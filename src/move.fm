@@ -16,6 +16,10 @@ Pane_Drag :: struct {
 
 tab_drag_row :: proc(app: ^App, h: ^Host, s: ^Session_M, t: ^Tab_M, box: ^ui.Box, vertical := false) {
 	if h == nil || app.pane_drag.from.block != 0 { return }
+	if app.tab_source.tab != 0 {
+		sidebar_tab_target(app, h, s, t.id, box)
+		return
+	}
 	sig := ui.signal(box)
 	d := &app.tab_drag
 	if d.tab == 0 && sig.dragging && ui.drag_past_threshold(sig) {
@@ -55,6 +59,10 @@ move_tab :: proc(app: ^App, h: ^Host, s: ^Session_M, source, target: ^Tab_M, aft
 }
 
 tab_drop_session :: proc(app: ^App, h: ^Host, s: ^Session_M, box: ^ui.Box) {
+	if app.tab_source.tab != 0 {
+		sidebar_tab_target(app, h, s, 0, box)
+		return
+	}
 	d := &app.tab_drag
 	if d.tab == 0 || d.session == s.id || d.host != rex_id_u32(h.id) || !ui.box_contains(box, ui.mouse_pos()) { return }
 	from := model_session(h.model, d.session)
@@ -62,11 +70,15 @@ tab_drop_session :: proc(app: ^App, h: ^Host, s: ^Session_M, box: ^ui.Box) {
 	if t == nil { return }
 	drop_mark(box.rect)
 	if app.main.state.released_key[.Left] == d.source {
-		conn_call(h.conn, "session.transfer_window", fmt.temp(
-			`{{"session_id":{},"window_id":{},"to_session_id":{}}}`,
-			json_quoted(from.rex_id), json_quoted(t.rex_id), json_quoted(s.rex_id)), refused_reply, app)
+		transfer_tab(app, h, from, t, s)
 		d^ = {}
 	}
+}
+
+transfer_tab :: proc(app: ^App, h: ^Host, from: ^Session_M, t: ^Tab_M, s: ^Session_M) {
+	conn_call(h.conn, "session.transfer_window", fmt.temp(
+		`{{"session_id":{},"window_id":{},"to_session_id":{}}}`,
+		json_quoted(from.rex_id), json_quoted(t.rex_id), json_quoted(s.rex_id)), refused_reply, app)
 }
 
 drop_mark :: proc(r: ui.Rect) {

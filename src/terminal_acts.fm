@@ -22,6 +22,8 @@ shown_session :: proc(app: ^App) -> ^Session_M { return model_session(app.model,
 shown_tab :: proc(app: ^App) -> ^Tab_M {
 	s := shown_session(app)
 	if s == nil { return nil }
+	if app.drawing_tab != 0 { return session_tab(s, app.drawing_tab) }
+	if app.tab_windows.count > 0 && tab_window(app, s.id, s.active) != nil { return nil }
 	return session_tab(s, s.active)
 }
 
@@ -185,6 +187,10 @@ tab_close_id :: proc(app: ^App, tab_rex_id: string) {
 tab_select :: proc(app: ^App, tab: u32) {
 	s := shown_session(app)
 	if s == nil { return }
+	if w := tab_window(app, s.id, tab); w != nil {
+		if w.win != nil { platform.raise_window(w.win) }
+		return
+	}
 	t := session_tab(s, tab)
 	if t == nil { return }
 	s.active = tab
@@ -200,18 +206,22 @@ tab_select :: proc(app: ^App, tab: u32) {
 tab_step :: proc(app: ^App, by: int) {
 	s := shown_session(app)
 	if s == nil || len(s.tabs) < 2 { return }
+	tabs := main_tabs(app, s)
+	if len(tabs) < 2 { return }
 	at := 0
-	for t, i in s.tabs { if t.id == s.active { at = i } }
-	tab_select(app, s.tabs[((at + by) % len(s.tabs) + len(s.tabs)) % len(s.tabs)].id)
+	for t, i in tabs { if t.id == s.active { at = i } }
+	tab_select(app, tabs[((at + by) % len(tabs) + len(tabs)) % len(tabs)].id)
 }
 
 // Selects tab by 0-based index (Alt+1..Alt+8); index 8 (Alt+9) selects the last tab.
 tab_select_index :: proc(app: ^App, idx: int) {
 	s := shown_session(app)
-	if s == nil || len(s.tabs) == 0 || idx < 0 { return }
-	target := idx == 8 ? len(s.tabs) - 1 : idx
-	if target >= len(s.tabs) { return }
-	tab_select(app, s.tabs[target].id)
+	if s == nil || idx < 0 { return }
+	tabs := main_tabs(app, s)
+	if len(tabs) == 0 { return }
+	target := idx == 8 ? len(tabs) - 1 : idx
+	if target >= len(tabs) { return }
+	tab_select(app, tabs[target].id)
 }
 
 // Temporarily expands the focused pane to fill the tab body, or restores the split layout.
@@ -231,7 +241,9 @@ find_open :: proc(app: ^App) {
 	if pv == nil || pv.view.box == 0 { return }
 	sel := termview.selection_text(&pv.view, context.temp_allocator)
 	if strings.contains_rune(sel, '\n') { sel = "" }
-	ui.find_open(&app.main.state, pv.view.box, sel)
+	state := &app.main.state
+	if app.drawing_tab != 0 { state = ui.current_state() }
+	ui.find_open(state, pv.view.box, sel)
 	host_settle(app)
 }
 
@@ -357,7 +369,9 @@ paste_ask :: proc(app: ^App) {
 	if pv == nil { return }
 	app.clip_pane = pv.id
 	app.clip_target = pv
-	app.clip_id = platform.clipboard_request(app.main.win, .Text)
+	win := app.main.win
+	if w := tab_window(app, app.session, app.drawing_tab); w != nil && w.win != nil { win = w.win }
+	app.clip_id = platform.clipboard_request(win, .Text)
 }
 
 select_all_of :: proc(pv: ^Pane_View) { termview.select_all(&pv.view) }

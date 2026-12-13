@@ -81,6 +81,10 @@ App :: struct {
 	focus:         u32,                       // the pane with the keyboard
 	current_pane, previous_pane: Pane_Address,
 	tab_drag: Tab_Drag,
+	tab_out: ui.Tab_Out,
+	tab_source: Tab_Address,
+	tab_windows: collections.Array(Tab_Window),
+	drawing_tab: u32,
 	pane_drag: Pane_Drag,
 	focus_asked:   u32,                       // a pane the server is making (a new tab, a split): it takes the keyboard when it comes
 	focus_built:   u32,                       // the pane the last build gave the keyboard to (another: given again)
@@ -203,6 +207,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	if !o.headless { ui.views_init(&app.views, {path = views_path()}) } else { ui.views_init(&app.views, {}) }
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
+	tab_windows_init(app)
 	ui.keymap_known(&app.keymap, actions_known())
 	ui.keymap_use(&h.state, &app.keymap)
 	app.announcer = {mode = announce_mode(app), window = h.win, state = &h.state}
@@ -267,7 +272,7 @@ app_step :: proc(app: ^App) {
 		config.user_writer_save(&app.prefs_writer, &app.prefs)
 		if config.user_writer_failed(&app.prefs_writer) { say(app, i18n.tr("The preferences cannot be written")) }
 	}
-	if !app.quit && !platform.is_closed(app.main.win) { host.host_frame(&app.main) }
+	if !app.quit && !platform.is_closed(app.main.win) { terminal_frame(app) }
 	trace_report()
 }
 
@@ -278,6 +283,9 @@ app_close :: proc(app: ^App) {
 	context = ctx
 	if !app.headless && app.main.win != nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 	ui.post_close(&app.main.state)
+	ui.tab_out_destroy(&app.tab_out)
+	for w in collections.to_slice(&app.tab_windows) { memory.free(w.paste.text, heap) }
+	collections.destroy(&app.tab_windows)
 	// (the window closed: its panes are let go; the servers keep them)
 	hosts_free(app.hosts)
 	app.hosts, app.host, app.conn, app.model = nil, nil, nil, nil

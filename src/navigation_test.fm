@@ -7,6 +7,90 @@ fmt :: #import "std:format"
 time :: #import "std:temporal"
 #import "std:testing"
 session :: #import "trame:testkit/session"
+#import "trame:platform"
+termview :: #import "termview"
+
+@(test)
+cancel_then_detach_only_tab_and_close_window :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "first shell")
+	id, pane := shown_tab(app).id, focused_pane(app)
+	session.press(s, tab_pointer(s, id))
+	session.move(s, {1080, 330})
+	session.key(s, .Escape)
+	session.release(s, {1080, 330})
+	testing.expect_value(t, app.tab_windows.count, 0)
+	testing.expect(t, focused_pane(app) == pane)
+	session.drag(s, tab_pointer(s, id), {1100, 340})
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil && app.tab_windows.data[0].win.active
+	}, "last tab detached")
+	if !testing.expect_value(t, app.tab_windows.count, 1) { return }
+	testing.expect(t, shown_tab(app) == nil && focused_pane(app) == nil)
+	other := session.view_window(s, &app.views, TAB_VIEW, tab_instance(app.tab_windows.data[0].address))
+	if !testing.expect(t, other != nil) { return }
+	session.system_close(other)
+	session.wait_until(s, pane, proc(s: ^session.Session, pane: ^Pane_View) -> bool {
+		app := (^App)(s.user)
+		return app.tab_windows.count == 0 && focused_pane(app) == pane
+	}, "close returns the original pane")
+}
+
+@(test)
+drag_terminal_to_window_and_back :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok { return }
+	session.wait_until(s, app, shell_ready, "first shell")
+	first := shown_tab(app).id
+	session.key(s, .T, {.Ctrl, .Alt})
+	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return shown_tab(app) != nil && shown_tab(app).id != id && shell_ready(s, app)
+	}, "second shell")
+	second := shown_tab(app).id
+	pane := focused_pane(app)
+	session.type_text(s, "export MARKER=kept; echo re''ady")
+	session.key(s, .Return)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return pane_says(s, app, "ready")
+	}, "shell state before detaching")
+	session.drag(s, tab_pointer(s, second), {1100, 340})
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil && app.tab_windows.data[0].win.active
+	}, "native window shown")
+	if !testing.expect_value(t, app.tab_windows.count, 1) { return }
+	other := session.view_window(s, &app.views, TAB_VIEW, tab_instance(app.tab_windows.data[0].address))
+	if !testing.expect(t, other != nil && other.win != s.win) { return }
+	testing.expect_value(t, shown_tab(app).id, first)
+	original := app.session
+	session_new(app, "another")
+	session.wait_until(s, original, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return app.session != id && shell_ready(s, app)
+	}, "main window changes session")
+	if !testing.expect(t, pane_view_of(app, pane.id) == pane) { return }
+	session.type_text(other, "echo $MARKER-outside")
+	session.key(other, .Return)
+	session.wait_until(s, pane, proc(_: ^session.Session, pv: ^Pane_View) -> bool {
+		return strings.contains(termview.screen_text(&pv.screen, context.temp_allocator), "kept-outside")
+	}, "detached window routes keys to the same shell")
+	session_show(app, original)
+	target := tab_pointer(s, first)
+	delta := platform.client_origin(s.win) - platform.client_origin(other.win)
+	target += {f32(delta.x), f32(delta.y)}
+	session.drag(other, session.center(session.wait_box(other, fmt.temp("tab{}", second))), target)
+	session.wait_until(s, second, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return app.tab_windows.count == 0 && shown_session(app).tabs[0].id == id && shown_tab(app).id == id
+	}, "return before the first tab")
+	testing.expect(t, focused_pane(app) == pane)
+	session.type_text(s, "echo $MARKER-back")
+	session.key(s, .Return)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return pane_says(s, app, "kept-back")
+	}, "same shell after reattachment")
+}
 
 @(test)
 reorder_sessions_on_server :: proc(t: ^testing.T) {

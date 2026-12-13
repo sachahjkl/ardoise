@@ -58,6 +58,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	colors_follow(app)
 	model_take(app)
 	focus_follow(app)
+	tab_windows_follow(app)
 	remember_pane(app)
 	full := platform.is_fullscreen(app.main.win)
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
@@ -131,22 +132,28 @@ build_title :: proc(app: ^App, em: f32) {
 			if sig_sess.right_clicked { ui.menu_open(SESSION_MENU, ui.mouse_pos()) }
 			ui.space(ui.CONTROL_GAP)
 		}
-		if s != nil && !app.settings_open {
-			labels, _ := memory.make_slice(string, len(s.tabs), context.temp_allocator)
+		tabs: []^Tab_M
+		if s != nil && !app.settings_open { tabs = main_tabs(app, s) }
+		if len(tabs) > 0 {
+			labels, _ := memory.make_slice(string, len(tabs), context.temp_allocator)
+			edges, _ := memory.make_slice(f32, len(tabs) + 1, context.temp_allocator)
 			selected := 0
-			for &t, i in s.tabs {
-				labels[i] = fmt.temp("{}###tab{}", tab_label(&t), t.id)
+			for t, i in tabs {
+				labels[i] = fmt.temp("{}###tab{}", tab_label(t), t.id)
 				if t.id == s.active { selected = i }
 			}
-			Tab_Draw_Ctx :: struct { app: ^App, session: ^Session_M, rename_tab: u32 }
-			tctx := Tab_Draw_Ctx{app = app, session = s}
+			Tab_Draw_Ctx :: struct { app: ^App, session: ^Session_M, tabs: []^Tab_M, edges: []f32, rect: ui.Rect, rename_tab: u32 }
+			tctx := Tab_Draw_Ctx{app = app, session = s, tabs = tabs, edges = edges}
 			ui.next({height = ui.pct(1)})
 			res := ui.tabs_ex("###tabs", labels, nil, &selected, {style = .Underline, content = proc(user: rawptr, it: ui.Tab_Content) {
 				ctx := (^Tab_Draw_Ctx)(user)
-				if it.index < 0 || it.index >= len(ctx.session.tabs) { return }
+				if it.index < 0 || it.index >= len(ctx.tabs) { return }
 				it.box.flags += {.Middle_Click}
-				t := &ctx.session.tabs[it.index]
-				tab_drag_row(ctx.app, ctx.app.host, ctx.session, t, it.box)
+				t := ctx.tabs[it.index]
+				if it.index == 0 { ctx.rect = it.box.rect }
+				ctx.edges[it.index], ctx.edges[it.index+1] = it.box.rect.min.x, it.box.rect.max.x
+				tab_signal(ctx.app, ctx.app.main.win, ctx.app.host, ctx.session, t, it.index, it.box)
+				if ctx.app.tab_out.phase == .Idle && ctx.app.tab_source.tab == 0 { tab_drag_row(ctx.app, ctx.app.host, ctx.session, t, it.box) }
 				tab_preview(ctx.app, ctx.app.host, ctx.session, t, it.box)
 				if ui.signal(it.box).double_clicked { ctx.rename_tab = t.id }
 				prog := ""
@@ -175,13 +182,21 @@ build_title :: proc(app: ^App, em: f32) {
 				}
 				ui.spacer(ui.px(pad))
 			}, user = &tctx})
-			if res.changed { tab_select(app, s.tabs[selected].id) }
+			if res.changed { tab_select(app, tabs[selected].id) }
 			if tctx.rename_tab != 0 { tab_select(app, tctx.rename_tab); rename_ask(app, .Tab) }
-			if res.closed >= 0 { tab_close_id(app, s.tabs[res.closed].rex_id) }
+			if res.closed >= 0 { tab_close_id(app, tabs[res.closed].rex_id) }
 			if res.menu >= 0 {
-				app.menu_tab = s.tabs[res.menu].id
+				app.menu_tab = tabs[res.menu].id
 				ui.menu_open(TAB_MENU, res.menu_at, from_keyboard = res.menu_keyboard)
 			}
+			tctx.rect.max.x = edges[len(tabs)]
+			main_tab_bar(app, s, tctx.rect, edges)
+		} else if s != nil && !app.settings_open && len(s.tabs) > 0 {
+			ui.next({width = ui.px(8 * em), height = ui.pct(1)})
+			r := ui.build_box({.Draw_Border}, "###tab_return").rect
+			main_tab_bar(app, s, r, []f32{r.min.x})
+		}
+		if s != nil && !app.settings_open {
 			tool(app, .New_Tab, em)
 		}
 		ui.next({width = ui.fill(), height = ui.pct(1)})
@@ -285,6 +300,11 @@ build_main :: proc(app: ^App, em: f32) {
 build_body :: proc(app: ^App, em: f32) {
 	t := shown_tab(app)
 	if t == nil || t.layout == nil {
+		if s := shown_session(app); s != nil && len(s.tabs) > 0 && s.active == 0 {
+			ui.next({width = ui.fill(), height = ui.fill()})
+			ui.build_box({}, "###tabs_detached")
+			return
+		}
 		build_empty_state(app, em)
 		return
 	}
@@ -405,7 +425,6 @@ build_empty_state :: proc(app: ^App, em: f32) {
 	}
 }
 
-@(private = "file")
 node_build :: proc(app: ^App, n: ^Node_M, t: ^Tab_M, path: string) {
 	if n.a == nil { pane_build(app, n.pane); return }
 	across := n.axis == .Right
@@ -445,7 +464,6 @@ split_key :: proc(tab: u32, path: string) -> u32 {
 }
 
 // A pane: its view, as large as its room. Without the keyboard, dimmed (the settings' choice).
-@(private = "file")
 pane_build :: proc(app: ^App, id: u32) {
 	pv := pane_view_of(app, id)
 	if pv == nil || !pv.loaded.load(.Acquire) || !app.zooms_ready {
@@ -637,6 +655,10 @@ menus_build :: proc(app: ^App, em: f32) {
 		ui.menu_separator()
 		item(app, .Kill_Session)
 	}
+	pane_menu_build(app, em)
+}
+
+pane_menu_build :: proc(app: ^App, em: f32) {
 	if ui.menu(PANE_MENU, em * MENU_WIDTH_EM) {
 		item(app, .Copy)
 		item(app, .Copy_Command)
@@ -645,15 +667,19 @@ menus_build :: proc(app: ^App, em: f32) {
 		item(app, .Select_All)
 		item(app, .Mark_Mode)
 		item(app, .Find)
-		item(app, .Global_Search)
-		item(app, .History)
+		if app.drawing_tab == 0 {
+			item(app, .Global_Search)
+			item(app, .History)
+		}
 		item(app, .Quick_Select)
 		ui.menu_separator()
-		item(app, .Split_Right)
-		item(app, .Split_Down)
+		if app.drawing_tab == 0 {
+			item(app, .Split_Right)
+			item(app, .Split_Down)
+		}
 		item(app, .Zoom_Pane)
 		ui.menu_separator()
-		item(app, .Rename_Tab)
+		if app.drawing_tab == 0 { item(app, .Rename_Tab) }
 		item(app, .Clear)
 		ui.menu_separator()
 		item(app, .Close_Pane)

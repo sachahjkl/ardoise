@@ -10,6 +10,8 @@ Every terminal session you have, on this computer and on the others, in one wind
 - **Sessions, tabs and panes.** A session holds tabs, each split into panes. Ctrl+K opens the command palette;
   Ctrl+Shift+K switches sessions. Ardoise remembers each pane's text zoom when you reopen the window.
   Ctrl+0 or the title bar zoom pill resets the focused pane's zoom.
+- **Separate windows.** Drag a tab out of the title bar. To place it back, drag its label between the other tabs.
+  Closing the separate window returns the tab to its original position.
 - **Shells that stay.** Shells run in Rex. Close the window and open it again: each pane comes back on your last
   focused session with its screen and scroll position intact.
 - **What runs is visible.** Tabs and sidebar rows show program brand icons, build progress (OSC 9;4), agent attention

@@ -135,7 +135,7 @@ start_live :: proc(t: ^testing.T, size: [2]int = {1000, 640}, prefs: []string = 
 		memory.free(cl, os.heap_allocator())
 	}, cl)
 	s = session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = heap,
-		frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) }}, loc)
+		frame = proc(user: rawptr) { terminal_frame((^App)(user)) }}, loc)
 	return s, app, true
 }
 

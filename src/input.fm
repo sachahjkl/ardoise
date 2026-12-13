@@ -19,17 +19,38 @@ termview :: #import "termview"
 
 app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	app := (^App)(h.user)
+	if h != &app.main {
+		for &w in collections.to_slice(&app.tab_windows) {
+			if w.win != h.win { continue }
+			source := tab_host(app, w.address)
+			if source == nil { return events }
+			old := tab_enter(app, &w, source)
+			defer tab_leave(app, &w, old)
+			return terminal_input(h, events)
+		}
+		return events
+	}
+	return terminal_input(h, events)
+}
+
+terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
+	app := (^App)(h.user)
 	kept := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	st := &h.state
-	covered := app.settings_open || ui.palette_is_open(&app.palette) || st.modals_open.count > 0 || st.menus.count > 0
+	covered := (h == &app.main && app.settings_open) || ui.palette_is_open(&app.palette) || st.modals_open.count > 0 || st.menus.count > 0
 	find_open_now := ui.find_is_open(st, 0)
 	find_has_keys := find_open_now && (st.find.in_bar || st.find.focus_field)
-	keyboard := (covered || find_has_keys || sidebar_filter_focused(app)) ? nil : focused_pane(app)
+	keyboard := (covered || find_has_keys || (h == &app.main && sidebar_filter_focused(app))) ? nil : focused_pane(app)
 	for e in events {
 		if review_notification_event(app, e) { continue }
 		if quick_input(app, keyboard, e) { continue }
-		if pane_drag_event(app, e, covered) { continue }
-		if app.tab_drag.tab != 0 && (e.kind == .Mouse_Move || e.kind == .Mouse_Release) {
+		if app.tab_out.phase != .Idle && e.kind == .Key_Press && e.key == .Escape {
+			ui.tab_out_cancel(&app.tab_out)
+			app.tab_drag = {}
+			continue
+		}
+		if h == &app.main && pane_drag_event(app, e, covered) { continue }
+		if (app.tab_out.phase != .Idle || app.tab_drag.tab != 0) && (e.kind == .Mouse_Move || e.kind == .Mouse_Release) {
 			_ = collections.append(&kept, e)
 			continue
 		}
@@ -46,7 +67,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 				continue
 			}
 		case .Key_Press:
-			if action_key(e.key, e.mods, app) { break }   // (the window's: read by window_keys in the build)
+			if h == &app.main && action_key(e.key, e.mods, app) { break }
 			// (while the find bar is open, F3 / Shift+F3 step matches even when the terminal has focus)
 			if find_open_now && e.key == .F3 && (e.mods == {} || e.mods == {.Shift}) { break }
 			// (the toolkit's debug window: its key is read at the end of the build, so a shell must not take it first)
@@ -55,24 +76,24 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			if pv != nil { out = termview.event(&pv.view, e) }
 		case .Drop_Enter, .Drop_Over:
 			if !covered && pane_at(app, e.pos) != nil {
-				if dd := platform.drop_data(app.main.win); dd != nil && (dd.files.count > 0 || dd.text != "") {
-					platform.drop_set_effect(app.main.win, .Copy)
+				if dd := platform.drop_data(h.win); dd != nil && (dd.files.count > 0 || dd.text != "") {
+					platform.drop_set_effect(h.win, .Copy)
 				} else {
-					platform.drop_set_effect(app.main.win, nil)
+					platform.drop_set_effect(h.win, nil)
 				}
 			} else {
-				platform.drop_set_effect(app.main.win, nil)
+				platform.drop_set_effect(h.win, nil)
 			}
 			continue
 		case .Drop_Leave:
-			platform.drop_data_release(app.main.win)
+			platform.drop_data_release(h.win)
 			continue
 		case .Drop:
 			if !covered {
 				target_pv := pane_at(app, e.pos)
 				if target_pv == nil { target_pv = focused_pane(app) }
 				if target_pv != nil {
-					if dd := platform.drop_data(app.main.win); dd != nil {
+					if dd := platform.drop_data(h.win); dd != nil {
 						if dd.files.count > 0 {
 							quoted := shell_quote_paths(collections.to_slice(&dd.files), context.temp_allocator)
 							if quoted != "" {
@@ -86,7 +107,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 					}
 				}
 			}
-			platform.drop_data_release(app.main.win)
+			platform.drop_data_release(h.win)
 			host_settle(app)
 			continue
 		case .Key_Release, .Text:
@@ -106,7 +127,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			out = termview.event(&pv.view, e)
 			// (a selection made with the pointer: to the clipboard at once, when the settings say so)
 			if was == .Select && pv.view.press == .None && app.settings.copy_select {
-				if text := termview.selection_text(&pv.view, context.temp_allocator); text != "" { platform.set_clipboard(app.main.win, text) }
+				if text := termview.selection_text(&pv.view, context.temp_allocator); text != "" { platform.set_clipboard(h.win, text) }
 			}
 		}
 		outcome(app, pv, out, e.pos)
@@ -154,7 +175,7 @@ pane_pressed :: proc(app: ^App) -> ^Pane_View {
 	defer sync.mutex_unlock(&c.lock)
 	for entry in c.panes.entries {
 		if entry.state != .Occupied { continue }
-		if entry.value.view.press != .None { return entry.value }
+		if entry.value.view.press != .None && tab_pane(shown_tab(app), entry.key) != nil { return entry.value }
 	}
 	return nil
 }
