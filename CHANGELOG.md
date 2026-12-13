@@ -3,6 +3,20 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.16.0] - 2026-12-13 11:37
+
+### Added
+- **Detach sessions.** Drag a session or tab from the sidebar into a separate window. Drag it back or close the window to return it.
+
+### Changed
+- **The first tab follows the terminal.** Search and sidebar actions sit beside the tabs. Opening, closing or resizing the sidebar moves the strip with the terminal.
+- **Find sessions by computer.** The first computer sits closer to the search field. Sessions show a terminal count. Expand a session or search for a terminal to see its tabs.
+- **Terminal tabs share the window title bar.** The active tab joins the terminal below it. A detached tab keeps its program icon, title and status dot.
+- **Preview returning tabs.** Drag a detached terminal over the title bar to see where it will land. Neighbouring tabs make room. The original tab stays faint until release or cancellation.
+
+### Fixed
+- **The selected tab matches the terminal.** Main and detached windows use the terminal background and text colours. The tab opens onto the terminal without a second line or a coloured stripe.
+
 ## [0.15.0] - 2026-12-13 08:39
 
 ### Added
@@ -214,6 +228,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.16.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.0
 [0.15.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.15.0
 [0.14.4]: https://github.com/sachahjkl/ardoise/releases/tag/v0.14.4
 [0.14.3]: https://github.com/sachahjkl/ardoise/releases/tag/v0.14.3
