@@ -12,6 +12,7 @@ fmt :: #import "std:format"
 session :: #import "trame:testkit/session"
 unwatched :: #import "trame:testkit/unwatched"
 ui :: #import "trame:ui"
+#import "trame:font"
 
 @(private = "file")
 feed :: proc(s: ^Screen, text: string) { screen_feed(s, transmute([]u8)text) }
@@ -213,12 +214,15 @@ an_echo_records_one_picture :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^t
 		_, _ = build(&g.v, {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
 			pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1})
 	}})
-	session.frames(s, 3)
+	// Measure echo invalidation independently of the atlas replacing temporary glyphs.
+	session.frames(s, 1)
+	font.slug_atlas_wait(&s.own.fonts)
+	session.frames(s, 2)
 	at_rest := g.v.rows_recorded
 	testing.expect(t, at_rest >= 3)
 	session.frames(s, 3)
 	testing.expect_value(t, g.v.rows_recorded, at_rest)
-	feed(&g.s, "l")
+	feed(&g.s, "o")
 	session.frames(s, 2)
 	testing.expect_value(t, g.v.rows_recorded, at_rest + 1)
 }) }

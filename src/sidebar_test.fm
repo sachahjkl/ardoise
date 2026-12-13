@@ -112,6 +112,11 @@ session_hover_keeps_the_row_corners :: proc(t: ^testing.T) {
 			session.frames(s, 4)
 			session.advance(s, 250)
 			hover := session.capture(s)
+			if id == 1 && ui.machined() {
+				x := int(session.center(button).x)
+				y := int(face.min.y) + 1
+				testing.expect(t, session.near(session.pixel(base, x, y), session.pixel(hover, x, y), 1), "one continuous rim")
+			}
 			for x in ([]int{int(face.min.x), int(face.max.x) - 1}) {
 				for y in ([]int{int(face.min.y), int(face.max.y) - 1}) {
 					testing.expect(t, session.near(session.pixel(base, x, y), session.pixel(hover, x, y)))

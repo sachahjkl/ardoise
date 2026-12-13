@@ -23,7 +23,8 @@ The session is the selection unit. Keep it highlighted when its tabs are visible
 and return targets. Keep the heading visible even after the last session leaves the window.
 Show the number of attached terminals until the pointer or keyboard enters the row. Then offer the row actions.
 The session buttons keep their full targets. Paint each hover as a slice of the row's rounded face.
-Use the row's finish for the highlight so its light and edge continue through the action.
+In the machined finish the active session is one bevel. Tint only its interior. Repainting
+the plate over a button doubles the top highlight.
 Mirror the distance from the plus centre to the right edge at the disclosure chevron.
 Rex can list a session before it sends its terminals. Omit an unknown count rather than reporting zero.
 Keep the same row pitch for headings, sessions and terminals so scrolling can skip offscreen rows.

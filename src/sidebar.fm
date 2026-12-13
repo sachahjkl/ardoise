@@ -205,17 +205,24 @@ host_row :: proc(app: ^App, h: ^Host, em, pitch: f32, folded: bool) {
 @(private = "file")
 session_action_draw :: proc(row: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	state := (^ui.State)(user)
+	face, radii, _, _, _ := ui.row_face_of(state, row)
+	base := ui.row_face(state, row).color
+	if .Chosen in row.flags && ui.machined() {
+		base = ui.color_from_tags(state, 0, "button background")
+		ui.machined_bevel(dc, face, radii[0], base, 0, 0)
+		inset := 2 * max(1, math.round(state.scale))
+		face = draw.rect_pad(face, -inset)
+		for &r in radii { r = max(0, r - inset) }
+	}
 	for b := row.first; b != nil; b = b.next {
 		if .Custom_Ground not_in b.flags || b.hot_t <= 0 { continue }
 		tint := ui.color_from_tags(state, b.tags_key, "hover_fill")
 		press := ui.color_from_tags(state, b.tags_key, "press_fill")
-		activity := ui.face_state(b)
-		base := ui.face_over(ui.row_face(state, row).color, ui.box_under(row.parent), state.space)
-		lit := ui.face_of(base, base, {tint.r, tint.g, tint.b, 1}, activity, tint.a, press.a, 0, state.space)
+		step := ui.face_step(ui.face_state(b), tint.a, press.a)
+		tint.a = draw.alpha_like_srgb(state.space, tint, step, base)
 		// The row owns the corners. The button limits only the width of the tint.
-		face, radii, _, _, _ := ui.row_face_of(state, row)
 		draw.push_clip(dc, {{b.rect.min.x, row.rect.min.y}, {b.rect.max.x, row.rect.max.y}})
-		ui.row_face_paint(dc, face, radii, lit.color, .Chosen in row.flags ? 1 : 0.5, lit.sunk)
+		draw.rect_corners(dc, face, {tint, tint, tint, tint}, radii)
 		draw.pop_clip(dc)
 	}
 }
@@ -229,7 +236,10 @@ session_row :: proc(app: ^App, row: Sidebar_Row, em, pitch: f32) {
 	if ui.tags("row", shown ? "selected" : "") {
 		ui.next({width = ui.fill(), height = ui.px(row_h), radius = em * 0.4, axis = .X, cross = .Center})
 		flags: ui.Box_Flags = {.Row, .Clip}
-		if shown { flags += {.Draw_Background, .Chosen} }
+		if shown {
+			flags += {.Chosen}
+			if !ui.machined() { flags += {.Draw_Background} }
+		}
 		band = ui.build_box(flags, fmt.temp("###session_row_{:x}_{}", uintptr(h), s.id))
 		band.custom, band.custom_user = session_action_draw, ui.current_state()
 	}
