@@ -220,8 +220,11 @@ session_action_draw :: proc(row: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		press := ui.color_from_tags(state, b.tags_key, "press_fill")
 		step := ui.face_step(ui.face_state(b), tint.a, press.a)
 		tint.a = draw.alpha_like_srgb(state.space, tint, step, base)
-		// The row owns the corners. The button limits only the width of the tint.
-		draw.push_clip(dc, {{b.rect.min.x, row.rect.min.y}, {b.rect.max.x, row.rect.max.y}})
+		// Mirror the space left by the bevel without narrowing the click target.
+		center := (b.rect.min.x + b.rect.max.x) * 0.5
+		half := min(center - max(face.min.x, b.rect.min.x), min(face.max.x, b.rect.max.x) - center)
+		if half <= 0 { continue }
+		draw.push_clip(dc, {{center - half, face.min.y}, {center + half, face.max.y}})
 		draw.rect_corners(dc, face, {tint, tint, tint, tint}, radii)
 		draw.pop_clip(dc)
 	}

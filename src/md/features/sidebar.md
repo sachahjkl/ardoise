@@ -26,6 +26,8 @@ The session buttons keep their full targets. Paint each hover as a slice of the 
 In the machined finish the active session is one bevel. Tint only its interior. Repainting
 the plate over a button doubles the top highlight.
 Mirror the distance from the plus centre to the right edge at the disclosure chevron.
+Centre each tint on its icon. The nearer edge of the inner face limits both halves.
+Keep the full button as the click target.
 Rex can list a session before it sends its terminals. Omit an unknown count rather than reporting zero.
 Keep the same row pitch for headings, sessions and terminals so scrolling can skip offscreen rows.
 

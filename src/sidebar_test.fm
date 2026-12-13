@@ -124,6 +124,13 @@ session_hover_keeps_the_row_corners :: proc(t: ^testing.T) {
 			}
 			x, y := int(session.center(button).x), int(face.min.y) + 4
 			testing.expect(t, !session.near(session.pixel(base, x, y), session.pixel(hover, x, y), 1))
+			first, last := x, x
+			for i in int(button.rect.min.x) ..< int(button.rect.max.x) {
+				if session.near(session.pixel(base, i, y), session.pixel(hover, i, y), 1) { continue }
+				first, last = min(first, i), max(last, i)
+			}
+			testing.expectf(t, abs(f32(first + last + 1) - 2 * session.center(button).x) <= 2,
+				"{} hover spans {}..{} around {}", action, first, last, session.center(button).x)
 		}
 	}
 	arrow := session.get(s, fmt.temp("sess_chev_{:x}_1", uintptr(h)))
