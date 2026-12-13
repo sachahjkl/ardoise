@@ -26,8 +26,10 @@ tab_instance :: proc(a: Tab_Address) -> string { return fmt.temp("{}-{}-{}", a.h
 tab_windows_init :: proc(app: ^App) {
 	app.tab_windows = collections.array_make(Tab_Window, 0, os.heap_allocator())
 	ui.view_register(&app.views, TAB_VIEW, tab_window_build, {title = APP_TITLE, first = .External,
+		external_strip_em = TAB_BAR_EM,
 		dialog = {width_em = 64, height_em = 36, resizable = true}})
 	app.tab_out.renderer = &app.shared.r
+	// A system drag needs both the main strip and the detached source. An inner frame skips view windows.
 	app.tab_out.program = {user = app, ended = tab_ended,
 		frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) }}
 }
@@ -121,18 +123,24 @@ tab_signal :: proc(app: ^App, win: ^platform.Window, h: ^Host, s: ^Session_M, t:
 	ui.tab_out_signal(&app.tab_out, win, TITLE_BAR, i, u64(t.id), sig)
 }
 
-main_tab_bar :: proc(app: ^App, s: ^Session_M, rect: ui.Rect, edges: []f32) {
+tab_source_fade :: proc(m: ^ui.Tab_Out, win: ^platform.Window, i: int, box: ^ui.Box) {
+	// The system takes its card from the first rendered frame after lift.
+	if ui.tab_out_lifted(m, win, TITLE_BAR, i) && (!m.picture_asked || m.started) {
+		box.transparency = 0.65
+	}
+}
+
+main_tab_bar :: proc(app: ^App, rect: ui.Rect, edges: []f32) {
 	m := &app.tab_out
 	ui.tab_out_bar(m, app.main.win, TITLE_BAR, rect, edges)
 	if m.phase != .Lifted { return }
 	a := app.tab_source
 	app.tab_drag = {a.host, a.session, a.tab, app.main.state.active_key[.Left]}
-	if m.place.window == app.main.win && m.place.bar == TITLE_BAR && a.session == s.id {
-		r := rect
-		r.min.x = edges[clamp(m.place.gap, 0, len(edges)-1)]
-		r.max.x = r.min.x + 3
-		drop_mark(r)
-	}
+	if m.from.window != app.main.win || m.place.window != app.main.win || m.place.bar != TITLE_BAR { return }
+	r := rect
+	r.min.x = edges[clamp(m.place.gap, 0, len(edges)-1)]
+	r.max.x = r.min.x + 3
+	drop_mark(r)
 }
 
 // A sidebar row is also a native drop target when the pointer leaves the title bar.
@@ -240,11 +248,21 @@ tab_window_build :: proc(v: ^ui.View, app: ^App) {
 		if t == nil { return }
 		w.win = ui.current_state().window
 		extras_build(app)
+		label := tab_label(t)
+		ui.view_title(v, label)
 		if ui.view_header_tools(v) {
-			sig := ui.button(fmt.temp("###tab{}", t.id), text = tab_label(t))
-			r := sig.box.rect
-			tab_signal(app, w.win, h, shown_session(app), t, 0, sig.box)
-			ui.tab_out_bar(&app.tab_out, w.win, TITLE_BAR, r, []f32{r.min.x, r.max.x})
+			if ui.tabs_over(.Folder, {ground = color_of(app.colors.background), flush = true}) {
+				ui.tab_strip_start()
+				ui.next({width = ui.children_sum(0), height = ui.pct(1)})
+				tab := ui.build_box({.Clickable, .Focusable}, fmt.temp("###tab{}", t.id))
+				ui.tab_face(tab, true)
+				ui.a11y_set(tab, {role = .Tab, name = label, selected = true})
+				if ui.parent(tab) { if ui.tab_body() { title_tab_content(app, t, tab, true, label) } }
+				tab_signal(app, w.win, h, shown_session(app), t, 0, tab)
+				r := tab.rect
+				ui.tab_out_bar(&app.tab_out, w.win, TITLE_BAR, r, []f32{r.min.x, r.max.x})
+				tab_source_fade(&app.tab_out, w.win, 0, tab)
+			}
 		}
 		if w.zoomed != 0 && tab_pane(t, w.zoomed) != nil {
 			pane_build(app, w.zoomed)

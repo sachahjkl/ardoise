@@ -25,7 +25,7 @@ termview :: #import "termview"
 
 TOOL_EM   :: 2.1
 STATUS_EM :: 1.8
-HALO_ROOM_PX :: 2
+TAB_BAR_EM :: 2.65
 PANE_PAD  :: 4
 // How long the window waits before it says that it is still reaching the server (a start finds it in milliseconds).
 CONNECTING_SAY_MS :: 400.0
@@ -103,17 +103,82 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 // The title bar: the session, its tabs
 
 @(private = "file")
-tool :: proc(app: ^App, a: Action, em: f32) {
+tool :: proc(app: ^App, a: Action, em: f32) -> ^ui.Box {
 	c := ACTIONS[a]
 	ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM), radius = em * 0.4})
 	sig := ui.button(c.id, icon = c.icon, o = {tip = ui.command_tip(c), icon_font = ui.lucide_icons(), disabled = !action_enabled(app, a), lit = action_on(app, a)})
 	ui.act_command(sig.box, c.id)
 	if sig.clicked { action_run(app, a) }
+	return sig.box
+}
+
+title_tab_content :: proc(app: ^App, t: ^Tab_M, box: ^ui.Box, on: bool, label: string) {
+	prog := ""
+	if p := tab_pane(t, t.active); p != nil { prog = p.program }
+	brand := tab_brand(t)
+	st := tab_status(t)
+	light := app.theme_shown.light
+	if on && brand != .None { ui.tab_face(box, true, mark = brand_color(brand, light)) }
+	te := ui.font_size()
+	pad := math.round(te * 0.6)
+	ui.spacer(ui.px(pad))
+	if brand != .None {
+		brand_icon_box(fmt.temp("###tab_brand_{}", t.id), brand, math.round(te * 1.08), light)
+	} else {
+		ui.icon(program_icon(prog), te * 1.15)
+	}
+	ui.spacer(ui.px(math.round(te * 0.35)))
+	ui.next({width = ui.tab_title_width(label, 0, 0), height = ui.pct(1), text_pad = 0, font_size = te})
+	ui.build_box({.Draw_Text}, label)
+	if st != .None {
+		ui.spacer(ui.px(math.round(te * 0.35)))
+		status_dot_box(fmt.temp("###tab_st_{}", t.id), st, math.round(te * 0.52), light)
+	}
+	ui.spacer(ui.px(pad))
+}
+
+@(private = "file")
+tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui.Rect, add: ^ui.Box, room: ^ui.Box) {
+	m := &app.tab_out
+	win := app.main.win
+	if m.from.window == win || app.host == nil || app.tab_source.host != rex_id_u32(app.host.id) { return }
+	slot, ok := ui.tab_out_marker_rect(m, win, TITLE_BAR)
+	if !ok { return }
+	source := session_tab(model_session(app.host.model, app.tab_source.session), app.tab_source.tab)
+	if source == nil { return }
+	// Keep every hit box at its original edge. Only the paint layer extends into free title space.
+	pos := rect.min - ui.parent_box().rect.min
+	height := rect.max.y - rect.min.y
+	ui.next({fixed_x = pos.x, fixed_y = pos.y, fixed_w = max(0, room.rect.max.x - rect.min.x), fixed_h = height})
+	if ui.parent(ui.build_box({.Clip}, "###tab_return_layer")) {
+		if ui.tabs_over(.Folder, {ground = color_of(app.colors.background), flush = true}) {
+			for t, i in tabs {
+				shift := ui.tab_out_shift(m, win, TITLE_BAR, i)
+				if shift == 0 { continue }
+				b := boxes[i]
+				b.transparency = 1
+				x := b.rect.min.x - rect.min.x + shift
+				ui.next({fixed_x = x, fixed_y = 0, fixed_w = b.size.x, fixed_h = height})
+				copy := ui.build_box({.Clip}, fmt.temp("###tab_shift_{}", t.id))
+				on := t.id == shown_session(app).active
+				ui.tab_face(copy, on)
+				if ui.parent(copy) { if ui.tab_body() { title_tab_content(app, t, copy, on, tab_label(t)) } }
+			}
+		}
+		if marker := ui.tab_out_marker(m, win, TITLE_BAR, ui.font_size() * 0.3); marker != nil {
+			marker.flags += {.Clip}
+			if ui.parent(marker) {
+				ui.next({width = ui.fill(), height = ui.pct(1), text_align = .Center})
+				ui.build_box({.Draw_Text}, tab_label(source))
+			}
+		}
+	}
+	if rect.max.x + slot.max.x - slot.min.x > add.rect.min.x { add.transparency = 1 }
 }
 
 @(private = "file")
 build_title :: proc(app: ^App, em: f32) {
-	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * TOOL_EM) + 2 * (ui.MACHINED_OVERFLOW_PX + HALO_ROOM_PX) * ui.scale())})
+	ui.next({width = ui.fill(), height = ui.px(math.round(em * TAB_BAR_EM))})
 	if ui.title_bar("###titlebar") {
 		ui.space(ui.SPACE_2)
 		if !app.settings_open {
@@ -133,6 +198,8 @@ build_title :: proc(app: ^App, em: f32) {
 			ui.space(ui.CONTROL_GAP)
 		}
 		tabs: []^Tab_M
+		boxes: []^ui.Box
+		bar: ui.Rect
 		if s != nil && !app.settings_open { tabs = main_tabs(app, s) }
 		if len(tabs) > 0 {
 			labels, _ := memory.make_slice(string, len(tabs), context.temp_allocator)
@@ -142,46 +209,26 @@ build_title :: proc(app: ^App, em: f32) {
 				labels[i] = fmt.temp("{}###tab{}", tab_label(t), t.id)
 				if t.id == s.active { selected = i }
 			}
-			Tab_Draw_Ctx :: struct { app: ^App, session: ^Session_M, tabs: []^Tab_M, edges: []f32, rect: ui.Rect, rename_tab: u32 }
-			tctx := Tab_Draw_Ctx{app = app, session = s, tabs = tabs, edges = edges}
+			boxes, _ = memory.make_slice(^ui.Box, len(tabs), context.temp_allocator)
+			Tab_Draw_Ctx :: struct { app: ^App, session: ^Session_M, tabs: []^Tab_M, edges: []f32, boxes: []^ui.Box, rename_tab: u32 }
+			tctx := Tab_Draw_Ctx{app = app, session = s, tabs = tabs, edges = edges, boxes = boxes}
 			ui.next({height = ui.pct(1)})
-			res := ui.tabs_ex("###tabs", labels, nil, &selected, {style = .Underline, content = proc(user: rawptr, it: ui.Tab_Content) {
-				ctx := (^Tab_Draw_Ctx)(user)
-				if it.index < 0 || it.index >= len(ctx.tabs) { return }
-				it.box.flags += {.Middle_Click}
-				t := ctx.tabs[it.index]
-				if it.index == 0 { ctx.rect = it.box.rect }
-				ctx.edges[it.index], ctx.edges[it.index+1] = it.box.rect.min.x, it.box.rect.max.x
-				tab_signal(ctx.app, ctx.app.main.win, ctx.app.host, ctx.session, t, it.index, it.box)
-				if ctx.app.tab_out.phase == .Idle && ctx.app.tab_source.tab == 0 { tab_drag_row(ctx.app, ctx.app.host, ctx.session, t, it.box) }
-				tab_preview(ctx.app, ctx.app.host, ctx.session, t, it.box)
-				if ui.signal(it.box).double_clicked { ctx.rename_tab = t.id }
-				prog := ""
-				if p := tab_pane(t, t.active); p != nil { prog = p.program }
-				brand := tab_brand(t)
-				st := tab_status(t)
-				light := ctx.app.theme_shown.light
-				if it.on && brand != .None {
-					// Color the rectangular underline tab's bottom edge with the active tool's brand color.
-					ui.tab_face(it.box, true, mark = brand_color(brand, light))
-				}
-				te := ui.font_size()
-				pad := math.round(te * 0.6)
-				ui.spacer(ui.px(pad))
-				if brand != .None {
-					brand_icon_box(fmt.temp("###tab_brand_{}", t.id), brand, math.round(te * 1.08), light)
-				} else {
-					ui.icon(program_icon(prog), te * 1.15)
-				}
-				ui.spacer(ui.px(math.round(te * 0.35)))
-				ui.next({width = ui.tab_title_width(it.label, 0, 0), height = ui.pct(1), text_pad = 0, font_size = te})
-				ui.build_box({.Draw_Text}, it.label)
-				if st != .None {
-					ui.spacer(ui.px(math.round(te * 0.35)))
-					status_dot_box(fmt.temp("###tab_st_{}", t.id), st, math.round(te * 0.52), light)
-				}
-				ui.spacer(ui.px(pad))
-			}, user = &tctx})
+			res: ui.Tabs_Result
+			if ui.tabs_over(.Folder, {ground = color_of(app.colors.background), flush = true}) {
+				res = ui.tabs_ex("###tabs", labels, nil, &selected, {style = .Folder, content = proc(user: rawptr, it: ui.Tab_Content) {
+					ctx := (^Tab_Draw_Ctx)(user)
+					if it.index < 0 || it.index >= len(ctx.tabs) { return }
+					it.box.flags += {.Middle_Click}
+					t := ctx.tabs[it.index]
+					ctx.boxes[it.index] = it.box
+					ctx.edges[it.index], ctx.edges[it.index+1] = it.box.rect.min.x, it.box.rect.max.x
+					tab_signal(ctx.app, ctx.app.main.win, ctx.app.host, ctx.session, t, it.index, it.box)
+					if ctx.app.tab_out.phase == .Idle && ctx.app.tab_source.tab == 0 { tab_drag_row(ctx.app, ctx.app.host, ctx.session, t, it.box) }
+					tab_preview(ctx.app, ctx.app.host, ctx.session, t, it.box)
+					if ui.signal(it.box).double_clicked { ctx.rename_tab = t.id }
+					title_tab_content(ctx.app, t, it.box, it.on, it.label)
+				}, user = &tctx})
+			}
 			if res.changed { tab_select(app, tabs[selected].id) }
 			if tctx.rename_tab != 0 { tab_select(app, tctx.rename_tab); rename_ask(app, .Tab) }
 			if res.closed >= 0 { tab_close_id(app, tabs[res.closed].rex_id) }
@@ -189,18 +236,27 @@ build_title :: proc(app: ^App, em: f32) {
 				app.menu_tab = tabs[res.menu].id
 				ui.menu_open(TAB_MENU, res.menu_at, from_keyboard = res.menu_keyboard)
 			}
-			tctx.rect.max.x = edges[len(tabs)]
-			main_tab_bar(app, s, tctx.rect, edges)
+			bar = boxes[0].rect
+			bar.max.x = edges[len(tabs)]
+			main_tab_bar(app, bar, edges)
+			if app.tab_out.phase == .Lifted && app.tab_out.from.window == app.main.win {
+				i := app.tab_out.from.gap
+				if i >= 0 && i < len(tabs) && tabs[i].id == app.tab_source.tab { tab_source_fade(&app.tab_out, app.main.win, i, boxes[i]) }
+			}
 		} else if s != nil && !app.settings_open && len(s.tabs) > 0 {
 			ui.next({width = ui.px(8 * em), height = ui.pct(1)})
-			r := ui.build_box({.Draw_Border}, "###tab_return").rect
-			main_tab_bar(app, s, r, []f32{r.min.x})
+			bar = ui.build_box({.Draw_Border}, "###tab_return").rect
+			main_tab_bar(app, bar, []f32{bar.min.x})
 		}
+		add: ^ui.Box
 		if s != nil && !app.settings_open {
-			tool(app, .New_Tab, em)
+			add = tool(app, .New_Tab, em)
 		}
 		ui.next({width = ui.fill(), height = ui.pct(1)})
-		ui.build_box({}, "###title_room")
+		room := ui.build_box({}, "###title_room")
+		if add != nil && app.tab_out.phase == .Lifted && len(s.tabs) > 0 {
+			tab_return_preview(app, tabs, boxes, bar, add, room)
+		}
 		if app.settings_open {
 			ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM), radius = em * 0.4})
 			if ui.button("back", icon = lucide.ARROW_LEFT, o = {tip = ui.key_tip(i18n.tr("Back to the shells"), {.Escape, {}}), icon_font = ui.lucide_icons()}).clicked { app.settings_open = false }

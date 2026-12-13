@@ -16,10 +16,13 @@ cancel_then_detach_only_tab_and_close_window :: proc(t: ^testing.T) {
 	if !ok { return }
 	session.wait_until(s, app, shell_ready, "first shell")
 	id, pane := shown_tab(app).id, focused_pane(app)
+	source := session.get(s, "tabs_0")
 	session.press(s, tab_pointer(s, id))
 	session.move(s, {1080, 330})
+	testing.expect(t, source.transparency > 0 && source.transparency < 1)
 	session.key(s, .Escape)
 	session.release(s, {1080, 330})
+	testing.expect(t, session.get(s, "tabs_0").transparency == 0)
 	testing.expect_value(t, app.tab_windows.count, 0)
 	testing.expect(t, focused_pane(app) == pane)
 	session.drag(s, tab_pointer(s, id), {1100, 340})
@@ -79,7 +82,30 @@ drag_terminal_to_window_and_back :: proc(t: ^testing.T) {
 	target := tab_pointer(s, first)
 	delta := platform.client_origin(s.win) - platform.client_origin(other.win)
 	target += {f32(delta.x), f32(delta.y)}
-	session.drag(other, session.center(session.wait_box(other, fmt.temp("tab{}", second))), target)
+	name := fmt.temp("tab{}", second)
+	before := session.get(s, "tabs_0").rect
+	detached := session.wait_box(other, name)
+	testing.expect(t, detached.a11y != nil && detached.a11y.role == .Tab && detached.a11y.selected == true)
+	session.press(other, session.center(detached))
+	session.move(other, target)
+	normal_frame := s.app_frame
+	s.app_frame = app.tab_out.program.frame
+	session.frame(s)
+	s.app_frame = normal_frame
+	marker := session.get(s, "tab_out_marker")
+	shifted := session.get(s, fmt.temp("tab_shift_{}", first))
+	testing.expect_value(t, marker.rect.min.x, before.min.x)
+	testing.expect_value(t, marker.size.x, app.tab_out.tab_rect.max.x - app.tab_out.tab_rect.min.x)
+	testing.expect_value(t, shifted.rect.min.x, marker.rect.max.x)
+	testing.expect(t, marker.parent.rect.max.x >= marker.rect.max.x && marker.size.y > 0)
+	testing.expect(t, session.get(s, "tabs_0").rect == before)
+	fade := session.get(other, name).transparency
+	testing.expect(t, fade > 0 && fade < 1)
+	session.key(other, .Escape)
+	session.release(other, target)
+	testing.expect(t, session.find(s, "tab_out_marker") == nil)
+	testing.expect(t, session.get(other, name).transparency == 0 && session.get(s, "tabs_0").transparency == 0)
+	session.drag(other, session.center(session.get(other, name)), target)
 	session.wait_until(s, second, proc(s: ^session.Session, id: u32) -> bool {
 		app := (^App)(s.user)
 		return app.tab_windows.count == 0 && shown_session(app).tabs[0].id == id && shown_tab(app).id == id
