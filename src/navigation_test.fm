@@ -221,6 +221,7 @@ return_detached_tab_at_end_of_narrow_strip :: proc(t: ^testing.T) {
 	// With no free space the room has no visible box in the test driver's queries.
 	room := add_before.next.rect
 	add_rect := add_before.rect
+	picker_width := session.get(s, "session").size.x
 	caption := session.get(s, "titlebar").rect
 	detached := session.wait_box(other, fmt.temp("tab{}", first))
 	extent := detached.rect.max.x - detached.rect.min.x
@@ -229,23 +230,34 @@ return_detached_tab_at_end_of_narrow_strip :: proc(t: ^testing.T) {
 	target := [2]f32{room.max.x - 1 + f32(delta.x), caption.max.y - 1 + f32(delta.y)}
 	session.press(other, session.center(detached))
 	session.move(other, target)
-	session.wait_box(s, "tab_return_line")
-	mark := session.get(s, "tab_return_line")
+	mark := session.wait_box(s, "tab_out_marker")
+	plus := session.get(s, "tab_return_add")
+	picker := session.get(s, "session")
 	testing.expect_value(t, app.tab_out.place.gap, 1)
-	testing.expect(t, mark.rect.min.x <= tab_before.max.x && mark.rect.max.x >= tab_before.max.x && mark.rect.max.x <= add_rect.min.x)
-	testing.expect(t, mark.size.x >= 2 && mark.size.y >= (caption.max.y - caption.min.y) * 0.5 && mark.target_bg.a == 1)
-	testing.expect(t, session.find(s, "tab_out_marker") == nil && session.find(s, "tab_return_add") == nil)
+	testing.expect_value(t, mark.rect.min.x, tab_before.max.x)
+	testing.expect_value(t, mark.size.x, extent)
+	testing.expect(t, mark.rect.max.x <= plus.rect.min.x && plus.rect.max.x <= picker.rect.min.x)
+	testing.expect(t, app.tab_out.preview_drawn && picker.size.x < picker_width && session.find(s, "session_name") == nil)
 	tab := session.get(s, "tabs_0")
 	add := session.get(s, "new_tab")
 	testing.expect(t, tab.rect == tab_before && tab.transparency == 0)
-	testing.expect(t, add.rect == add_rect && add.transparency == 0)
+	testing.expect(t, add.rect == add_rect && add.transparency == 1 && plus.text == add.text)
+	wide := s.win.size
+	room = add.next.rect
+	session.resize(s, {wide.x - int(room.max.x - room.min.x), wide.y})
+	session.wait_gone(s, "tab_out_marker")
+	testing.expect(t, app.tab_out.place.window == s.win && app.tab_out.place.gap == 1 && !app.tab_out.preview_drawn)
+	testing.expect(t, session.find(s, "tab_return_add") == nil && session.get(s, "new_tab").transparency == 0)
+	testing.expect(t, session.get(s, "tabs_0").rect == tab_before && session.find(s, "session_name") == nil)
+	session.resize(s, wide)
+	session.wait_box(s, "tab_out_marker")
 	session.release(other, target)
 	session.wait_until(s, [2]u32{second, first}, proc(s: ^session.Session, order: [2]u32) -> bool {
 		app := (^App)(s.user)
 		tabs := shown_session(app).tabs
 		return app.tab_windows.count == 0 && len(tabs) == 2 && tabs[0].id == order[0] && tabs[1].id == order[1]
 	}, "drop moves the first tab to the end")
-	testing.expect(t, session.find(s, "tab_return_line") == nil)
+	testing.expect(t, session.find(s, "tab_out_marker") == nil && session.find(s, "session_name") != nil)
 }
 
 @(test)

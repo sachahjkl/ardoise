@@ -13,7 +13,8 @@ Every terminal session you have, on this computer and on the others, in one wind
 - **Separate windows.** Drag a session or tab out of the sidebar, or drag a tab out of the title bar.
   Drag a detached tab by its label back into the title bar to choose its position.
   Drop it in the empty space before the title bar controls to put it last.
-  If the full tab does not fit, a vertical line marks its position.
+  If space is tight, the session picker shows only its icon during the drag.
+  If the tab still does not fit, its floating preview stays visible.
   Drop a detached session on its computer to keep its position. Press Escape to cancel a drag.
   Closing the separate window also returns the session or tab to its original position.
 - **Shells that stay.** Shells run in Rex. Close the window and open it again: each pane comes back on your last

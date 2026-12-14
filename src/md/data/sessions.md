@@ -26,10 +26,10 @@ reference terminal fed by it.
   A returning tab can land across the full height of the title bar, up to the window controls.
   The space after the last visible tab selects the final gap. An empty strip offers one gap.
   Resolve the gap to a Rex neighbour before moving the tab. A drop on another session still transfers the tab through Rex.
-  Keep the source in place until release. If the slot fits, draw it and displace the tabs and add button.
-  If the slot does not fit, keep the tabs and add button in place. Mark the gap with a vertical line.
-  The line stays visible at the end of the strip, even when the last tab touches the add button.
-  Preserve their hit boxes so that a stationary pointer keeps the same destination. Keep the window controls clear.
+  Keep the source in place until release. If the slot fits, draw the tinted tab and displace the tabs and add button.
+  If the slot needs more space, show only the session picker's icon for the rest of the drag.
+  Base that choice on available width. Keep tab widths and gap positions independent of pointer movement.
+  Keep the tab and add button hit boxes in place. If the slot still does not fit, keep the floating drag card visible.
 - **Move the running terminal, not a copy.** Rex changes window order, transfers windows between sessions on one
   server and moves blocks beside an anchor. A drag retains IDs, never pointers into a replaceable model. Alt-drag
   leaves normal terminal selection and mouse reporting alone. Sidebar rows and title tabs can open windows.

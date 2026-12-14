@@ -33,6 +33,7 @@ CONNECTING_SAY_MS :: 400.0
 view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app := (^App)(h.user)
 	app.frame += 1
+	if app.tab_out.place.window == h.win && app.tab_out.place.bar == TITLE_BAR { app.tab_out.preview_drawn = false }
 	em := ui.font_size()
 	if prefs_page.themes_file_poll(&app.themes_file, &h.state) { host.host_settle(h) }
 	// the shells' faces, at the first build and whenever the chosen text faces change: its bold and its italic
@@ -184,19 +185,7 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 	pos := rect.min - origin
 	height := rect.max.y - rect.min.y
 	add_x := max(rect.max.x + slot.max.x - slot.min.x, add.rect.min.x)
-	if add_x + add.size.x > room.rect.max.x {
-		width := max(2, math.round(2 * ui.scale()))
-		inset := math.round(height * 0.18)
-		// At the final gap, draw inside the edge so the add button cannot hide the line.
-		x := clamp(slot.min.x - width * 0.5, rect.min.x, max(rect.min.x, add.rect.min.x - width))
-		accent := ui.theme_color("accent")
-		accent.a = 1
-		ui.next({fixed_x = x - origin.x, fixed_y = pos.y + inset, fixed_w = width, fixed_h = height - 2 * inset,
-			bg = accent, radius = width * 0.5})
-		ui.build_box({.Draw_Background}, "###tab_return_line")
-		m.preview_drawn = true
-		return
-	}
+	if add_x + add.size.x > room.rect.max.x { return }
 	ui.next({fixed_x = pos.x, fixed_y = pos.y, fixed_w = max(0, add_x - rect.min.x), fixed_h = height})
 	if ui.parent(ui.build_box({.Clip}, "###tab_return_layer")) {
 		if ui.tabs_over(.Folder, {ground = color_of(app.colors.background), flush = true}) {
@@ -232,6 +221,30 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 }
 
 @(private = "file")
+tab_return_compact_picker :: proc(app: ^App, tabs: []^Tab_M, has_picker: bool) -> bool {
+	m := &app.tab_out
+	if !has_picker || m.phase != .Lifted || m.from.window == app.main.win || app.tab_source.tab == 0 ||
+		app.host == nil || app.tab_source.host != rex_id_u32(app.host.id) {
+		app.tab_return_strip_width = nil
+		return false
+	}
+	if app.tab_return_strip_width != nil { return true }
+	room := ui.prev_box("###title_room")
+	if room == nil || room.last_build + 1 != ui.current_state().build_index { return false }
+	if m.tab_rect.max.x - m.tab_rect.min.x <= room.size.x { return false }
+	width: f32
+	if len(tabs) > 0 {
+		strip := ui.prev_box("###tabs")
+		if strip == nil || strip.last_build != room.last_build { return false }
+		width = strip.size.x
+	}
+	// Latch the unshifted width so the freed room goes to the return slot, not the existing tabs.
+	app.tab_return_strip_width = width
+	host.host_settle(&app.main)
+	return true
+}
+
+@(private = "file")
 build_title :: proc(app: ^App, em, side_width: f32) {
 	ui.next({width = ui.fill(), height = ui.px(math.round(em * TAB_BAR_EM))})
 	if ui.title_bar("###titlebar") {
@@ -243,6 +256,7 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 		bar: ui.Rect
 		edges: []f32
 		if s != nil && !app.settings_open { tabs = main_tabs(app, s) }
+		compact_picker := tab_return_compact_picker(app, tabs, side_width == 0 && s != nil && !app.settings_open)
 		if len(tabs) > 0 {
 			labels, _ := memory.make_slice(string, len(tabs), context.temp_allocator)
 			edges, _ = memory.make_slice(f32, len(tabs) + 1, context.temp_allocator)
@@ -254,7 +268,9 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 			boxes, _ = memory.make_slice(^ui.Box, len(tabs), context.temp_allocator)
 			Tab_Draw_Ctx :: struct { app: ^App, session: ^Session_M, tabs: []^Tab_M, edges: []f32, boxes: []^ui.Box, rename_tab: u32 }
 			tctx := Tab_Draw_Ctx{app = app, session = s, tabs = tabs, edges = edges, boxes = boxes}
-			ui.next({height = ui.pct(1)})
+			width := ui.children_sum(0)
+			if locked, ok := app.tab_return_strip_width.?; ok { width = ui.px(locked) }
+			ui.next({width = width, height = ui.pct(1)})
 			res: ui.Tabs_Result
 			if ui.tabs_over(.Folder, {ground = color_of(app.colors.background), flush = true}) {
 				res = ui.tabs_ex("###tabs", labels, nil, &selected, {style = .Folder, framed = true, content = proc(user: rawptr, it: ui.Tab_Content) {
@@ -309,17 +325,19 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 				if ui.parent(picker) {
 					ui.space(ui.SPACE_2)
 					ui.icon(lucide.LAYERS_2, em, nil, ui.lucide_icons())
-					ui.space(ui.ICON_GAP)
-					ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
-					ui.build_box({.Draw_Text}, fmt.temp("{}###session_name", ui.text_shown(name)))
-					ui.space(ui.ICON_GAP)
-					if ui.machined() {
-						ui.next({width = ui.px(2 * max(1, math.round(ui.scale()))), height = ui.px(math.round(em * 1.25)), bg = ui.color("border")})
-						ui.build_box({.Draw_Background, .Groove}, "###session_groove")
-						ui.space(ui.SPACE_2)
+					if !compact_picker {
+						ui.space(ui.ICON_GAP)
+						ui.next({width = ui.text_size(), height = ui.pct(1), text_pad = 0})
+						ui.build_box({.Draw_Text}, fmt.temp("{}###session_name", ui.text_shown(name)))
+						ui.space(ui.ICON_GAP)
+						if ui.machined() {
+							ui.next({width = ui.px(2 * max(1, math.round(ui.scale()))), height = ui.px(math.round(em * 1.25)), bg = ui.color("border")})
+							ui.build_box({.Draw_Background, .Groove}, "###session_groove")
+							ui.space(ui.SPACE_2)
+						}
+						ui.next({width = ui.px(em * 0.85), height = ui.pct(1), text_pad = 0, font = ui.lucide_icons(), font_size = math.round(em * 0.85), text_align = .Center})
+						ui.build_box({.Draw_Text, .No_Text_Trunc}, lucide.CHEVRON_DOWN + "###session_chevron")
 					}
-					ui.next({width = ui.px(em * 0.85), height = ui.pct(1), text_pad = 0, font = ui.lucide_icons(), font_size = math.round(em * 0.85), text_align = .Center})
-					ui.build_box({.Draw_Text, .No_Text_Trunc}, lucide.CHEVRON_DOWN + "###session_chevron")
 					ui.space(ui.SPACE_2)
 				}
 				sig := ui.signal(picker)

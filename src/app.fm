@@ -83,6 +83,7 @@ App :: struct {
 	tab_drag: Tab_Drag,
 	tab_out: ui.Tab_Out,
 	tab_source: Tab_Address,
+	tab_return_strip_width: Maybe(f32),
 	tab_windows: collections.Array(Tab_Window),
 	drawing_tab: u32,
 	pane_drag: Pane_Drag,
