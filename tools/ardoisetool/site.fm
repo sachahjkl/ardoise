@@ -5,8 +5,6 @@
 // address, names and colours, and its own check of the downloads. {{version}} in the home page is the last version.
 // The site sells nothing yet: the shop (Meta.shop) comes with ardoise's Paddle product.
 
-fmt :: #import "std:format"
-json :: #import "std:encoding/json"
 tk_site :: #import "trame:site"
 toolbox :: #import "trame:toolbox"
 
@@ -33,32 +31,6 @@ site_command :: proc() -> toolbox.Command {
 	return tk_site.command({meta = site_meta(), pages = {version_mark = VERSION_MARK, downloads = SITE_DOWNLOADS[:]}, extra = site_downloads, images = tk_site.images_default()})
 }
 
-// A browser of each system (what it says it runs on), and the download the home page offers it: the file of the
-// button, and the other system's in the line under it. A phone gets the first of SITE_DOWNLOADS: whoever reads it there
-// installs it on a computer.
-@(private = "file")
-Site_System :: struct { name, agent, platform, data, button, other: string }
-
-@(private = "file")
-SITE_SYSTEMS := [3]Site_System{
-	{"Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", "Win32", "Windows", "-windows-x64.zip", "-linux-x64.tar.gz"},
-	{"Linux", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", "Linux x86_64", "Linux", "-linux-x64.tar.gz", "-windows-x64.zip"},
-	{"Android", "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36", "Linux armv8l", "Android", "-windows-x64.zip", "-linux-x64.tar.gz"},
-}
-
-// The site check's own step: the home page, as each system's browser sees it, offers that system's file.
 site_downloads :: proc(s: ^tk_site.Check) {
-	for sys in SITE_SYSTEMS {
-		tk_site.check_call(s, "Emulation.setUserAgentOverride", fmt.temp(`{{"userAgent":{},"platform":{},"userAgentMetadata":{{"platform":{},"platformVersion":"","architecture":"x86","model":"","mobile":false}}}}`,
-			(json.quote(sys.agent, context.temp_allocator) or_else `""`), (json.quote(sys.platform, context.temp_allocator) or_else `""`), (json.quote(sys.data, context.temp_allocator) or_else `""`)))
-		if !tk_site.check_go(s, "index.html") { continue }
-		// (the button shown: the one with a box)
-		button :: `[...document.querySelectorAll('.hero [data-download-os]')].find((e) => e.getClientRects().length > 0)`
-		other :: `[...document.querySelectorAll('.hero [data-download-others]')].find((e) => e.getClientRects().length > 0).querySelector('a')`
-		tk_site.check_expect(s, tk_site.check_true(s, fmt.temp(`{}.href.endsWith({})`, button, (json.quote(sys.button, context.temp_allocator) or_else `""`))),
-			fmt.temp("index.html, {}: the button is {} ({})", sys.name, sys.button, tk_site.check_text(s, button + ".href")))
-		tk_site.check_expect(s, tk_site.check_true(s, fmt.temp(`{}.href.endsWith({})`, other, (json.quote(sys.other, context.temp_allocator) or_else `""`))),
-			fmt.temp("index.html, {}: the other is {} ({})", sys.name, sys.other, tk_site.check_text(s, other + ".href")))
-	}
-	tk_site.check_call(s, "Emulation.setUserAgentOverride", `{"userAgent":""}`)   // (the browser's own again)
+	tk_site.check_downloads(s, .Windows, "-windows-x64.zip", "-linux-x64.tar.gz")
 }
