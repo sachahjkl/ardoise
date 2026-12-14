@@ -3,6 +3,11 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.16.3] - 2026-12-14 12:44
+
+### Fixed
+- **Detached tab dragging**: The preview shows the tab icon and title. Drop a detached tab anywhere in the title strip before the controls, including after the last tab. In a narrow window, the session picker can show only its icon to make room for the returning tab.
+
 ## [0.16.2] - 2026-12-13 14:15
 
 ### Fixed
@@ -239,6 +244,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.16.3]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.3
 [0.16.2]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.2
 [0.16.1]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.1
 [0.16.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.0
