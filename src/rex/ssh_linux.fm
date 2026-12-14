@@ -36,7 +36,7 @@ ssh_tunnel_open :: proc(dest, remote_sock: string, timeout: time.Duration = 8 * 
 	local_sock := fmt.temp("{}/rex-{}-{}.sock", dir, int(posix.getpid()), seq)
 	_ = os.remove(local_sock)
 	fwd := fmt.temp("{}:{}", local_sock, rsock)
-	cmd := [?]string{
+	cmd := string.[
 		"ssh", "-N", "-T",
 		"-o", "ExitOnForwardFailure=yes",
 		"-o", "StreamLocalBindUnlink=yes",
@@ -49,7 +49,7 @@ ssh_tunnel_open :: proc(dest, remote_sock: string, timeout: time.Duration = 8 * 
 		"-o", "ConnectTimeout=5",
 		"-L", fwd,
 		"--", dest,
-	}
+	]
 	p, err := process.start({command = cmd[:]})
 	if err != .None {
 		return nil, fmt.temp("cannot start ssh for {}", dest)

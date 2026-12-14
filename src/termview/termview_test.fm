@@ -332,7 +332,7 @@ fresh_box_snaps_scrollbar_and_resize_stays_at_bottom :: proc(t: ^testing.T) { un
 	testing.expectf(t, abs(h.box.view_off.y - lim1) < 1.0, "fresh box starts at bottom on frame 1 (off={}, lim={})", h.box.view_off.y, lim1)
 
 	// Squish-squash resize vertically and horizontally: viewport must stay pinned at the bottom.
-	sizes := [?][2]f32{{800, 140}, {320, 140}, {800, 360}, {420, 180}, {800, 300}}
+	sizes := ([2]f32).[{800, 140}, {320, 140}, {800, 360}, {420, 180}, {800, 300}]
 	for sz in sizes {
 		h.w, h.h = sz.x, sz.y
 		session.frames(s, 3)
