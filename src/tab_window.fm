@@ -5,6 +5,7 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 host :: #import "trame:host"
+lucide :: #import "trame:lucide"
 #import "trame:platform"
 #import "trame:ui"
 
@@ -31,8 +32,34 @@ tab_windows_init :: proc(app: ^App) {
 		dialog = {width_em = 64, height_em = 36, resizable = true}})
 	app.tab_out.renderer = &app.shared.r
 	// A system drag needs both the main strip and the detached source. An inner frame skips view windows.
-	app.tab_out.program = {user = app, ended = tab_ended,
+	app.tab_out.program = {user = app, ended = tab_ended, card = tab_drag_card,
+		card_surface = proc(user: rawptr, _: u64) -> ui.Tab_Surface {
+			return {ground = color_of((^App)(user).colors.background)}
+		},
 		frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) }}
+}
+
+tab_drag_card :: proc(user: rawptr, tab: u64) {
+	app := (^App)(user)
+	a := app.tab_source
+	h := tab_host(app, a)
+	if h == nil { return }
+	s := model_session(h.model, a.session)
+	if s == nil { return }
+	em := ui.font_size()
+	ui.parent_box().ink = color_of(app.colors.foreground)
+	ui.spacer(ui.px(em * 0.6))
+	label := s.name
+	if t := session_tab(s, u32(tab)); t != nil {
+		tab_program_icon(app, t, em)
+		label = tab_label(t)
+	} else {
+		ui.icon(lucide.LAYERS_2, em, nil, ui.lucide_icons())
+	}
+	ui.spacer(ui.px(em * 0.35))
+	ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0})
+	ui.build_box({.Draw_Text}, fmt.temp("{}###drag_title", ui.text_shown(label)))
+	ui.spacer(ui.px(em * 0.6))
 }
 
 terminal_frame :: proc(app: ^App) {
@@ -132,16 +159,20 @@ tab_signal :: proc(app: ^App, win: ^platform.Window, h: ^Host, s: ^Session_M, t:
 }
 
 tab_source_fade :: proc(m: ^ui.Tab_Out, win: ^platform.Window, i: int, box: ^ui.Box) {
-	// The system takes its card from the first rendered frame after lift.
-	if ui.tab_out_lifted(m, win, TITLE_BAR, i) && (!m.picture_asked || m.started) {
+	if ui.tab_out_lifted(m, win, TITLE_BAR, i) {
 		if body := box.first; body != nil { body.transparency = 0.5 }
 	}
 }
 
-main_tab_bar :: proc(app: ^App, rect: ui.Rect, edges: []f32) {
+main_tab_bar :: proc(app: ^App, rect: ui.Rect, edges: []f32, caption, room: ui.Rect) {
 	m := &app.tab_out
 	if app.tab_source.session != 0 && app.tab_source.tab == 0 { return }
-	ui.tab_out_bar(m, app.main.win, TITLE_BAR, rect, edges)
+	target := rect
+	if m.from.window != nil && m.from.window != app.main.win {
+		target.min.y = caption.min.y
+		target.max = {room.max.x, caption.max.y}
+	}
+	ui.tab_out_bar(m, app.main.win, TITLE_BAR, target, edges)
 	if m.phase != .Lifted { return }
 	a := app.tab_source
 	app.tab_drag = {a.host, a.session, a.tab, app.main.state.active_key[.Left]}
@@ -272,6 +303,7 @@ tab_window_build :: proc(v: ^ui.View, app: ^App) {
 		t := shown_tab(app)
 		if t == nil { return }
 		w.win = ui.current_state().window
+		defer ui.tab_out_card(&app.tab_out, w.win)
 		extras_build(app)
 		label := tab_label(t)
 		ui.view_title(v, label)

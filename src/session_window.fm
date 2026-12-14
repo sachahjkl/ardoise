@@ -45,7 +45,7 @@ sidebar_window_drag :: proc(app: ^App, item: Sidebar_Item, sig: ui.Signal) {
 	if a.tab != 0 && item.session == 0 { return }
 	r := sig.box.rect
 	ui.tab_out_bar(m, app.main.win, bar, r, []f32{r.min.y, r.max.y}, true)
-	if ui.tab_out_lifted(m, app.main.win, bar, 0) && (!m.picture_asked || m.started) {
+	if ui.tab_out_lifted(m, app.main.win, bar, 0) {
 		sig.box.transparency = 0.65
 	}
 	if m.phase != .Lifted || m.place.window != app.main.win || m.place.bar != bar { return }
@@ -120,6 +120,7 @@ session_window_build :: proc(app: ^App, w: ^Tab_Window, v: ^ui.View) {
 	s := shown_session(app)
 	if s == nil { return }
 	w.win = ui.current_state().window
+	defer ui.tab_out_card(&app.tab_out, w.win)
 	ui.view_title(v, s.name)
 	extras_build(app)
 	if ui.view_header_tools(v) {
@@ -133,7 +134,7 @@ session_window_build :: proc(app: ^App, w: ^Tab_Window, v: ^ui.View) {
 		ui.tab_out_signal(m, w.win, HOST_RETURN, 0, 0, label)
 		r := label.box.rect
 		ui.tab_out_bar(m, w.win, HOST_RETURN, r, []f32{r.min.x, r.max.x})
-		if ui.tab_out_lifted(m, w.win, HOST_RETURN, 0) && (!m.picture_asked || m.started) {
+		if ui.tab_out_lifted(m, w.win, HOST_RETURN, 0) {
 			label.box.transparency = 0.65
 		}
 	}

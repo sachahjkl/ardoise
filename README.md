@@ -11,7 +11,10 @@ Every terminal session you have, on this computer and on the others, in one wind
   Ctrl+Shift+K switches sessions. Ardoise remembers each pane's text zoom when you reopen the window.
   Ctrl+0 or the title bar zoom pill resets the focused pane's zoom.
 - **Separate windows.** Drag a session or tab out of the sidebar, or drag a tab out of the title bar.
-  Drag the label back to choose its position. Drop a session on its computer to keep its position.
+  Drag a detached tab by its label back into the title bar to choose its position.
+  Drop it in the empty space before the title bar controls to put it last.
+  If the full tab does not fit, a vertical line marks its position.
+  Drop a detached session on its computer to keep its position. Press Escape to cancel a drag.
   Closing the separate window also returns the session or tab to its original position.
 - **Shells that stay.** Shells run in Rex. Close the window and open it again: each pane comes back on your last
   focused session with its screen and scroll position intact.

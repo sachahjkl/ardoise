@@ -128,6 +128,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	}
 	taskbar_follow(app)
 	title_follow(app)
+	ui.tab_out_card(&app.tab_out, app.main.win)
 }
 
 ////////////////////////////////
@@ -143,27 +144,28 @@ tool :: proc(app: ^App, a: Action, em: f32) -> ^ui.Box {
 	return sig.box
 }
 
-title_tab_content :: proc(app: ^App, t: ^Tab_M, on: bool, label: string) {
+tab_program_icon :: proc(app: ^App, t: ^Tab_M, em: f32) {
 	prog := ""
 	if p := tab_pane(t, t.active); p != nil { prog = p.program }
-	brand := tab_brand(t)
-	st := tab_status(t)
-	light := app.theme_shown.light
+	if brand := tab_brand(t); brand != .None {
+		brand_icon_box(fmt.temp("###tab_brand_{}", t.id), brand, math.round(em * 1.08), app.theme_shown.light)
+	} else {
+		ui.icon(program_icon(prog), em * 1.15)
+	}
+}
+
+title_tab_content :: proc(app: ^App, t: ^Tab_M, on: bool, label: string) {
 	if on { ui.parent_box().ink = color_of(app.colors.foreground) }
 	te := ui.font_size()
 	pad := math.round(te * 0.6)
 	ui.spacer(ui.px(pad))
-	if brand != .None {
-		brand_icon_box(fmt.temp("###tab_brand_{}", t.id), brand, math.round(te * 1.08), light)
-	} else {
-		ui.icon(program_icon(prog), te * 1.15)
-	}
+	tab_program_icon(app, t, te)
 	ui.spacer(ui.px(math.round(te * 0.35)))
 	ui.next({width = ui.tab_title_width(label, 0, 0), height = ui.pct(1), text_pad = 0, font_size = te})
 	ui.build_box({.Draw_Text}, label)
-	if st != .None {
+	if st := tab_status(t); st != .None {
 		ui.spacer(ui.px(math.round(te * 0.35)))
-		status_dot_box(fmt.temp("###tab_st_{}", t.id), st, math.round(te * 0.52), light)
+		status_dot_box(fmt.temp("###tab_st_{}", t.id), st, math.round(te * 0.52), app.theme_shown.light)
 	}
 	ui.spacer(ui.px(pad))
 }
@@ -178,9 +180,24 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 	source := session_tab(model_session(app.host.model, app.tab_source.session), app.tab_source.tab)
 	if source == nil { return }
 	// Keep every hit box at its original edge. Only the paint layer extends into free title space.
-	pos := rect.min - ui.parent_box().rect.min
+	origin := ui.parent_box().rect.min
+	pos := rect.min - origin
 	height := rect.max.y - rect.min.y
-	ui.next({fixed_x = pos.x, fixed_y = pos.y, fixed_w = max(0, room.rect.max.x - rect.min.x), fixed_h = height})
+	add_x := max(rect.max.x + slot.max.x - slot.min.x, add.rect.min.x)
+	if add_x + add.size.x > room.rect.max.x {
+		width := max(2, math.round(2 * ui.scale()))
+		inset := math.round(height * 0.18)
+		// At the final gap, draw inside the edge so the add button cannot hide the line.
+		x := clamp(slot.min.x - width * 0.5, rect.min.x, max(rect.min.x, add.rect.min.x - width))
+		accent := ui.theme_color("accent")
+		accent.a = 1
+		ui.next({fixed_x = x - origin.x, fixed_y = pos.y + inset, fixed_w = width, fixed_h = height - 2 * inset,
+			bg = accent, radius = width * 0.5})
+		ui.build_box({.Draw_Background}, "###tab_return_line")
+		m.preview_drawn = true
+		return
+	}
+	ui.next({fixed_x = pos.x, fixed_y = pos.y, fixed_w = max(0, add_x - rect.min.x), fixed_h = height})
 	if ui.parent(ui.build_box({.Clip}, "###tab_return_layer")) {
 		if ui.tabs_over(.Folder, {ground = color_of(app.colors.background), flush = true}) {
 			for t, i in tabs {
@@ -206,7 +223,12 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 			m.preview_drawn = true
 		}
 	}
-	if rect.max.x + slot.max.x - slot.min.x > add.rect.min.x { add.transparency = 1 }
+	if add_x > add.rect.min.x {
+		add.transparency = 1
+		ui.next({fixed_x = add_x - origin.x, fixed_y = add.rect.min.y - origin.y, fixed_w = add.size.x, fixed_h = add.size.y,
+			font = add.font, font_size = add.font_size, fg = add.target_text, text_pad = add.text_pad, text_align = .Center})
+		ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###tab_return_add", add.text))
+	}
 }
 
 @(private = "file")
@@ -219,10 +241,11 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 		tabs: []^Tab_M
 		boxes: []^ui.Box
 		bar: ui.Rect
+		edges: []f32
 		if s != nil && !app.settings_open { tabs = main_tabs(app, s) }
 		if len(tabs) > 0 {
 			labels, _ := memory.make_slice(string, len(tabs), context.temp_allocator)
-			edges, _ := memory.make_slice(f32, len(tabs) + 1, context.temp_allocator)
+			edges, _ = memory.make_slice(f32, len(tabs) + 1, context.temp_allocator)
 			selected := 0
 			for t, i in tabs {
 				labels[i] = fmt.temp("{}###tab{}", tab_label(t), t.id)
@@ -257,15 +280,6 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 			}
 			bar = boxes[0].rect
 			bar.max.x = edges[len(tabs)]
-			main_tab_bar(app, bar, edges)
-			if app.tab_out.phase == .Lifted && app.tab_out.from.window == app.main.win {
-				i := app.tab_out.from.gap
-				if i >= 0 && i < len(tabs) && tabs[i].id == app.tab_source.tab { tab_source_fade(&app.tab_out, app.main.win, i, boxes[i]) }
-			}
-		} else if s != nil && !app.settings_open && len(s.tabs) > 0 {
-			ui.next({width = ui.px(8 * em), height = ui.pct(1)})
-			bar = ui.build_box({.Draw_Border}, "###tab_return").rect
-			main_tab_bar(app, bar, []f32{bar.min.x})
 		}
 		add: ^ui.Box
 		if s != nil && !app.settings_open {
@@ -273,7 +287,16 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 		}
 		ui.next({width = ui.fill(), height = ui.pct(1)})
 		room := ui.build_box({}, "###title_room")
-		if add != nil && app.tab_out.phase == .Lifted && len(s.tabs) > 0 {
+		if add != nil {
+			if len(tabs) == 0 {
+				bar = {{add.rect.min.x, caption.rect.min.y}, {add.rect.min.x, caption.rect.max.y}}
+				edges = []f32{bar.min.x}
+			}
+			main_tab_bar(app, bar, edges, caption.rect, room.rect)
+			if app.tab_out.from.window == app.main.win {
+				i := app.tab_out.from.gap
+				if i >= 0 && i < len(tabs) && tabs[i].id == app.tab_source.tab { tab_source_fade(&app.tab_out, app.main.win, i, boxes[i]) }
+			}
 			tab_return_preview(app, tabs, boxes, bar, add, room)
 		}
 		if side_width == 0 {

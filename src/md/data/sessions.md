@@ -13,21 +13,23 @@ reference terminal fed by it.
 
 - **One terminal strip.** The active tab joins the terminal surface. A detached tab keeps its title,
   program icon and status dot in the same compact caption. Its title replaces the repeated window heading.
-  The returning tab uses the same dimensions, so lifting the tab does not change its grip.
   The caption owns the only baseline. The active tab interrupts it. A tinted folder shows the return position.
-  Keep the terminal background opaque even while dragging. Fade only the content of the source tab.
+  Use the shared Trame drag card with the program icon and title. Keep the pointer grip from the pressed label.
+  Do not capture terminal output or caption pixels. Keep the terminal background opaque and fade the source label.
   The selected title and shell icon use the terminal foreground, independent of window focus.
-  Keep brand colours in the icon. Neither selection nor insertion adds a stripe to the tab.
+  Keep brand colours in the icon. The selected tab and the full return preview use the folder shape without a stripe.
 - **A native window is a place to draw one tab.** Keep its host, session and tab IDs across model changes.
   A detached session owns its entire strip and draws its selected tab. Only one window sends each pane's size.
   Keep the session grip and terminal tabs in one caption. The selected tab uses the same terminal colours as the main window.
   Keep the same stream and terminal view even when
   the main window switches sessions. Closing the extra window returns the tab to its place in Rex.
-  A drop in the main strip selects a gap among visible tabs. Resolve that gap to a Rex neighbour before
-  moving the tab. A drop on another session still transfers the tab through Rex.
-  Keep the source in place until release. Fade it after the drag card capture so the card stays opaque.
-  On return, draw the slot and displaced neighbours over the unchanged strip. Measuring displaced tabs
-  for the next hit test makes a stationary pointer change its own destination.
+  A returning tab can land across the full height of the title bar, up to the window controls.
+  The space after the last visible tab selects the final gap. An empty strip offers one gap.
+  Resolve the gap to a Rex neighbour before moving the tab. A drop on another session still transfers the tab through Rex.
+  Keep the source in place until release. If the slot fits, draw it and displace the tabs and add button.
+  If the slot does not fit, keep the tabs and add button in place. Mark the gap with a vertical line.
+  The line stays visible at the end of the strip, even when the last tab touches the add button.
+  Preserve their hit boxes so that a stationary pointer keeps the same destination. Keep the window controls clear.
 - **Move the running terminal, not a copy.** Rex changes window order, transfers windows between sessions on one
   server and moves blocks beside an anchor. A drag retains IDs, never pointers into a replaceable model. Alt-drag
   leaves normal terminal selection and mouse reporting alone. Sidebar rows and title tabs can open windows.
