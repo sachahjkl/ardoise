@@ -5,7 +5,7 @@
 
 update :: #import "trame:update"
 
-PRODUCT :: update.Product{
+PRODUCT :: update.Product {
 	name         = "ardoise",
 	sign_context = "ardoise-update-v1\n",
 	public_key   = "d6ZaDI3BWHESaHlk9X5egQqYvzAIc4Wb726zQ8A8XWI",

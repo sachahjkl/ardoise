@@ -10,14 +10,14 @@ fmt :: #import "std:format"
 changelog :: #import "trame:changelog"
 toolbox :: #import "trame:toolbox"
 
-VT_HEADERS     :: "build/vt/ghostty/include/ghostty/vt"
+VT_HEADERS :: "build/vt/ghostty/include/ghostty/vt"
 GHOSTTY_COMMIT :: "58deb5fb92503433c9da25047f9e7932b0ef1a2c"
 
 // The packages that have tests. One thread for the program's: its tests share one interface.
-TESTS := [4]toolbox.Test_Package{
+TESTS := [4]toolbox.Test_Package {
 	{path = "src", one_thread = true}, {path = "src/vt"}, {path = "src/termview", one_thread = true}, {path = "src/rex"},
 }
-CHECKS := [1]toolbox.Build_Check{check_vt_binding}
+CHECKS := [1]toolbox.Build_Check {check_vt_binding}
 
 build_options :: proc() -> toolbox.Build_Options {
 	p := project()
@@ -43,7 +43,7 @@ read_bytes :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
 
 read_text :: proc(path: string) -> string {
 	data, ok := read_bytes(context.temp_allocator, path)
-	return ok ? string(data) : ""
+	return ok ?string(data): ""
 }
 
 // A folder, with its parents.
@@ -58,6 +58,7 @@ make_folder :: proc(path: string) -> bool {
 files_under :: proc(dir: string, out: ^collections.Array(string)) {
 	entries, err := os.read_directory(dir, context.temp_allocator)
 	if err != .None { return }
+
 	for e in entries {
 		if e.is_dir { files_under(e.fullpath, out); continue }
 		_ = collections.append(out, e.fullpath)

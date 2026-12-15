@@ -15,18 +15,18 @@ Image_Layer :: enum u8 { Below_Background, Below_Text, Above_Text }
 
 // A placement of an image, in pixels from the grid's top left (of the rows shown).
 Image_Place :: struct {
-	key:    u64,        // the image's id and generation: its texture
-	layer:  Image_Layer,
-	z:      i32,
-	dst:    draw.Rect,
-	src:    draw.Rect,  // in the image's pixels
+	key:   u64, // the image's id and generation: its texture
+	layer: Image_Layer,
+	z:     i32,
+	dst:   draw.Rect,
+	src:   draw.Rect, // in the image's pixels
 }
 
 // An image's pixels the view has no texture for yet (RGBA, owned by the view until it is uploaded).
 Image_Pixels :: struct {
-	key:           u64,
+	key: u64,
 	width, height: int,
-	rgba:          []u8,
+	rgba: []u8,
 }
 
 @(private)
@@ -36,16 +36,18 @@ Image_Tex :: struct { tex: render.Texture, w, h: int, used: u64 }
 @(private)
 images_upload :: proc(v: ^View, dc: ^draw.Context) {
 	if v.textures.entries == nil { v.textures = collections.map_make(u64, Image_Tex, 8, v.lines.allocator) }
+
 	for p in collections.to_slice(&v.pixels) {
 		if !collections.has(&v.textures, p.key) {
 			t := render.create_texture_rgba(dc.renderer, p.width, p.height, mips = false)
 			if t != 0 {
 				render.update_texture_rgba(dc.renderer, t, 0, 0, p.width, p.height, p.rgba)
-				_ = collections.set(&v.textures, p.key, Image_Tex{t, p.width, p.height, v.draws})
+				_ = collections.set(&v.textures, p.key, Image_Tex {t, p.width, p.height, v.draws})
 			}
 		}
 		memory.free(p.rgba, v.lines.allocator)
 	}
+
 	collections.clear(&v.pixels)
 }
 
@@ -55,12 +57,13 @@ images_draw :: proc(v: ^View, dc: ^draw.Context, origin: [2]f32, layers: bit_set
 	if v.places.count == 0 { return }
 	places := collections.to_slice(&v.places)
 	slice.sort_by(places, proc(a, b: Image_Place) -> bool { return a.layer < b.layer || a.layer == b.layer && a.z < b.z })
+
 	for p in places {
 		if p.layer not_in layers { continue }
 		t := collections.get_ptr(&v.textures, p.key)
 		if t == nil { continue }
 		t.used = v.draws
-		dst := draw.Rect{origin + p.dst.min, origin + p.dst.max}
+		dst   := draw.Rect {origin + p.dst.min, origin + p.dst.max}
 		draw.image(dc, t.tex, dst, p.src)
 	}
 }
@@ -68,10 +71,12 @@ images_draw :: proc(v: ^View, dc: ^draw.Context, origin: [2]f32, layers: bit_set
 @(private)
 images_forget :: proc(v: ^View, dc: ^draw.Context) {
 	gone := collections.array_make(u64, 4, context.temp_allocator)
+
 	for entry in v.textures.entries {
 		if entry.state != .Occupied { continue }
-		if entry.value.used + 120 < v.draws { _ = collections.append(&gone, entry.key) }   // (two seconds unseen at 60 Hz)
+		if entry.value.used + 120 < v.draws { _ = collections.append(&gone, entry.key) } // (two seconds unseen at 60 Hz)
 	}
+
 	for k in collections.to_slice(&gone) {
 		if t, has := collections.get(&v.textures, k); has {
 			render.destroy_texture(dc.renderer, t.tex)
@@ -84,6 +89,7 @@ images_forget :: proc(v: ^View, dc: ^draw.Context) {
 @(private)
 images_destroy :: proc(v: ^View) {
 	for p in collections.to_slice(&v.pixels) { memory.free(p.rgba, v.lines.allocator) }
+
 	collections.destroy(&v.pixels)
 	collections.destroy(&v.places)
 	collections.destroy(&v.textures)
@@ -92,6 +98,8 @@ images_destroy :: proc(v: ^View) {
 // Whether the view has a texture for an image (the source then reads no pixels of it).
 has_image :: proc(v: ^View, key: u64) -> bool {
 	if collections.has(&v.textures, key) { return true }
+
 	for p in collections.to_slice(&v.pixels) { if p.key == key { return true } }
+
 	return false
 }

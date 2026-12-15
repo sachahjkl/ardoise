@@ -7,20 +7,20 @@ fmt :: #import "std:format"
 sidebar_track :: proc(app: ^App, item: Sidebar_Item, sig: ui.Signal) {
 	side := &app.sidebar
 	if sig.focused {
-		side.focus = item
+		side.focus   = item
 		side.row_key = sig.box.key
 	}
 	sidebar_window_drag(app, item, sig)
 	if item.session != 0 { return }
 	if !side.cancelled && ui.drag_past_threshold(sig) {
-		side.drag = item
+		side.drag     = item
 		side.drag_key = sig.box.key
 	}
 	if side.drag_key == 0 { return }
 	if sig.box.key == side.drag_key { return }
 	if ui.box_contains(sig.box, ui.mouse_pos()) {
 		side.target = item
-		side.after = ui.mouse_pos().y >= (sig.box.rect.min.y + sig.box.rect.max.y) * 0.5
+		side.after  = ui.mouse_pos().y >= (sig.box.rect.min.y + sig.box.rect.max.y) * 0.5
 		r := sig.box.rect
 		if side.after { r.min.y = r.max.y - 3 } else { r.max.y = r.min.y + 3 }
 		drop_mark(r)
@@ -42,19 +42,22 @@ sidebar_drag_end :: proc(app: ^App) {
 }
 
 sidebar_move_host :: proc(app: ^App, source, target: ^Host, after: bool) {
-	hosts := collections.array_make(^Host, 8, context.temp_allocator)
+	hosts    := collections.array_make(^Host, 8, context.temp_allocator)
 	from, to := -1, -1
+
 	for row in collections.to_slice(&app.sidebar.rows) {
 		if row.session != nil { continue }
 		if row.host == source { from = hosts.count }
 		if row.host == target { to = hosts.count }
 		collections.append(&hosts, row.host)
 	}
+
 	if from < 0 || to < 0 { return }
 	if after { to += 1 }
 	if from < to { to -= 1 }
 	list := collections.to_slice(&hosts)
-	_ = ui.list_move(list, from, to, 0)
+	_     = ui.list_move(list, from, to, 0)
+
 	for h, i in list { sidebar_set(app, fmt.temp("rank:{}", sidebar_key(h)), fmt.temp("{}", i)) }
 }
 
@@ -62,6 +65,7 @@ sidebar_move_payload :: proc(m: ^Model, source, target: u32, after: bool) -> str
 	s := model_session(m, source)
 	if s == nil || source == target { return "" }
 	found := false
+
 	for &other in m.sessions {
 		if other.id == source { continue }
 		if other.id == target { found = true; if after { continue } }
@@ -69,6 +73,7 @@ sidebar_move_payload :: proc(m: ^Model, source, target: u32, after: bool) -> str
 			return fmt.temp(`{{"session_id":{},"before_session_id":{}}}`, json_quoted(s.rex_id), json_quoted(other.rex_id))
 		}
 	}
+
 	if !found { return "" }
 	return fmt.temp(`{{"session_id":{}}}`, json_quoted(s.rex_id))
 }

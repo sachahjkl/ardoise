@@ -28,7 +28,7 @@ debug_panel :: proc(app: ^App) {
 		debug.watch("waiting to be freed", c.graveyard.count)
 		if pv, has := collections.get(&c.panes, app.focus); has && pv != nil {
 			debug.watch("bytes", pv.offset.load(.Acquire))
-			debug.watch("size", [2]int{pv.size_cols.load(.Acquire), pv.size_rows.load(.Acquire)})
+			debug.watch("size", [2]int {pv.size_cols.load(.Acquire), pv.size_rows.load(.Acquire)})
 			debug.watch("rows built", pv.view.rows_built)
 			debug.watch("rows recorded", pv.view.rows_recorded)
 			debug.watch("pictures taken", pv.view.refreshes)

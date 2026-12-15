@@ -12,19 +12,20 @@ ui :: #import "trame:ui"
 
 Mark_State :: struct {
 	active:    bool,
-	x, y:      int,    // viewport cell coordinates (0 ..< cols, 0 ..< rows)
-	selecting: bool,   // selection anchor is currently tracked in Source
-	sticky:    bool,   // visual selection toggled by Space/v (plain movement extends)
+	x, y:      int, // viewport cell coordinates (0 ..< cols, 0 ..< rows)
+	selecting: bool, // selection anchor is currently tracked in Source
+	sticky:    bool, // visual selection toggled by Space/v (plain movement extends)
 }
 
 mark_active :: proc(v: ^View) -> bool { return v.mark.active }
+
 mark_selecting :: proc(v: ^View) -> bool { return v.mark.active && (v.mark.selecting || v.mark.sticky) }
 
 mark_enter :: proc(v: ^View) {
 	if v.press != .None { press_end(v) }
 	x, y := 0, max(v.rows - 1, 0)
 	if v.picture.cursor.shown {
-		c := cell_clamp(v, {v.picture.cursor.x, v.picture.cursor.y})
+		c   := cell_clamp(v, {v.picture.cursor.x, v.picture.cursor.y})
 		x, y = c.x, c.y
 	}
 	v.mark = {active = true, x = x, y = y}
@@ -64,7 +65,7 @@ mark_key :: proc(v: ^View, e: platform.Event) -> Outcome {
 	}
 
 	// Copy selection and exit
-	if e.key == .Return || (e.key == .Y && e.mods == {}) || (e.key == .C && e.mods == {.Ctrl, .Shift}) || (e.key == .Insert && e.mods == {.Ctrl}) {
+	if e.key == .Return || (e.key == .Y && e.mods == {}) || (e.key == .C && e.mods == { .Ctrl, .Shift }) || (e.key == .Insert && e.mods == { .Ctrl }) {
 		if has_selection(v) {
 			mark_exit(v, drop_selection = false)
 			return .Copy
@@ -76,11 +77,11 @@ mark_key :: proc(v: ^View, e: platform.Event) -> Outcome {
 	// Toggle sticky selection (Space or v)
 	if (e.key == .Space || e.key == .V) && e.mods == {} {
 		if v.mark.sticky {
-			v.mark.sticky = false
+			v.mark.sticky    = false
 			v.mark.selecting = false
 			selection_drop(v)
 		} else {
-			v.mark.sticky = true
+			v.mark.sticky    = true
 			v.mark.selecting = true
 			c := cell_clamp(v, {v.mark.x, v.mark.y})
 			if v.source.select != nil {
@@ -92,13 +93,13 @@ mark_key :: proc(v: ^View, e: platform.Event) -> Outcome {
 	}
 
 	// Navigation + optional selection extension
-	ctrl := .Ctrl in e.mods
-	alt := .Alt in e.mods
+	ctrl  := .Ctrl in e.mods
+	alt   := .Alt in e.mods
 	shift := .Shift in e.mods
 	if alt { return .Taken }
 
-	extend := shift || v.mark.sticky
-	moved := false
+	extend   := shift || v.mark.sticky
+	moved    := false
 	old_cell := cell_clamp(v, {v.mark.x, v.mark.y})
 
 	switch {
@@ -141,12 +142,12 @@ mark_key :: proc(v: ^View, e: platform.Event) -> Outcome {
 	case (e.key == .Home && !ctrl) || (e.key == .N0 && e.mods == {}):
 		mark_begin_if(v, extend, old_cell)
 		v.mark.x = 0
-		moved = true
+		moved    = true
 	case (e.key == .End && !ctrl) || (e.key == .N4 && e.mods == {.Shift}):
 		if e.key == .N4 && !v.mark.sticky { extend = false }
 		mark_begin_if(v, extend, old_cell)
 		v.mark.x = mark_line_end(v, v.mark.y)
-		moved = true
+		moved    = true
 	case e.key == .Page_Up && !ctrl:
 		mark_begin_if(v, extend, old_cell)
 		mark_page_step(v, -1)
@@ -224,12 +225,12 @@ mark_step_y :: proc(v: ^View, dy: int) -> bool {
 
 @(private = "file")
 mark_page_step :: proc(v: ^View, dir: int) {
-	step := max(v.rows - 1, 1)
+	step       := max(v.rows - 1, 1)
 	before, ok := scrollbar(v)
 	scroll(v, dir * step)
 	after, ok2 := scrollbar(v)
 	if !ok || !ok2 || after.offset == before.offset {
-		v.mark.y = dir < 0 ? 0 : max(v.rows - 1, 0)
+		v.mark.y = dir < 0 ?0: max(v.rows - 1, 0)
 	}
 }
 
@@ -242,25 +243,31 @@ char_class :: proc(r: rune) -> u8 {
 
 @(private = "file")
 row_runes_at :: proc(v: ^View, y: int) -> []rune {
-	txt := row_text(v, y, context.temp_allocator)
-	n := max(v.cols, 1)
+	txt    := row_text(v, y, context.temp_allocator)
+	n      := max(v.cols, 1)
 	out, _ := memory.make_slice(rune, n, context.temp_allocator)
-	for i in 0 ..< n { out[i] = ' ' }
+
+	for i in 0..<n { out[i] = ' ' }
+
 	col := 0
+
 	for r in txt {
 		if col >= n { break }
 		out[col] = r
-		col += 1
+		col     += 1
 	}
+
 	return out
 }
 
 @(private = "file")
 mark_line_end :: proc(v: ^View, y: int) -> int {
 	cells := row_runes_at(v, y)
+
 	for i := len(cells) - 1; i >= 0; i -= 1 {
 		if cells[i] > ' ' { return i }
 	}
+
 	return 0
 }
 
@@ -268,11 +275,14 @@ mark_line_end :: proc(v: ^View, y: int) -> int {
 mark_word_step :: proc(v: ^View, dir: int) {
 	if v.cols <= 0 || v.rows <= 0 { return }
 	cells := row_runes_at(v, v.mark.y)
-	x := clamp(v.mark.x, 0, len(cells) - 1)
+	x     := clamp(v.mark.x, 0, len(cells) - 1)
 	if dir > 0 {
 		cls := char_class(cells[x])
+
 		for x < len(cells) && char_class(cells[x]) == cls { x += 1 }
+
 		for x < len(cells) && char_class(cells[x]) == 0 { x += 1 }
+
 		if x >= len(cells) {
 			if mark_step_y(v, 1) { v.mark.x = 0 } else { v.mark.x = len(cells) - 1 }
 		} else {
@@ -284,9 +294,13 @@ mark_word_step :: proc(v: ^View, dir: int) {
 			return
 		}
 		x -= 1
+
 		for x > 0 && char_class(cells[x]) == 0 { x -= 1 }
+
 		cls := char_class(cells[x])
+
 		for x > 0 && char_class(cells[x - 1]) == cls { x -= 1 }
+
 		v.mark.x = x
 	}
 }
@@ -295,13 +309,13 @@ mark_word_step :: proc(v: ^View, dir: int) {
 @(private)
 draw_mark_cursor :: proc(v: ^View, dc: ^draw.Context, origin: [2]f32) {
 	if !v.mark.active || v.cols <= 0 || v.rows <= 0 { return }
-	m := &v.metrics
-	c := cell_clamp(v, {v.mark.x, v.mark.y})
-	left := math.floor(origin.x + f32(c.x) * m.cell_w)
-	top := math.floor(origin.y + f32(c.y) * m.cell_h)
-	r := draw.Rect{{left, top}, {math.floor(left + m.cell_w), math.floor(top + m.cell_h)}}
-	accent := mark_selecting(v) ? Color{1.0, 0.72, 0.18, 1.0} : Color{0.28, 0.78, 1.0, 1.0}
-	fill := Color{accent.r, accent.g, accent.b, 0.42}
+	m      := &v.metrics
+	c      := cell_clamp(v, {v.mark.x, v.mark.y})
+	left   := math.floor(origin.x + f32(c.x) * m.cell_w)
+	top    := math.floor(origin.y + f32(c.y) * m.cell_h)
+	r      := draw.Rect {{left, top}, {math.floor(left + m.cell_w), math.floor(top + m.cell_h)}}
+	accent := mark_selecting(v) ?Color {1.0, 0.72, 0.18, 1.0}: Color {0.28, 0.78, 1.0, 1.0}
+	fill   := Color {accent.r, accent.g, accent.b, 0.42}
 	draw.rect(dc, r, fill, soft = 0)
 	t := max(2, math.round(2 * ui.scale()))
 	draw.rect(dc, {r.min, {r.max.x, r.min.y + t}}, accent, soft = 0)

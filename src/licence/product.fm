@@ -6,14 +6,14 @@
 
 licence :: #import "trame:licence"
 
-PRODUCT :: licence.Product{
-	name           = "ardoise",
-	title          = "Ardoise",
-	version_tag    = "ARDOISE1",
-	sign_context   = "ardoise-licence-v1\n",
+PRODUCT :: licence.Product {
+	name         = "ardoise",
+	title        = "Ardoise",
+	version_tag  = "ARDOISE1",
+	sign_context = "ardoise-licence-v1\n",
 	file_extension = ".ardoiselicence",
 	// (`ardoisetool licence keygen` made the pair; its private half is in secrets/production.yaml)
-	public_key     = "Qy9jcoHjPx6eU22gQ351JSockdCb6_weWjKo1f-bry4",
+	public_key = "Qy9jcoHjPx6eU22gQ351JSockdCb6_weWjKo1f-bry4",
 	// (the development pair: its seed is public on purpose, ardoisetool's dev_seed)
 	dev_public_key = "9mdT5TUQCPKtoeVlA8ESWCBNSis1pfzugnFUnkyN4ik",
 	editions       = {0 = {id = "supporter", title = "Supporter"}},

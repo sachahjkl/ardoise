@@ -15,10 +15,10 @@ TITLE_BAR :: u64(0)
 Tab_Address :: struct { host, session, tab: u32 }
 
 Tab_Window :: struct {
-	address: Tab_Address,
+	address:  Tab_Address,
 	selected: u32,
-	win: ^platform.Window,
-	at: Maybe([2]int),
+	win:      ^platform.Window,
+	at:       Maybe([2]int),
 	focus, built, zoomed: u32,
 	paste: Paste_Preview,
 }
@@ -28,21 +28,21 @@ tab_instance :: proc(a: Tab_Address) -> string { return fmt.temp("{}-{}-{}", a.h
 tab_windows_init :: proc(app: ^App) {
 	app.tab_windows = collections.array_make(Tab_Window, 0, os.heap_allocator())
 	ui.view_register(&app.views, TAB_VIEW, tab_window_build, {title = APP_TITLE, first = .External,
-		external_strip_em = TAB_BAR_EM,
-		dialog = {width_em = 64, height_em = 36, resizable = true}})
+			external_strip_em = TAB_BAR_EM,
+			dialog = {width_em = 64, height_em = 36, resizable = true}})
 	app.tab_out.renderer = &app.shared.r
 	// A system drag needs both the main strip and the detached source. An inner frame skips view windows.
 	app.tab_out.program = {user = app, ended = tab_ended, card = tab_drag_card,
 		card_surface = proc(user: rawptr, _: u64) -> ui.Tab_Surface {
 			return {ground = color_of((^App)(user).colors.background)}
 		},
-		frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) }}
+		frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) } }
 }
 
 tab_drag_card :: proc(user: rawptr, tab: u64) {
 	app := (^App)(user)
-	a := app.tab_source
-	h := tab_host(app, a)
+	a   := app.tab_source
+	h   := tab_host(app, a)
 	if h == nil { return }
 	s := model_session(h.model, a.session)
 	if s == nil { return }
@@ -64,6 +64,7 @@ tab_drag_card :: proc(user: rawptr, tab: u64) {
 
 terminal_frame :: proc(app: ^App) {
 	host.host_frame(&app.main)
+
 	for &w in collections.to_slice(&app.tab_windows) {
 		if w.win != nil && !platform.drop_target_enabled(w.win) { platform.drop_target_enable(w.win, true) }
 		if at, ok := w.at.?; ok && w.win != nil {
@@ -71,12 +72,14 @@ terminal_frame :: proc(app: ^App) {
 			w.at = nil
 		}
 	}
+
 	ui.tab_out_run(&app.tab_out)
 	if app.tab_out.phase == .Idle { app.tab_source = {} }
 }
 
 tab_host :: proc(app: ^App, a: Tab_Address) -> ^Host {
 	for h in hosts_shown(app.hosts) { if rex_id_u32(h.id) == a.host { return h } }
+
 	return nil
 }
 
@@ -91,12 +94,14 @@ main_tabs :: proc(app: ^App, s: ^Session_M) -> []^Tab_M {
 
 window_tabs :: proc(app: ^App, h: ^Host, s: ^Session_M) -> []^Tab_M {
 	tabs, _ := memory.make_slice(^Tab_M, len(s.tabs), context.temp_allocator)
-	n := 0
+	n       := 0
+
 	for &t in s.tabs {
 		if window_for(collections.to_slice(&app.tab_windows), h, s.id, t.id) != nil { continue }
 		tabs[n] = &t
-		n += 1
+		n      += 1
 	}
+
 	return tabs[:n]
 }
 
@@ -105,9 +110,11 @@ main_tab_follow :: proc(app: ^App) {
 	s := shown_session(app)
 	if s == nil || tab_window(app, s.id, s.active) == nil { return }
 	s.active = 0
+
 	for t in main_tabs(app, s) {
 		if s.active == 0 || tab_pane(t, app.focus) != nil { s.active = t.id }
 	}
+
 	app.pane_zoomed = 0
 	if s.active == 0 { app.focus, app.focus_built = 0, 0 }
 }
@@ -127,7 +134,7 @@ tab_windows_follow :: proc(app: ^App) {
 		w := &app.tab_windows.data[i]
 		a := w.address
 		h := tab_host(app, a)
-		s := h != nil ? model_session(h.model, a.session) : nil
+		s := h != nil ?model_session(h.model, a.session): nil
 		t := session_tab(s, a.tab)
 		info, open := ui.view_info(&app.views, TAB_VIEW, tab_instance(a))
 		if a.tab == 0 {
@@ -146,6 +153,7 @@ tab_windows_follow :: proc(app: ^App) {
 		}
 		if tab_pane(t, w.focus) == nil { w.focus, w.built = t.active, 0 }
 	}
+
 	main_tab_follow(app)
 }
 
@@ -170,15 +178,15 @@ main_tab_bar :: proc(app: ^App, rect: ui.Rect, edges: []f32, caption, room: ui.R
 	target := rect
 	if m.from.window != nil && m.from.window != app.main.win {
 		target.min.y = caption.min.y
-		target.max = {room.max.x, caption.max.y}
+		target.max   = {room.max.x, caption.max.y}
 	}
 	ui.tab_out_bar(m, app.main.win, TITLE_BAR, target, edges)
 	if m.phase != .Lifted { return }
 	a := app.tab_source
 	app.tab_drag = {a.host, a.session, a.tab, app.main.state.active_key[.Left]}
 	if m.from.window != app.main.win || m.place.window != app.main.win || m.place.bar != TITLE_BAR { return }
-	r := rect
-	r.min.x = edges[clamp(m.place.gap, 0, len(edges)-1)]
+	r      := rect
+	r.min.x = edges[clamp(m.place.gap, 0, len(edges) - 1)]
 	r.max.x = r.min.x + 3
 	drop_mark(r)
 }
@@ -188,8 +196,8 @@ sidebar_tab_target :: proc(app: ^App, h: ^Host, s: ^Session_M, tab: u32, box: ^u
 	a := app.tab_source
 	if a.tab == 0 || a.host != rex_id_u32(h.id) { return }
 	id := (u64(s.id) << 32) | u64(tab)
-	r := box.rect
-	ui.tab_out_bar(&app.tab_out, app.main.win, id, r, []f32{r.min.y, r.max.y}, true)
+	r  := box.rect
+	ui.tab_out_bar(&app.tab_out, app.main.win, id, r, []f32 {r.min.y, r.max.y}, true)
 	if app.tab_out.place.bar == id { drop_mark(r) }
 }
 
@@ -215,7 +223,7 @@ tab_ended :: proc(user: rawptr, e: ui.Tab_Out_End) {
 			if at, ok := e.at.?; ok { platform.move_window(e.from.window, at.x, at.y) }
 			return
 		}
-		w := Tab_Window{address = a, at = e.at, focus = t.active}
+		w := Tab_Window {address = a, at = e.at, focus = t.active}
 		if owner != nil && owner.selected == t.id {
 			w.focus, w.zoomed = owner.focus, owner.zoomed
 		} else if app.host == h && app.session == s.id && s.active == t.id {
@@ -240,11 +248,12 @@ tab_ended :: proc(user: rawptr, e: ui.Tab_Out_End) {
 			if target := session_tab(s, u32(e.to.bar)); target != nil && target != t { move_tab(app, h, s, t, target, e.to.gap > 0) }
 		} else {
 			tabs := window_tabs(app, h, s)
-			gap := clamp(e.to.gap, 0, len(tabs))
+			gap  := clamp(e.to.gap, 0, len(tabs))
 			if gap < len(tabs) {
 				if tabs[gap] != t { move_tab(app, h, s, t, tabs[gap], false) }
-			} else if gap > 0 && tabs[gap-1] != t { move_tab(app, h, s, t, tabs[gap-1], true) }
+			} else if gap > 0 && tabs[gap - 1] != t { move_tab(app, h, s, t, tabs[gap - 1], true) }
 		}
+
 		for w, i in collections.to_slice(&app.tab_windows) {
 			if w.address != a { continue }
 			if session_owner != nil {
@@ -272,16 +281,16 @@ Tab_Selection :: struct {
 }
 
 tab_enter :: proc(app: ^App, w: ^Tab_Window, h: ^Host) -> Tab_Selection {
-	old := Tab_Selection{app.host, app.conn, app.model, app.session, app.focus, app.focus_built, app.pane_zoomed}
+	old := Tab_Selection {app.host, app.conn, app.model, app.session, app.focus, app.focus_built, app.pane_zoomed}
 	app.host, app.conn, app.model = h, h.conn, h.model
 	app.session, app.focus, app.focus_built, app.pane_zoomed = w.address.session, w.focus, w.built, w.zoomed
-	app.drawing_tab = w.address.tab != 0 ? w.address.tab : w.selected
+	app.drawing_tab = w.address.tab != 0 ?w.address.tab: w.selected
 	app.paste_preview, w.paste = w.paste, app.paste_preview
 	return old
 }
 
 tab_leave :: proc(app: ^App, w: ^Tab_Window, old: Tab_Selection) {
-	w.focus, w.built, w.zoomed = app.focus, app.focus_built, app.pane_zoomed
+	w.focus, w.built, w.zoomed    = app.focus, app.focus_built, app.pane_zoomed
 	app.host, app.conn, app.model = old.h, old.conn, old.model
 	app.session, app.focus, app.focus_built, app.pane_zoomed = old.session, old.focus, old.built, old.zoomed
 	app.drawing_tab = 0
@@ -290,6 +299,7 @@ tab_leave :: proc(app: ^App, w: ^Tab_Window, old: Tab_Selection) {
 
 tab_window_build :: proc(v: ^ui.View, app: ^App) {
 	if v.presentation != .External { ui.view_end(v, 0); return }
+
 	for &w in collections.to_slice(&app.tab_windows) {
 		if tab_instance(w.address) != v.instance { continue }
 		h := tab_host(app, w.address)
@@ -308,7 +318,7 @@ tab_window_build :: proc(v: ^ui.View, app: ^App) {
 		label := tab_label(t)
 		ui.view_title(v, label)
 		if ui.view_header_tools(v) {
-			if ui.tabs_over(.Folder, {ground = color_of(app.colors.background), flush = true}) {
+			if ui.tabs_over(.Folder, { ground = color_of(app.colors.background), flush = true }) {
 				ui.tab_strip_start()
 				ui.next({width = ui.children_sum(0), height = ui.pct(1)})
 				tab := ui.build_box({.Clickable, .Focusable}, fmt.temp("###tab{}", t.id))
@@ -317,7 +327,7 @@ tab_window_build :: proc(v: ^ui.View, app: ^App) {
 				if ui.parent(tab) { if ui.tab_body() { title_tab_content(app, t, true, label) } }
 				tab_signal(app, w.win, h, shown_session(app), t, 0, tab)
 				r := tab.rect
-				ui.tab_out_bar(&app.tab_out, w.win, TITLE_BAR, r, []f32{r.min.x, r.max.x})
+				ui.tab_out_bar(&app.tab_out, w.win, TITLE_BAR, r, []f32 {r.min.x, r.max.x})
 				tab_source_fade(&app.tab_out, w.win, 0, tab)
 			}
 		}

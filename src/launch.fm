@@ -18,23 +18,23 @@ tasks :: #import "trame:tasks"
 #import "trame:ui"
 
 Launch_Kind :: enum u8 {
-	Url,          // a page or a link in the program that opens it
-	Folder,       // a folder in the file manager
-	New_Window,   // ardoise again
+	Url, // a page or a link in the program that opens it
+	Folder, // a folder in the file manager
+	New_Window, // ardoise again
 }
 
 @(private = "file")
 Launch :: struct {
 	app:      ^App,
 	kind:     Launch_Kind,
-	path:     string,   // owned
+	path:     string, // owned
 	headless: bool,
 }
 
 @(private = "file")
-LAUNCH_KIND_NAMES := [Launch_Kind]string{
-	.Url        = "Url",
-	.Folder     = "Folder",
+LAUNCH_KIND_NAMES := [Launch_Kind]string {
+	.Url = "Url",
+	.Folder = "Folder",
 	.New_Window = "New_Window",
 }
 
@@ -43,7 +43,7 @@ launch :: proc(app: ^App, kind: Launch_Kind, path: string) {
 	if app.headless {
 		_ = collections.append(&app.opened, fmt.to_string("{}:{}", LAUNCH_KIND_NAMES[kind], path, allocator = alloc))
 	}
-	l, _ := memory.new(Launch, alloc)
+	l, _         := memory.new(Launch, alloc)
 	path_copy, _ := strings.clone(path, alloc)
 	l^ = {app = app, kind = kind, path = path_copy, headless = app.headless}
 	if !tasks.add(&app.pool, launch_run, l) { launch_free(l) }
@@ -51,12 +51,12 @@ launch :: proc(app: ^App, kind: Launch_Kind, path: string) {
 
 @(private = "file")
 launch_run :: proc(data: rawptr) {
-	l := (^Launch)(data)
+	l  := (^Launch)(data)
 	ok := true
 	if !l.headless {
 		switch l.kind {
-		case .Url:        ok = platform.open_url(l.path)
-		case .Folder:     ok = platform.open_path(l.path)
+		case .Url: ok = platform.open_url(l.path)
+		case .Folder: ok = platform.open_path(l.path)
 		case .New_Window: ok = setup.launch(l.path)
 		}
 	}
@@ -69,8 +69,8 @@ launch_failed :: proc(data: rawptr, _: u64) {
 	defer launch_free(l)
 	app := l.app
 	switch l.kind {
-	case .Url:        say(app, i18n.tr("Nothing opens {}"), l.path)
-	case .Folder:     say(app, i18n.tr("No file manager opens {}"), l.path)
+	case .Url: say(app, i18n.tr("Nothing opens {}"), l.path)
+	case .Folder: say(app, i18n.tr("No file manager opens {}"), l.path)
 	case .New_Window: say(app, i18n.tr("No window could be started"))
 	}
 	host.host_settle(&app.main)

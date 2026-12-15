@@ -14,18 +14,18 @@ review_cycles_across_computers :: proc(t: ^testing.T) {
 	local, remote: Conn
 	local.state.store(.Ready, .Release)
 	remote.state.store(.Ready, .Release)
-	a := Pane_M{id = 1}
-	b := Pane_M{id = 2}
-	m := Model{review = []Review_Row{{pane = &a, phase = .Waiting}, {pane = &b, phase = .Working}}}
-	n := Model{review = []Review_Row{{pane = &a, phase = .Waiting}}}
-	here := Host{conn = &local, model = &m}
-	there := Host{conn = &remote, model = &n}
-	hosts := []^Host{&here, &there}
-	h, _ := review_next(hosts, &here, 1)
+	a     := Pane_M {id = 1}
+	b     := Pane_M {id = 2}
+	m     := Model {review = []Review_Row {{pane = &a, phase = .Waiting}, {pane = &b, phase = .Working}}}
+	n     := Model {review = []Review_Row {{pane = &a, phase = .Waiting}}}
+	here  := Host {conn = &local, model = &m}
+	there := Host {conn = &remote, model = &n}
+	hosts := []^Host {&here, &there}
+	h, _  := review_next(hosts, &here, 1)
 	testing.expect(t, h == &there, "same block id on the next computer")
 	h, _ = review_next(hosts, &there, 1)
 	testing.expect(t, h == &here, "wrap to the first waiting pane")
-	there.model = nil
+	there.model       = nil
 	m.review[0].phase = .Done
 	h, _ = review_next(hosts, &here, 1)
 	testing.expect(t, h == nil, "skip disconnected computers and completed tasks")
@@ -44,6 +44,7 @@ review_long_command_finishes_once :: proc(t: ^testing.T) {
 	review_event(&c, &l, 7, "process_changed", nil)
 	review_event(&c, &l, 7, "process_changed", nil)
 	testing.expect_value(t, c.events.count, 1)
+
 	for event in collections.to_slice(&c.events) {
 		v, _ := json.parse(event, allocator = context.temp_allocator)
 		testing.expect_value(t, json_text(v, "event"), "command_finished")
@@ -74,7 +75,7 @@ review_shows_waiting_agent :: proc(t: ^testing.T) {
 	if !ok { return }
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	event, _ := json.parse(fmt.temp(`{{"block_id":{},"name":"program_status_changed","payload":{{"record":{{"state":"blocked","title":"Needs input"}}}}}}`,
-		json_quoted(focused_pane(app).rex_id)), allocator = context.temp_allocator)
+			json_quoted(focused_pane(app).rex_id)), allocator = context.temp_allocator)
 	pane_live_event(app.conn, event)
 	review_open(app)
 	review_build(app)

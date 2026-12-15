@@ -79,7 +79,7 @@ brand_of :: proc(program: string) -> Brand_Icon {
 	if program == "" { return .None }
 	name := program
 	if slash := strings.last_index_any(name, "/\\"); slash >= 0 { name = name[slash + 1:] }
-	name = strings.trim_suffix(name, ".exe")
+	name    = strings.trim_suffix(name, ".exe")
 	low, _ := strings.to_lower(name, context.temp_allocator)
 	// Strip NixOS wrapProgram naming (e.g. ".opencode-wrapped" -> "opencode").
 	if strings.has_suffix(low, "-wrapped") {
@@ -88,104 +88,104 @@ brand_of :: proc(program: string) -> Brand_Icon {
 	}
 	switch low {
 	// AI & coding agents
-	case "claude", "claude-code":                                                    return .Claude
-	case "pi":                                                                       return .Pi
-	case "opencode":                                                                 return .OpenCode
-	case "codex":                                                                    return .Codex
-	case "gemini", "gemini-cli":                                                     return .Gemini
-	case "aider", "goose", "amp", "copilot", "cursor-agent", "cody", "cline":        return .Aider
-	case "ollama", "llama-cli", "llama-server", "mlx_lm":                            return .Ollama
+	case "claude", "claude-code": return .Claude
+	case "pi": return .Pi
+	case "opencode": return .OpenCode
+	case "codex": return .Codex
+	case "gemini", "gemini-cli": return .Gemini
+	case "aider", "goose", "amp", "copilot", "cursor-agent", "cody", "cline": return .Aider
+	case "ollama", "llama-cli", "llama-server", "mlx_lm": return .Ollama
 
-	// Editors & pagers
-	case "nvim", "vim", "vi", "view", "vimdiff", "gvim":                             return .Nvim
-	case "hx", "helix":                                                              return .Helix
-	case "emacs", "emacsclient":                                                     return .Emacs
-	case "nano", "micro", "kak", "kakoune", "zed", "edit", "joe", "vis", "fresh":    return .Editor
-	case "less", "more", "most", "bat", "delta", "glow", "man", "info", "ov":        return .Pager
+		// Editors & pagers
+	case "nvim", "vim", "vi", "view", "vimdiff", "gvim": return .Nvim
+	case "hx", "helix": return .Helix
+	case "emacs", "emacsclient": return .Emacs
+	case "nano", "micro", "kak", "kakoune", "zed", "edit", "joe", "vis", "fresh": return .Editor
+	case "less", "more", "most", "bat", "delta", "glow", "man", "info", "ov": return .Pager
 
-	// Languages & runtimes
-	case "formula", "formulatool", "ardoisetool", "trame", "plume", "shokado":       return .Formula
-	case "cargo", "rustc", "rustup", "rust-analyzer", "clippy", "bacon", "miri":     return .Rust
-	case "zig", "zls":                                                               return .Zig
-	case "go", "gofmt", "gopls", "golangci-lint", "dlv", "air":                      return .Go
+		// Languages & runtimes
+	case "formula", "formulatool", "ardoisetool", "trame", "plume", "shokado": return .Formula
+	case "cargo", "rustc", "rustup", "rust-analyzer", "clippy", "bacon", "miri": return .Rust
+	case "zig", "zls": return .Zig
+	case "go", "gofmt", "gopls", "golangci-lint", "dlv", "air": return .Go
 	case "python", "python3", "python2", "uv", "pip", "pip3", "pytest", "ipython",
-	     "ruff", "mypy", "pyright", "poetry", "pdm", "hatch", "conda", "mamba":      return .Python
+		"ruff", "mypy", "pyright", "poetry", "pdm", "hatch", "conda", "mamba": return .Python
 	case "node", "npm", "npx", "pnpm", "yarn", "tsx", "tsc", "ts-node", "vitest",
-	     "jest", "eslint", "prettier", "biome", "vite", "next", "astro", "esbuild":  return .Node
-	case "bun", "bunx":                                                              return .Bun
-	case "deno":                                                                     return .Deno
+		"jest", "eslint", "prettier", "biome", "vite", "next", "astro", "esbuild": return .Node
+	case "bun", "bunx": return .Bun
+	case "deno": return .Deno
 	case "gcc", "g++", "clang", "clang++", "cc", "c++", "ld", "lld", "mold", "gdb",
-	     "lldb", "valgrind", "cmake", "ctest", "meson", "ninja", "make", "gmake",
-	     "autoconf", "automake", "objdump", "readelf", "nm", "ar":                   return .C_Cpp
-	case "lua", "luajit", "luarocks", "stylua":                                      return .Lua
-	case "ruby", "irb", "bundle", "bundler", "rails", "rake", "gem", "rspec":        return .Ruby
+		"lldb", "valgrind", "cmake", "ctest", "meson", "ninja", "make", "gmake",
+		"autoconf", "automake", "objdump", "readelf", "nm", "ar": return .C_Cpp
+	case "lua", "luajit", "luarocks", "stylua": return .Lua
+	case "ruby", "irb", "bundle", "bundler", "rails", "rake", "gem", "rspec": return .Ruby
 	case "java", "javac", "mvn", "gradle", "gradlew", "kotlin", "kotlinc", "scala",
-	     "sbt", "clojure", "lein":                                                   return .Java
-	case "odin", "ols":                                                              return .Odin
+		"sbt", "clojure", "lein": return .Java
+	case "odin", "ols": return .Odin
 
-	// Nix, containers & VMs
+		// Nix, containers & VMs
 	case "nix", "nh", "nixos-rebuild", "home-manager", "nixfmt", "alejandra",
-	     "statix", "deadnix", "nil", "nixd", "cachix", "attic", "tack", "devenv":    return .Nix
+		"statix", "deadnix", "nil", "nixd", "cachix", "attic", "tack", "devenv": return .Nix
 	case "docker", "podman", "lazydocker", "nerdctl", "buildah", "skopeo", "compose": return .Docker
 	case "kubectl", "k9s", "helm", "kubectx", "kubens", "kustomize", "minikube",
-	     "kind", "flux", "argocd", "stern", "cilium", "talosctl":                    return .Kube
-	case "qemu", "virsh", "virt-manager", "vagrant", "incus", "lxc", "limactl":      return .Qemu
+		"kind", "flux", "argocd", "stern", "cilium", "talosctl": return .Kube
+	case "qemu", "virsh", "virt-manager", "vagrant", "incus", "lxc", "limactl": return .Qemu
 
-	// Version control & forges
+		// Version control & forges
 	case "git", "lazygit", "tig", "gitui", "diff", "difft", "git-cliff", "gitleaks": return .Git
-	case "jj", "jjui":                                                               return .Jj
-	case "gh", "glab", "tea", "act", "hub", "fj":                                    return .Github
+	case "jj", "jjui": return .Jj
+	case "gh", "glab", "tea", "act", "hub", "fj": return .Github
 
-	// Remote, network & HTTP
+		// Remote, network & HTTP
 	case "ssh", "mosh", "scp", "sftp", "rsync", "autossh", "tmux", "screen", "rex",
-	     "zellij", "et":                                                             return .Ssh
-	case "tailscale", "tailscaled", "wg", "wg-quick":                                return .Tailscale
+		"zellij", "et": return .Ssh
+	case "tailscale", "tailscaled", "wg", "wg-quick": return .Tailscale
 	case "curl", "http", "https", "xh", "wget", "aria2c", "grpcurl", "websocat",
-	     "caddy", "nginx", "hurl", "wrk", "oha", "hey", "vegeta":                    return .Http
+		"caddy", "nginx", "hurl", "wrk", "oha", "hey", "vegeta": return .Http
 	case "ping", "dig", "nslookup", "host", "nmap", "ss", "ip", "tcpdump", "tshark",
-	     "mtr", "iperf", "iperf3", "nc", "ncat", "socat", "whois", "traceroute":     return .Net
+		"mtr", "iperf", "iperf3", "nc", "ncat", "socat", "whois", "traceroute": return .Net
 
-	// Data & databases
+		// Data & databases
 	case "psql", "pgcli", "pg_dump", "sqlite3", "sqlite", "litecli", "mysql",
-	     "mariadb", "mycli", "redis-cli", "valkey-cli", "mongosh", "duckdb",
-	     "clickhouse-client", "usql", "dblab", "harlequin":                          return .Database
+		"mariadb", "mycli", "redis-cli", "valkey-cli", "mongosh", "duckdb",
+		"clickhouse-client", "usql", "dblab", "harlequin": return .Database
 	case "jq", "yq", "fx", "gron", "jless", "mlr", "miller", "xsv", "qsv", "visidata", "vd": return .Json
 
-	// Search, files & archives
+		// Search, files & archives
 	case "rg", "ripgrep", "grep", "egrep", "fgrep", "ag", "fd", "fdfind", "find",
-	     "fzf", "sk", "skim", "locate", "ast-grep", "sg", "sd", "sed", "awk", "gawk": return .Search
+		"fzf", "sk", "skim", "locate", "ast-grep", "sg", "sd", "sed", "awk", "gawk": return .Search
 	case "yazi", "lf", "ranger", "nnn", "mc", "broot", "eza", "exa", "lsd", "tree",
-	     "ncdu", "dua", "dust", "duf", "gdu", "vifm":                                return .Files
+		"ncdu", "dua", "dust", "duf", "gdu", "vifm": return .Files
 	case "tar", "zip", "unzip", "7z", "7za", "zstd", "unzstd", "gzip", "gunzip",
-	     "xz", "bzip2", "pigz", "ouch", "bsdtar":                                    return .Archive
+		"xz", "bzip2", "pigz", "ouch", "bsdtar": return .Archive
 
-	// Monitoring, system, security & media
+		// Monitoring, system, security & media
 	case "btop", "htop", "top", "atop", "glances", "nvtop", "iotop", "powertop",
-	     "bandwhich", "btm", "bottom", "nmon", "vmstat", "iostat", "watch", "procs": return .Monitor
+		"bandwhich", "btm", "bottom", "nmon", "vmstat", "iostat", "watch", "procs": return .Monitor
 	case "journalctl", "systemctl", "dmesg", "strace", "ltrace", "perf", "bpftrace",
-	     "lsof", "systemd-analyze", "loginctl", "coredumpctl", "udevadm":            return .Systemd
+		"lsof", "systemd-analyze", "loginctl", "coredumpctl", "udevadm": return .Systemd
 	case "gpg", "gpg2", "age", "rage", "sops", "openssl", "ssh-keygen", "pass",
-	     "bw", "op", "vault", "bao", "step", "mkcert", "minisign", "cosign":         return .Crypto
+		"bw", "op", "vault", "bao", "step", "mkcert", "minisign", "cosign": return .Crypto
 	case "ffmpeg", "ffprobe", "ffplay", "mpv", "vlc", "yt-dlp", "magick", "convert",
-	     "cwebp", "dwebp", "sox", "exiftool", "imagemagick":                         return .Media
+		"cwebp", "dwebp", "sox", "exiftool", "imagemagick": return .Media
 	}
 
 	// Versioned / prefixed binaries (opencode-linux-x64, python3.14, clang-21, gcc-16, qemu-system-x86_64, etc.).
 	switch {
-	case strings.has_prefix(low, "opencode"):    return .OpenCode
-	case strings.has_prefix(low, "claude"):      return .Claude
-	case strings.has_prefix(low, "python"):      return .Python
-	case strings.has_prefix(low, "qemu"):        return .Qemu
-	case strings.has_prefix(low, "nix-"):        return .Nix
-	case strings.has_prefix(low, "git-"):        return .Git
+	case strings.has_prefix(low, "opencode"): return .OpenCode
+	case strings.has_prefix(low, "claude"): return .Claude
+	case strings.has_prefix(low, "python"): return .Python
+	case strings.has_prefix(low, "qemu"): return .Qemu
+	case strings.has_prefix(low, "nix-"): return .Nix
+	case strings.has_prefix(low, "git-"): return .Git
 	case strings.has_prefix(low, "clang"), strings.has_prefix(low, "gcc-"), strings.has_prefix(low, "g++-"): return .C_Cpp
-	case strings.has_prefix(low, "lua"):         return .Lua
-	case strings.has_prefix(low, "node"):        return .Node
-	case strings.has_prefix(low, "go1."):        return .Go
-	case strings.has_prefix(low, "cargo-"):      return .Rust
-	case strings.has_prefix(low, "docker-"):     return .Docker
-	case strings.has_prefix(low, "kubectl-"):    return .Kube
-	case strings.has_prefix(low, "ssh-"):        return .Ssh
+	case strings.has_prefix(low, "lua"): return .Lua
+	case strings.has_prefix(low, "node"): return .Node
+	case strings.has_prefix(low, "go1."): return .Go
+	case strings.has_prefix(low, "cargo-"): return .Rust
+	case strings.has_prefix(low, "docker-"): return .Docker
+	case strings.has_prefix(low, "kubectl-"): return .Kube
+	case strings.has_prefix(low, "ssh-"): return .Ssh
 	}
 	return .None
 }
@@ -209,6 +209,7 @@ brand_from_title :: proc(title: string) -> Brand_Icon {
 	if strings.contains(low, "claude code") || strings.has_prefix(low, "claude ") { return .Claude }
 	// Check the first whitespace-delimited token (e.g. "nvim src/main.fm", "htop", "lazygit").
 	first := low
+
 	for i := 0; i < len(first); i += 1 {
 		c := first[i]
 		if c == ' ' || c == '\t' || c == ':' || c == '|' || c == '-' {
@@ -216,69 +217,70 @@ brand_from_title :: proc(title: string) -> Brand_Icon {
 			break
 		}
 	}
+
 	return brand_of(first)
 }
 
 // Primary brand color used for the icon and the active tab's bottom edge bar (deeper in light mode for contrast).
 brand_color :: proc(b: Brand_Icon, light: bool) -> draw.Color {
 	switch b {
-	case .Claude:    return draw.hex(light ? 0xc45a38ff : 0xd97757ff)
-	case .Pi:        return draw.hex(light ? 0x7e22ceff : 0xa855f7ff)
-	case .OpenCode:  return draw.hex(light ? 0x2563ebff : 0x60a5faff)
-	case .Codex:     return draw.hex(light ? 0x059669ff : 0x10b981ff)
-	case .Gemini:    return draw.hex(light ? 0x2563ebff : 0x60a5faff)
-	case .Aider:     return draw.hex(light ? 0x4f46e5ff : 0x818cf8ff)
-	case .Ollama:    return draw.hex(light ? 0x475569ff : 0xcbd5e1ff)
-	case .Nvim:      return draw.hex(light ? 0x3b7d2bff : 0x57a143ff)
-	case .Helix:     return draw.hex(light ? 0x7c3aedff : 0xa78bfaff)
-	case .Emacs:     return draw.hex(light ? 0x6d28d9ff : 0x9f7aeaff)
-	case .Editor:    return draw.hex(light ? 0x0284c7ff : 0x38bdf8ff)
-	case .Pager:     return draw.hex(light ? 0xb45309ff : 0xf59e0bff)
-	case .Formula:   return draw.hex(light ? 0xa77a10ff : 0xe3b77aff)
-	case .Rust:      return draw.hex(light ? 0xc2410cff : 0xea7a48ff)
-	case .Zig:       return draw.hex(light ? 0xc27803ff : 0xf7a41dff)
-	case .Go:        return draw.hex(light ? 0x0891b2ff : 0x00add8ff)
-	case .Python:    return draw.hex(light ? 0x2b5b84ff : 0x4b8bbeff)
-	case .Node:      return draw.hex(light ? 0x2f7d32ff : 0x68a063ff)
-	case .Bun:       return draw.hex(light ? 0xc26d47ff : 0xfbf0dfff)
-	case .Deno:      return draw.hex(light ? 0x0f766eff : 0x70ffafff)
-	case .C_Cpp:     return draw.hex(light ? 0x2563ebff : 0x659ad2ff)
-	case .Lua:       return draw.hex(light ? 0x1d4ed8ff : 0x5c7ceaff)
-	case .Ruby:      return draw.hex(light ? 0xb91c1cff : 0xe11d48ff)
-	case .Java:      return draw.hex(light ? 0xc2410cff : 0xf89820ff)
-	case .Odin:      return draw.hex(light ? 0x1d4ed8ff : 0x3882d2ff)
-	case .Nix:       return draw.hex(light ? 0x3b62b0ff : 0x7ebae4ff)
-	case .Docker:    return draw.hex(light ? 0x0284c7ff : 0x2496edff)
-	case .Kube:      return draw.hex(light ? 0x1d4ed8ff : 0x326ce5ff)
-	case .Qemu:      return draw.hex(light ? 0xc2410cff : 0xff6600ff)
-	case .Git:       return draw.hex(light ? 0xd9381eff : 0xf05032ff)
-	case .Jj:        return draw.hex(light ? 0xa21cafff : 0xe879f9ff)
-	case .Github:    return draw.hex(light ? 0x334155ff : 0xe2e8f0ff)
-	case .Ssh:       return draw.hex(light ? 0x0d9488ff : 0x2dd4bfff)
-	case .Tailscale: return draw.hex(light ? 0x0284c7ff : 0x67e8f9ff)
-	case .Http:      return draw.hex(light ? 0x0284c7ff : 0x38bdf8ff)
-	case .Net:       return draw.hex(light ? 0x0891b2ff : 0x22d3eeff)
-	case .Database:  return draw.hex(light ? 0x4338caff : 0x818cf8ff)
-	case .Json:      return draw.hex(light ? 0xb45309ff : 0xfbbf24ff)
-	case .Search:    return draw.hex(light ? 0xca8a04ff : 0xfacc15ff)
-	case .Files:     return draw.hex(light ? 0xb45309ff : 0xf59e0bff)
-	case .Archive:   return draw.hex(light ? 0x9a6526ff : 0xd99b52ff)
-	case .Monitor:   return draw.hex(light ? 0x16a34aff : 0x4ade80ff)
-	case .Systemd:   return draw.hex(light ? 0x15803dff : 0x30d158ff)
-	case .Crypto:    return draw.hex(light ? 0x059669ff : 0x34d399ff)
-	case .Media:     return draw.hex(light ? 0xdb2777ff : 0xf43f5eff)
-	case .None:      return {}
+	case .Claude: return draw.hex(light ?0xc45a38ff: 0xd97757ff)
+	case .Pi: return draw.hex(light ?0x7e22ceff: 0xa855f7ff)
+	case .OpenCode: return draw.hex(light ?0x2563ebff: 0x60a5faff)
+	case .Codex: return draw.hex(light ?0x059669ff: 0x10b981ff)
+	case .Gemini: return draw.hex(light ?0x2563ebff: 0x60a5faff)
+	case .Aider: return draw.hex(light ?0x4f46e5ff: 0x818cf8ff)
+	case .Ollama: return draw.hex(light ?0x475569ff: 0xcbd5e1ff)
+	case .Nvim: return draw.hex(light ?0x3b7d2bff: 0x57a143ff)
+	case .Helix: return draw.hex(light ?0x7c3aedff: 0xa78bfaff)
+	case .Emacs: return draw.hex(light ?0x6d28d9ff: 0x9f7aeaff)
+	case .Editor: return draw.hex(light ?0x0284c7ff: 0x38bdf8ff)
+	case .Pager: return draw.hex(light ?0xb45309ff: 0xf59e0bff)
+	case .Formula: return draw.hex(light ?0xa77a10ff: 0xe3b77aff)
+	case .Rust: return draw.hex(light ?0xc2410cff: 0xea7a48ff)
+	case .Zig: return draw.hex(light ?0xc27803ff: 0xf7a41dff)
+	case .Go: return draw.hex(light ?0x0891b2ff: 0x00add8ff)
+	case .Python: return draw.hex(light ?0x2b5b84ff: 0x4b8bbeff)
+	case .Node: return draw.hex(light ?0x2f7d32ff: 0x68a063ff)
+	case .Bun: return draw.hex(light ?0xc26d47ff: 0xfbf0dfff)
+	case .Deno: return draw.hex(light ?0x0f766eff: 0x70ffafff)
+	case .C_Cpp: return draw.hex(light ?0x2563ebff: 0x659ad2ff)
+	case .Lua: return draw.hex(light ?0x1d4ed8ff: 0x5c7ceaff)
+	case .Ruby: return draw.hex(light ?0xb91c1cff: 0xe11d48ff)
+	case .Java: return draw.hex(light ?0xc2410cff: 0xf89820ff)
+	case .Odin: return draw.hex(light ?0x1d4ed8ff: 0x3882d2ff)
+	case .Nix: return draw.hex(light ?0x3b62b0ff: 0x7ebae4ff)
+	case .Docker: return draw.hex(light ?0x0284c7ff: 0x2496edff)
+	case .Kube: return draw.hex(light ?0x1d4ed8ff: 0x326ce5ff)
+	case .Qemu: return draw.hex(light ?0xc2410cff: 0xff6600ff)
+	case .Git: return draw.hex(light ?0xd9381eff: 0xf05032ff)
+	case .Jj: return draw.hex(light ?0xa21cafff: 0xe879f9ff)
+	case .Github: return draw.hex(light ?0x334155ff: 0xe2e8f0ff)
+	case .Ssh: return draw.hex(light ?0x0d9488ff: 0x2dd4bfff)
+	case .Tailscale: return draw.hex(light ?0x0284c7ff: 0x67e8f9ff)
+	case .Http: return draw.hex(light ?0x0284c7ff: 0x38bdf8ff)
+	case .Net: return draw.hex(light ?0x0891b2ff: 0x22d3eeff)
+	case .Database: return draw.hex(light ?0x4338caff: 0x818cf8ff)
+	case .Json: return draw.hex(light ?0xb45309ff: 0xfbbf24ff)
+	case .Search: return draw.hex(light ?0xca8a04ff: 0xfacc15ff)
+	case .Files: return draw.hex(light ?0xb45309ff: 0xf59e0bff)
+	case .Archive: return draw.hex(light ?0x9a6526ff: 0xd99b52ff)
+	case .Monitor: return draw.hex(light ?0x16a34aff: 0x4ade80ff)
+	case .Systemd: return draw.hex(light ?0x15803dff: 0x30d158ff)
+	case .Crypto: return draw.hex(light ?0x059669ff: 0x34d399ff)
+	case .Media: return draw.hex(light ?0xdb2777ff: 0xf43f5eff)
+	case .None: return {}
 	}
 	return {}
 }
 
 status_color :: proc(st: Tab_Status, light: bool) -> draw.Color {
 	switch st {
-	case .Working: return draw.hex(light ? 0x2563ebff : 0x5b9bf0ff)
-	case .Blocked: return draw.hex(light ? 0xc27803ff : 0xf0b429ff)
-	case .Done:    return draw.hex(light ? 0x1e7a40ff : 0x46c97bff)
-	case .Error:   return draw.hex(light ? 0xc23b2bff : 0xef5350ff)
-	case .None:    return {}
+	case .Working: return draw.hex(light ?0x2563ebff: 0x5b9bf0ff)
+	case .Blocked: return draw.hex(light ?0xc27803ff: 0xf0b429ff)
+	case .Done: return draw.hex(light ?0x1e7a40ff: 0x46c97bff)
+	case .Error: return draw.hex(light ?0xc23b2bff: 0xef5350ff)
+	case .None: return {}
 	}
 	return {}
 }
@@ -288,19 +290,21 @@ tab_status :: proc(t: ^Tab_M) -> Tab_Status {
 	if t == nil { return .None }
 	rank := 0
 	best := Tab_Status.None
+
 	for &p in t.panes {
-		r := 0
+		r  := 0
 		st := Tab_Status.None
 		switch {
-		case p.status == "blocked":                     r, st = 5, .Blocked
-		case p.status == "error" || p.progress_error:   r, st = 4, .Error
+		case p.status == "blocked": r, st = 5, .Blocked
+		case p.status == "error" || p.progress_error: r, st = 4, .Error
 		case p.status == "working" || p.progress != -1: r, st = 3, .Working
-		case p.status == "done":                        r, st = 2, .Done
-		case p.bell:                                    r, st = 2, .Blocked
-		case p.last_exit > 0:                           r, st = 1, .Error
+		case p.status == "done": r, st = 2, .Done
+		case p.bell: r, st = 2, .Blocked
+		case p.last_exit > 0: r, st = 1, .Error
 		}
 		if r > rank { rank, best = r, st }
 	}
+
 	return best
 }
 
@@ -310,18 +314,20 @@ session_status :: proc(s: ^Session_M) -> Tab_Status {
 	rank_of :: proc(st: Tab_Status) -> int {
 		switch st {
 		case .Blocked: return 4
-		case .Error:   return 3
+		case .Error: return 3
 		case .Working: return 2
-		case .Done:    return 1
-		case .None:    return 0
+		case .Done: return 1
+		case .None: return 0
 		}
 		return 0
 	}
 	best := Tab_Status.None
+
 	for &t in s.tabs {
 		st := tab_status(&t)
 		if rank_of(st) > rank_of(best) { best = st }
 	}
+
 	return best
 }
 
@@ -329,28 +335,28 @@ session_status :: proc(s: ^Session_M) -> Tab_Status {
 // `user` packs `u64(brand) | (light ? 0x100 : 0)` so no per-frame heap allocation is needed.
 brand_icon_box :: proc(id: string, brand: Brand_Icon, size: f32, light: bool) {
 	ui.next({width = ui.px(size), height = ui.px(size)})
-	b := ui.build_box({}, id)
-	packed := uintptr(u8(brand)) | (light ? uintptr(0x100) : 0)
+	b      := ui.build_box({}, id)
+	packed := uintptr(u8(brand)) | (light ?uintptr(0x100): 0)
 	b.custom, b.custom_user = brand_icon_draw, rawptr(packed)
 }
 
 // Draws a crisp circular status dot centered inside a small box.
 status_dot_box :: proc(id: string, st: Tab_Status, size: f32, light: bool) {
 	ui.next({width = ui.px(size), height = ui.px(size)})
-	b := ui.build_box({}, id)
-	packed := uintptr(u8(st)) | (light ? uintptr(0x100) : 0)
+	b      := ui.build_box({}, id)
+	packed := uintptr(u8(st)) | (light ?uintptr(0x100): 0)
 	b.custom, b.custom_user = status_dot_draw, rawptr(packed)
 }
 
 @(private = "file")
 status_dot_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	packed := uintptr(user)
-	st := Tab_Status(packed & 0xff)
-	light := (packed & 0x100) != 0
+	st     := Tab_Status(packed & 0xff)
+	light  := (packed & 0x100) != 0
 	if st == .None { return }
-	c := status_color(st, light)
-	cx := (b.rect.min.x + b.rect.max.x) * 0.5
-	cy := (b.rect.min.y + b.rect.max.y) * 0.5
+	c   := status_color(st, light)
+	cx  := (b.rect.min.x + b.rect.max.x) * 0.5
+	cy  := (b.rect.min.y + b.rect.max.y) * 0.5
 	rad := min(b.rect.max.x - b.rect.min.x, b.rect.max.y - b.rect.min.y) * 0.42
 	draw.rect(dc, {{cx - rad, cy - rad}, {cx + rad, cy + rad}}, c, radius = rad)
 }
@@ -358,16 +364,17 @@ status_dot_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 @(private = "file")
 brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	packed := uintptr(user)
-	brand := Brand_Icon(packed & 0xff)
-	light := (packed & 0x100) != 0
-	r := b.rect
-	w := r.max.x - r.min.x
-	h := r.max.y - r.min.y
-	s := min(w, h)
+	brand  := Brand_Icon(packed & 0xff)
+	light  := (packed & 0x100) != 0
+	r      := b.rect
+	w      := r.max.x - r.min.x
+	h      := r.max.y - r.min.y
+	s      := min(w, h)
 	if s < 2 { return }
 	ox := (r.min.x + r.max.x - s) * 0.5
 	oy := (r.min.y + r.max.y - s) * 0.5
-	pt :: #force_inline proc(ox, oy, s, u, v: f32) -> draw.Vec2 { return {ox + u * s, oy + v * s} }
+	pt :: #force_inline proc(ox, oy, s, u, v: f32) -> draw.Vec2 { return { ox + u * s, oy + v * s } }
+
 	dot :: #force_inline proc(dc: ^draw.Context, c: draw.Vec2, rad: f32, col: draw.Color) {
 		draw.rect(dc, {{c.x - rad, c.y - rad}, {c.x + rad, c.y + rad}}, col, radius = rad)
 	}
@@ -377,13 +384,15 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	case .None:
 
 	case .Claude:
-		c := pt(ox, oy, s, 0.5, 0.5)
+		c  := pt(ox, oy, s, 0.5, 0.5)
 		lw := max(1.2, s * 0.115)
-		for i in 0 ..< 10 {
+
+		for i in 0..<10 {
 			ang := f32(i) * (2 * f32(math.PI) / 10) - f32(math.PI) * 0.5
-			r1 := (i % 2 == 0) ? 0.44 * s : 0.34 * s
+			r1  := (i % 2 == 0) ?0.44 * s: 0.34 * s
 			draw.line(dc, c, {c.x + math.cos(ang) * r1, c.y + math.sin(ang) * r1}, lw, col)
 		}
+
 		dot(dc, c, s * 0.13, col)
 
 	case .Pi:
@@ -394,8 +403,8 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		draw.line(dc, pt(ox, oy, s, 0.66, 0.72), pt(ox, oy, s, 0.78, 0.80), lw, col)
 
 	case .OpenCode:
-		frame := draw.hex(light ? 0x334155ff : 0xe2e8f0ff)
-		bw := max(1.3, s * 0.14)
+		frame := draw.hex(light ?0x334155ff: 0xe2e8f0ff)
+		bw    := max(1.3, s * 0.14)
 		draw.rect(dc, {pt(ox, oy, s, 0.14, 0.14), pt(ox, oy, s, 0.86, 0.86)}, frame, radius = s * 0.14, border = bw)
 		draw.rect(dc, {pt(ox, oy, s, 0.36, 0.38), pt(ox, oy, s, 0.64, 0.66)}, col, radius = s * 0.06)
 
@@ -435,15 +444,15 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		dot(dc, pt(ox, oy, s, 0.60, 0.56), s * 0.06, col)
 
 	case .Nvim:
-		blue := draw.hex(light ? 0x2f6cb0ff : 0x4f8fd0ff)
-		lw := max(1.5, s * 0.17)
+		blue := draw.hex(light ?0x2f6cb0ff: 0x4f8fd0ff)
+		lw   := max(1.5, s * 0.17)
 		draw.line(dc, pt(ox, oy, s, 0.24, 0.16), pt(ox, oy, s, 0.24, 0.84), lw, blue)
 		draw.line(dc, pt(ox, oy, s, 0.76, 0.16), pt(ox, oy, s, 0.76, 0.84), lw, col)
 		draw.line(dc, pt(ox, oy, s, 0.26, 0.18), pt(ox, oy, s, 0.74, 0.82), lw, col)
 
 	case .Helix:
-		pink := draw.hex(light ? 0xdb2777ff : 0xf472b6ff)
-		lw := max(1.3, s * 0.14)
+		pink := draw.hex(light ?0xdb2777ff: 0xf472b6ff)
+		lw   := max(1.3, s * 0.14)
 		draw.line(dc, pt(ox, oy, s, 0.22, 0.20), pt(ox, oy, s, 0.78, 0.80), lw, col)
 		draw.line(dc, pt(ox, oy, s, 0.78, 0.20), pt(ox, oy, s, 0.22, 0.80), lw, pink)
 		draw.line(dc, pt(ox, oy, s, 0.30, 0.50), pt(ox, oy, s, 0.70, 0.50), max(1.0, s * 0.09), col)
@@ -484,13 +493,14 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 
 	case .Rust:
 		// Gear ring with 6 teeth.
-		c := pt(ox, oy, s, 0.5, 0.5)
+		c  := pt(ox, oy, s, 0.5, 0.5)
 		bw := max(1.2, s * 0.12)
 		draw.rect(dc, {pt(ox, oy, s, 0.22, 0.22), pt(ox, oy, s, 0.78, 0.78)}, col, radius = s * 0.28, border = bw)
-		for i in 0 ..< 6 {
+
+		for i in 0..<6 {
 			ang := f32(i) * (f32(math.PI) / 3)
-			p0 := draw.Vec2{c.x + math.cos(ang) * 0.28 * s, c.y + math.sin(ang) * 0.28 * s}
-			p1 := draw.Vec2{c.x + math.cos(ang) * 0.44 * s, c.y + math.sin(ang) * 0.44 * s}
+			p0  := draw.Vec2 {c.x + math.cos(ang) * 0.28 * s, c.y + math.sin(ang) * 0.28 * s}
+			p1  := draw.Vec2 {c.x + math.cos(ang) * 0.44 * s, c.y + math.sin(ang) * 0.44 * s}
 			draw.line(dc, p0, p1, bw, col)
 		}
 
@@ -510,7 +520,7 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		draw.rect(dc, {pt(ox, oy, s, 0.38, 0.24), pt(ox, oy, s, 0.88, 0.76)}, col, radius = s * 0.24, border = lw)
 
 	case .Python:
-		yellow := draw.hex(light ? 0xd99b00ff : 0xffd43bff)
+		yellow := draw.hex(light ?0xd99b00ff: 0xffd43bff)
 		draw.rect(dc, {pt(ox, oy, s, 0.18, 0.14), pt(ox, oy, s, 0.66, 0.52)}, col, radius = s * 0.14)
 		draw.rect(dc, {pt(ox, oy, s, 0.34, 0.48), pt(ox, oy, s, 0.82, 0.86)}, yellow, radius = s * 0.14)
 
@@ -519,11 +529,13 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		p := draw.path_make(allocator = context.temp_allocator)
 		defer draw.path_destroy(&p)
 		c := pt(ox, oy, s, 0.5, 0.5)
-		for i in 0 ..< 6 {
+
+		for i in 0..<6 {
 			ang := f32(i) * (f32(math.PI) / 3) - f32(math.PI) * 0.5
-			v := draw.Vec2{c.x + math.cos(ang) * 0.40 * s, c.y + math.sin(ang) * 0.40 * s}
+			v   := draw.Vec2 {c.x + math.cos(ang) * 0.40 * s, c.y + math.sin(ang) * 0.40 * s}
 			if i == 0 { draw.path_move_to(&p, v) } else { draw.path_line_to(&p, v) }
 		}
+
 		draw.path_close(&p)
 		draw.path_stroke(dc, &p, max(1.3, s * 0.13), col)
 
@@ -581,31 +593,35 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 
 	case .Nix:
 		alt := draw.hex(0x5277c3ff)
-		c := pt(ox, oy, s, 0.5, 0.5)
-		lw := max(1.2, s * 0.115)
-		for i in 0 ..< 6 {
+		c   := pt(ox, oy, s, 0.5, 0.5)
+		lw  := max(1.2, s * 0.115)
+
+		for i in 0..<6 {
 			ang := f32(i) * (f32(math.PI) / 3)
-			draw.line(dc, c, {c.x + math.cos(ang) * 0.42 * s, c.y + math.sin(ang) * 0.42 * s}, lw, i % 2 == 0 ? col : alt)
+			draw.line(dc, c, {c.x + math.cos(ang) * 0.42 * s, c.y + math.sin(ang) * 0.42 * s}, lw, i % 2 == 0 ?col: alt)
 		}
 
 	case .Docker:
 		g := s * 0.22
-		for row in 0 ..< 2 {
-			for col_i in 0 ..< 3 {
+
+		for row in 0..<2 {
+			for col_i in 0..<3 {
 				if row == 0 && col_i == 0 { continue }
 				x := ox + (0.14 + f32(col_i) * 0.25) * s
 				y := oy + (0.24 + f32(row) * 0.26) * s
 				draw.rect(dc, {{x, y}, {x + g, y + g}}, col, radius = s * 0.04)
 			}
 		}
+
 		draw.line(dc, pt(ox, oy, s, 0.10, 0.78), pt(ox, oy, s, 0.90, 0.78), max(1.3, s * 0.12), col)
 
 	case .Kube:
 		// 7-spoke Kubernetes helm wheel.
-		c := pt(ox, oy, s, 0.5, 0.5)
+		c  := pt(ox, oy, s, 0.5, 0.5)
 		bw := max(1.1, s * 0.11)
 		draw.rect(dc, {pt(ox, oy, s, 0.20, 0.20), pt(ox, oy, s, 0.80, 0.80)}, col, radius = s * 0.30, border = bw)
-		for i in 0 ..< 7 {
+
+		for i in 0..<7 {
 			ang := f32(i) * (2 * f32(math.PI) / 7) - f32(math.PI) * 0.5
 			draw.line(dc, c, {c.x + math.cos(ang) * 0.44 * s, c.y + math.sin(ang) * 0.44 * s}, bw, col)
 		}
@@ -621,7 +637,8 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		draw.line(dc, pt(ox, oy, s, 0.30, 0.22), pt(ox, oy, s, 0.30, 0.78), lw, col)
 		draw.line(dc, pt(ox, oy, s, 0.30, 0.70), pt(ox, oy, s, 0.72, 0.34), lw, col)
 		nr := s * 0.12
-		for n in ([3]draw.Vec2{pt(ox, oy, s, 0.30, 0.22), pt(ox, oy, s, 0.30, 0.78), pt(ox, oy, s, 0.72, 0.32)}) {
+
+		for n in ([3]draw.Vec2 { pt(ox, oy, s, 0.30, 0.22), pt(ox, oy, s, 0.30, 0.78), pt(ox, oy, s, 0.72, 0.32) }) {
 			dot(dc, n, nr, col)
 		}
 
@@ -651,13 +668,14 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 
 	case .Tailscale:
 		// Iconic 3x3 Tailscale dot grid (center + bottom row bright, top dim).
-		dim := draw.Color{col.r, col.g, col.b, col.a * 0.35}
-		dr := s * 0.09
-		for row in 0 ..< 3 {
-			for ci in 0 ..< 3 {
-				c := pt(ox, oy, s, 0.22 + f32(ci) * 0.28, 0.22 + f32(row) * 0.28)
+		dim := draw.Color {col.r, col.g, col.b, col.a * 0.35}
+		dr  := s * 0.09
+
+		for row in 0..<3 {
+			for ci in 0..<3 {
+				c      := pt(ox, oy, s, 0.22 + f32(ci) * 0.28, 0.22 + f32(row) * 0.28)
 				bright := row == 1 || (row == 2 && ci == 1)
-				dot(dc, c, dr, bright ? col : dim)
+				dot(dc, c, dr, bright ?col: dim)
 			}
 		}
 
@@ -717,7 +735,7 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 
 	case .Monitor:
 		lw := max(1.2, s * 0.12)
-		pts := [5]draw.Vec2{
+		pts := [5]draw.Vec2 {
 			pt(ox, oy, s, 0.10, 0.56),
 			pt(ox, oy, s, 0.30, 0.56),
 			pt(ox, oy, s, 0.44, 0.20),

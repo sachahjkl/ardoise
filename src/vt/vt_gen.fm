@@ -1019,14 +1019,14 @@ Allocator_Resize_Fn :: #type proc "c" (ctx: rawptr, memory: rawptr, memory_len: 
 Allocator_Remap_Fn :: #type proc "c" (ctx: rawptr, memory: rawptr, memory_len: uint, alignment: u8, new_len: uint, ret_addr: uintptr) -> rawptr
 Allocator_Free_Fn :: #type proc "c" (ctx: rawptr, memory: rawptr, memory_len: uint, alignment: u8, ret_addr: uintptr)
 Allocator_Vtable :: struct {
-	alloc: Allocator_Alloc_Fn,
-	resize: Allocator_Resize_Fn,
-	remap: Allocator_Remap_Fn,
-	free: Allocator_Free_Fn,
+	alloc:    Allocator_Alloc_Fn,
+	resize:   Allocator_Resize_Fn,
+	remap:    Allocator_Remap_Fn,
+	free:     Allocator_Free_Fn,
 	reserved: [4]rawptr,
 }
 Allocator :: struct {
-	ctx: rawptr,
+	ctx:    rawptr,
 	vtable: ^Allocator_Vtable,
 }
 Optimize_Mode :: distinct i32
@@ -1041,49 +1041,49 @@ Color_Palette_Mask :: struct {
 	bits: [4]u64,
 }
 Color_X11_Entry :: struct {
-	name: cstring,
+	name:  cstring,
 	color: Color_Rgb,
 }
 Color_Scheme :: distinct i32
 Device_Attributes_Primary :: struct {
 	conformance_level: u16,
-	features: [64]u16,
+	features:     [64]u16,
 	num_features: uint,
 }
 Device_Attributes_Secondary :: struct {
-	device_type: u16,
+	device_type:      u16,
 	firmware_version: u16,
-	rom_cartridge: u16,
+	rom_cartridge:    u16,
 }
 Device_Attributes_Tertiary :: struct {
 	unit_id: u32,
 }
 Device_Attributes :: struct {
-	primary: Device_Attributes_Primary,
+	primary:   Device_Attributes_Primary,
 	secondary: Device_Attributes_Secondary,
-	tertiary: Device_Attributes_Tertiary,
+	tertiary:  Device_Attributes_Tertiary,
 }
 Focus_Event :: distinct i32
 Formatter_Extras :: u32
 Formatter_Option :: distinct i32
 Grid_Ref :: struct {
 	node: rawptr,
-	x: u16,
-	y: u16,
+	x:    u16,
+	y:    u16,
 }
 Reader_Fn :: #type proc "c" (userdata: rawptr, buffer: [^]u8, capacity: uint, out_read: ^uint) -> bool
 Writer_Fn :: #type proc "c" (userdata: rawptr, data: [^]u8, len: uint) -> bool
 Reader :: struct {
-	read: Reader_Fn,
+	read:     Reader_Fn,
 	userdata: rawptr,
 }
 Writer :: struct {
-	write: Writer_Fn,
+	write:    Writer_Fn,
 	userdata: rawptr,
 }
 Mime_Reader_Fn :: #type proc "c" (userdata: rawptr, mime: String, writer: Writer) -> bool
 Mime_Reader :: struct {
-	read: Mime_Reader_Fn,
+	read:     Mime_Reader_Fn,
 	userdata: rawptr,
 }
 Key_Encoder :: distinct rawptr
@@ -1093,11 +1093,11 @@ Key_Encoder_Option :: distinct i32
 Key_Event :: distinct rawptr
 Key_Action :: distinct i32
 Key_Event_Win32 :: struct {
-	virtual_key: u16,
-	scan_code: u16,
-	extended: bool,
+	virtual_key:      u16,
+	scan_code:        u16,
+	extended:         bool,
 	has_unicode_char: bool,
-	unicode_char: u16,
+	unicode_char:     u16,
 }
 Mods :: u16
 Key :: distinct i32
@@ -1108,18 +1108,18 @@ Kitty_Image_Format :: distinct i32
 Kitty_Image_Compression :: distinct i32
 Kitty_Graphics_Image_Data :: distinct i32
 Kitty_Graphics_Placement_Render_Info :: struct {
-	size: uint,
-	pixel_width: u32,
+	size:         uint,
+	pixel_width:  u32,
 	pixel_height: u32,
-	grid_cols: u32,
-	grid_rows: u32,
+	grid_cols:    u32,
+	grid_rows:    u32,
 	viewport_col: i32,
 	viewport_row: i32,
 	viewport_visible: bool,
-	source_x: u32,
-	source_y: u32,
-	source_width: u32,
-	source_height: u32,
+	source_x:         u32,
+	source_y:         u32,
+	source_width:     u32,
+	source_height:    u32,
 }
 Mode :: u16
 Mode_Report_State :: distinct i32
@@ -1128,15 +1128,15 @@ Mouse_Encoder :: distinct rawptr
 Mouse_Tracking_Mode :: distinct i32
 Mouse_Format :: distinct i32
 Mouse_Encoder_Size :: struct {
-	size: uint,
+	size:         uint,
 	screen_width: u32,
-	screen_height: u32,
-	cell_width: u32,
-	cell_height: u32,
-	padding_top: u32,
+	screen_height:  u32,
+	cell_width:     u32,
+	cell_height:    u32,
+	padding_top:    u32,
 	padding_bottom: u32,
-	padding_right: u32,
-	padding_left: u32,
+	padding_right:  u32,
+	padding_left:   u32,
 }
 Mouse_Encoder_Option :: distinct i32
 Mouse_Event :: distinct rawptr
@@ -1152,12 +1152,12 @@ Osc_Option :: distinct i32
 Osc_Command_Data :: distinct i32
 Paste_Source :: distinct i32
 Paste :: struct {
-	size: uint,
-	location: Clipboard_Location,
-	source: Paste_Source,
-	mimes: ^String,
-	mimes_len: uint,
-	reader: Mime_Reader,
+	size:         uint,
+	location:     Clipboard_Location,
+	source:       Paste_Source,
+	mimes:        ^String,
+	mimes_len:    uint,
+	reader:       Mime_Reader,
 	allow_unsafe: bool,
 }
 Point_Coordinate :: struct {
@@ -1167,10 +1167,10 @@ Point_Coordinate :: struct {
 Point_Tag :: distinct i32
 Point_Value :: struct #raw_union {
 	coordinate: Point_Coordinate,
-	_padding: [2]u64,
+	_padding:   [2]u64,
 }
 Point :: struct {
-	tag: Point_Tag,
+	tag:   Point_Tag,
 	value: Point_Value,
 }
 Render_State_Dirty :: distinct i32
@@ -1189,26 +1189,26 @@ Render_State_Image_Data :: distinct i32
 Render_State_Row_Data :: distinct i32
 Render_State_Row_Option :: distinct i32
 Render_State_Row_Selection :: struct {
-	size: uint,
+	size:    uint,
 	start_x: u16,
-	end_x: u16,
+	end_x:   u16,
 }
 Render_State_Cursor :: struct {
 	size: uint,
 	viewport_has_value: bool,
-	viewport_x: u16,
-	viewport_y: u16,
-	wide_tail: bool,
-	visible: bool,
-	blinking: bool,
+	viewport_x:         u16,
+	viewport_y:         u16,
+	wide_tail:      bool,
+	visible:        bool,
+	blinking:       bool,
 	password_input: bool,
-	visual_style: Cursor_Style,
+	visual_style:   Cursor_Style,
 }
 Render_State_Colors :: struct {
-	size: uint,
+	size:       uint,
 	background: Color_Rgb,
 	foreground: Color_Rgb,
-	cursor: Color_Rgb,
+	cursor:     Color_Rgb,
 	cursor_has_value: bool,
 	palette: [256]Color_Rgb,
 }
@@ -1232,8 +1232,8 @@ Search_Option :: distinct i32
 Selection_Gesture :: distinct rawptr
 Selection_Gesture_Event :: distinct rawptr
 Selection :: struct {
-	start: Grid_Ref,
-	end: Grid_Ref,
+	start:     Grid_Ref,
+	end:       Grid_Ref,
 	rectangle: bool,
 }
 Selection_Buffer :: struct {
@@ -1243,20 +1243,20 @@ Selection_Buffer :: struct {
 }
 Terminal_Select_Word_Options :: struct {
 	size: uint,
-	ref: Grid_Ref,
-	boundary_codepoints: ^u32,
+	ref:  Grid_Ref,
+	boundary_codepoints:     ^u32,
 	boundary_codepoints_len: uint,
 }
 Terminal_Select_Word_Between_Options :: struct {
-	size: uint,
+	size:  uint,
 	start: Grid_Ref,
-	end: Grid_Ref,
-	boundary_codepoints: ^u32,
+	end:   Grid_Ref,
+	boundary_codepoints:     ^u32,
 	boundary_codepoints_len: uint,
 }
 Terminal_Select_Line_Options :: struct {
-	size: uint,
-	ref: Grid_Ref,
+	size:       uint,
+	ref:        Grid_Ref,
 	whitespace: ^u32,
 	whitespace_len: uint,
 	semantic_prompt_boundary: bool,
@@ -1270,9 +1270,9 @@ Selection_Gesture_Behaviors :: struct {
 	triple_click: Selection_Gesture_Behavior,
 }
 Selection_Gesture_Geometry :: struct {
-	columns: u32,
-	cell_width: u32,
-	padding_left: u32,
+	columns:       u32,
+	cell_width:    u32,
+	padding_left:  u32,
 	screen_height: u32,
 }
 Selection_Gesture_Autoscroll :: distinct i32
@@ -1282,35 +1282,35 @@ Selection_Gesture_Event_Option :: distinct i32
 Sgr_Attribute_Tag :: distinct i32
 Sgr_Underline :: distinct i32
 Sgr_Unknown :: struct {
-	full_ptr: ^u16,
-	full_len: uint,
+	full_ptr:    ^u16,
+	full_len:    uint,
 	partial_ptr: ^u16,
 	partial_len: uint,
 }
 Sgr_Attribute_Value :: struct #raw_union {
-	unknown: Sgr_Unknown,
-	underline: Sgr_Underline,
+	unknown:         Sgr_Unknown,
+	underline:       Sgr_Underline,
 	underline_color: Color_Rgb,
 	underline_color_256: Color_Palette_Index,
-	direct_color_fg: Color_Rgb,
-	direct_color_bg: Color_Rgb,
-	bg_8: Color_Palette_Index,
-	fg_8: Color_Palette_Index,
+	direct_color_fg:     Color_Rgb,
+	direct_color_bg:     Color_Rgb,
+	bg_8:        Color_Palette_Index,
+	fg_8:        Color_Palette_Index,
 	bright_bg_8: Color_Palette_Index,
 	bright_fg_8: Color_Palette_Index,
-	bg_256: Color_Palette_Index,
-	fg_256: Color_Palette_Index,
-	_padding: [8]u64,
+	bg_256:      Color_Palette_Index,
+	fg_256:      Color_Palette_Index,
+	_padding:    [8]u64,
 }
 Sgr_Attribute :: struct {
-	tag: Sgr_Attribute_Tag,
+	tag:   Sgr_Attribute_Tag,
 	value: Sgr_Attribute_Value,
 }
 Size_Report_Style :: distinct i32
 Size_Report_Size :: struct {
-	rows: u16,
-	columns: u16,
-	cell_width: u32,
+	rows:        u16,
+	columns:     u16,
+	cell_width:  u32,
 	cell_height: u32,
 }
 Snapshot_Decoder_Option :: distinct i32
@@ -1320,24 +1320,24 @@ Style_Id :: u16
 Style_Color_Tag :: distinct i32
 Style_Color_Value :: struct #raw_union {
 	palette: Color_Palette_Index,
-	rgb: Color_Rgb,
+	rgb:     Color_Rgb,
 }
 Style_Color :: struct {
-	tag: u8,
+	tag:   u8,
 	value: Style_Color_Value,
 }
 Style_Flags :: u16
 Style :: struct {
-	fg_color: Style_Color,
-	bg_color: Style_Color,
+	fg_color:        Style_Color,
+	bg_color:        Style_Color,
 	underline_color: Style_Color,
-	flags: Style_Flags,
+	flags:    Style_Flags,
 	reserved: u16,
 }
 Sys_Image :: struct {
-	width: u32,
-	height: u32,
-	data: [^]u8,
+	width:    u32,
+	height:   u32,
+	data:     [^]u8,
 	data_len: uint,
 }
 Sys_Log_Level :: distinct i32
@@ -1350,12 +1350,12 @@ Terminal_Compression_Result :: distinct i32
 Terminal_Scroll_Viewport_Tag :: distinct i32
 Terminal_Scroll_Viewport_Value :: struct #raw_union {
 	delta: int,
-	row: uint,
+	row:   uint,
 	delta_prompt: int,
-	_padding: [2]u64,
+	_padding:     [2]u64,
 }
 Terminal_Scroll_Viewport :: struct {
-	tag: Terminal_Scroll_Viewport_Tag,
+	tag:   Terminal_Scroll_Viewport_Tag,
 	value: Terminal_Scroll_Viewport_Value,
 }
 Terminal_Screen :: distinct i32
@@ -1364,53 +1364,53 @@ Terminal_String_Kind :: distinct i32
 Terminal_String_Introducer :: distinct i32
 Terminal_String_End :: distinct i32
 Terminal_Write_Stop :: struct {
-	size: uint,
-	consumed: uint,
-	reached: u32,
-	kind: Terminal_String_Kind,
+	size:       uint,
+	consumed:   uint,
+	reached:    u32,
+	kind:       Terminal_String_Kind,
 	introducer: Terminal_String_Introducer,
-	end: Terminal_String_End,
-	byte: u8,
+	end:        Terminal_String_End,
+	byte:       u8,
 }
 Terminal_Scrollbar :: struct {
-	total: u64,
+	total:  u64,
 	offset: u64,
-	len: u64,
+	len:    u64,
 }
 Terminal_Memory_Usage :: struct {
 	size: uint,
 	compression_supported: bool,
-	primary_pages: u64,
+	primary_pages:         u64,
 	primary_virtual_bytes: u64,
-	primary_resident_bytes: u64,
+	primary_resident_bytes:   u64,
 	primary_compressed_pages: u64,
 	primary_compressed_bytes: u64,
-	primary_image_bytes: u64,
-	alternate_pages: u64,
+	primary_image_bytes:      u64,
+	alternate_pages:         u64,
 	alternate_virtual_bytes: u64,
-	alternate_resident_bytes: u64,
+	alternate_resident_bytes:   u64,
 	alternate_compressed_pages: u64,
 	alternate_compressed_bytes: u64,
-	alternate_image_bytes: u64,
+	alternate_image_bytes:      u64,
 }
 Terminal_Bell_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr)
 Terminal_Unknown_Sequence_Tag :: distinct i32
 Terminal_Unknown_String_Sequence :: struct {
 	truncated: bool,
-	content: String,
+	content:   String,
 }
 Terminal_Unknown_Osc_Sequence :: struct {
-	truncated: bool,
-	content: String,
+	truncated:  bool,
+	content:    String,
 	terminator: Osc_Terminator,
 }
 Terminal_Unknown_Sequence_Value :: struct #raw_union {
-	apc: Terminal_Unknown_String_Sequence,
-	osc: Terminal_Unknown_Osc_Sequence,
+	apc:      Terminal_Unknown_String_Sequence,
+	osc:      Terminal_Unknown_Osc_Sequence,
 	_padding: [16]u64,
 }
 Terminal_Unknown_Sequence :: struct {
-	tag: Terminal_Unknown_Sequence_Tag,
+	tag:   Terminal_Unknown_Sequence_Tag,
 	value: Terminal_Unknown_Sequence_Value,
 }
 Terminal_Unknown_Sequence_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr, sequence: ^Terminal_Unknown_Sequence)
@@ -1421,91 +1421,91 @@ Clipboard_Content :: struct {
 }
 Clipboard_Write_Result :: distinct i32
 Clipboard_Write_Reply :: struct {
-	size: uint,
-	result: Clipboard_Write_Result,
+	size:     uint,
+	result:   Clipboard_Write_Result,
 	remember: bool,
 }
 Clipboard_Write :: struct {
-	location: Clipboard_Location,
-	contents: ^Clipboard_Content,
+	location:     Clipboard_Location,
+	contents:     ^Clipboard_Content,
 	contents_len: uint,
-	name: String,
-	granted: bool,
+	name:         String,
+	granted:      bool,
 	can_remember: bool,
-	ctx: rawptr,
+	ctx:   rawptr,
 	reply: Clipboard_Write_Reply_Fn,
 }
 Clipboard_Write_Reply_Fn :: #type proc "c" (write: ^Clipboard_Write, reply: ^Clipboard_Write_Reply)
 Terminal_Clipboard_Write_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr, write: ^Clipboard_Write)
 Clipboard_Read_Result :: distinct i32
 Clipboard_Read_Reply :: struct {
-	size: uint,
-	result: Clipboard_Read_Result,
-	contents: ^Clipboard_Content,
+	size:         uint,
+	result:       Clipboard_Read_Result,
+	contents:     ^Clipboard_Content,
 	contents_len: uint,
-	available: ^String,
+	available:    ^String,
 	available_len: uint,
-	remember: bool,
+	remember:      bool,
 }
 Clipboard_Read :: struct {
-	location: Clipboard_Location,
-	mimes: ^String,
-	mimes_len: uint,
-	list: bool,
-	name: String,
-	granted: bool,
+	location:     Clipboard_Location,
+	mimes:        ^String,
+	mimes_len:    uint,
+	list:         bool,
+	name:         String,
+	granted:      bool,
 	can_remember: bool,
-	ctx: rawptr,
+	ctx:   rawptr,
 	reply: Clipboard_Read_Reply_Fn,
 }
 Clipboard_Read_Reply_Fn :: #type proc "c" (read: ^Clipboard_Read, reply: ^Clipboard_Read_Reply)
 Terminal_Clipboard_Read_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr, read: ^Clipboard_Read)
 Terminal_Desktop_Notification :: struct {
 	title: String,
-	body: String,
+	body:  String,
 }
 Terminal_Desktop_Notification_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr, notification: ^Terminal_Desktop_Notification)
 Terminal_Progress_State :: distinct i32
 Terminal_Progress_Report :: struct {
-	state: Terminal_Progress_State,
+	state:    Terminal_Progress_State,
 	progress: i8,
 }
 Terminal_Progress_Report_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr, report: ^Terminal_Progress_Report)
 Program_Status_State :: distinct i32
 Program_Status_Kind :: distinct i32
 Terminal_Program_Status :: struct {
-	state: Program_Status_State,
-	kind: Program_Status_Kind,
+	state:    Program_Status_State,
+	kind:     Program_Status_Kind,
 	progress: i8,
-	id: String,
-	app: String,
-	title: String,
-	message: String,
+	id:       String,
+	app:      String,
+	title:    String,
+	message:  String,
 }
 Terminal_Program_Status_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr, report: ^Terminal_Program_Status)
 Semantic_Prompt_Kind :: distinct i32
 Semantic_Prompt_Prompt_Kind :: distinct i32
 Terminal_Semantic_Prompt :: struct {
-	kind: Semantic_Prompt_Kind,
+	kind:        Semantic_Prompt_Kind,
 	prompt_kind: Semantic_Prompt_Prompt_Kind,
 	has_exit_code: bool,
-	exit_code: i32,
-	command: String,
-	error: String,
+	exit_code:     i32,
+	command:       String,
+	error:         String,
 }
 Terminal_Semantic_Prompt_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr, event: ^Terminal_Semantic_Prompt)
 Terminal_Reset_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr)
 Terminal_Resize_Window_Tag :: distinct i32
 Terminal_Resize_Window_Grid :: struct {
-	rows: u16,
+	rows:    u16,
 	columns: u16,
 }
 Terminal_Resize_Window_Value :: struct #raw_union {
-	grid: Terminal_Resize_Window_Grid,
+	grid:     Terminal_Resize_Window_Grid,
 	_padding: [2]u64,
 }
 Terminal_Resize_Window :: struct {
-	tag: Terminal_Resize_Window_Tag,
+	tag:   Terminal_Resize_Window_Tag,
 	value: Terminal_Resize_Window_Value,
 }
 Terminal_Resize_Window_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr, request: ^Terminal_Resize_Window)
@@ -1519,7 +1519,7 @@ Terminal_Pwd_Changed_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr)
 Terminal_Write_Pty_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr, data: [^]u8, len: uint)
 Terminal_Xtversion_Fn :: #type proc "c" (terminal: Terminal, userdata: rawptr) -> String
 Terminal_Mode_Config :: struct {
-	mode: Mode,
+	mode:  Mode,
 	value: bool,
 }
 Terminal_Option :: distinct i32
@@ -1741,94 +1741,94 @@ Terminal_Data :: distinct i32
 }
 
 // Every record, for layout_test.fm: its C name, Formula size, and field offsets.
-@(private = "file") LAYOUT_FIELDS_String := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_String := [2]Layout_Field {
 	{"ptr", int(offset_of(String, ptr))},
 	{"len", int(offset_of(String, len))},
 }
-@(private = "file") LAYOUT_FIELDS_Buffer := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Buffer := [3]Layout_Field {
 	{"ptr", int(offset_of(Buffer, ptr))},
 	{"cap", int(offset_of(Buffer, cap))},
 	{"len", int(offset_of(Buffer, len))},
 }
-@(private = "file") LAYOUT_FIELDS_Surface_Position := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Surface_Position := [2]Layout_Field {
 	{"x", int(offset_of(Surface_Position, x))},
 	{"y", int(offset_of(Surface_Position, y))},
 }
-@(private = "file") LAYOUT_FIELDS_Codepoints := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Codepoints := [2]Layout_Field {
 	{"ptr", int(offset_of(Codepoints, ptr))},
 	{"len", int(offset_of(Codepoints, len))},
 }
-@(private = "file") LAYOUT_FIELDS_Codepoint_Buffer := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Codepoint_Buffer := [3]Layout_Field {
 	{"ptr", int(offset_of(Codepoint_Buffer, ptr))},
 	{"cap", int(offset_of(Codepoint_Buffer, cap))},
 	{"len", int(offset_of(Codepoint_Buffer, len))},
 }
-@(private = "file") LAYOUT_FIELDS_Allocator_Vtable := [5]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Allocator_Vtable := [5]Layout_Field {
 	{"alloc", int(offset_of(Allocator_Vtable, alloc))},
 	{"resize", int(offset_of(Allocator_Vtable, resize))},
 	{"remap", int(offset_of(Allocator_Vtable, remap))},
 	{"free", int(offset_of(Allocator_Vtable, free))},
 	{"reserved", int(offset_of(Allocator_Vtable, reserved))},
 }
-@(private = "file") LAYOUT_FIELDS_Allocator := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Allocator := [2]Layout_Field {
 	{"ctx", int(offset_of(Allocator, ctx))},
 	{"vtable", int(offset_of(Allocator, vtable))},
 }
-@(private = "file") LAYOUT_FIELDS_Color_Rgb := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Color_Rgb := [3]Layout_Field {
 	{"r", int(offset_of(Color_Rgb, r))},
 	{"g", int(offset_of(Color_Rgb, g))},
 	{"b", int(offset_of(Color_Rgb, b))},
 }
-@(private = "file") LAYOUT_FIELDS_Color_Palette_Mask := [1]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Color_Palette_Mask := [1]Layout_Field {
 	{"bits", int(offset_of(Color_Palette_Mask, bits))},
 }
-@(private = "file") LAYOUT_FIELDS_Color_X11_Entry := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Color_X11_Entry := [2]Layout_Field {
 	{"name", int(offset_of(Color_X11_Entry, name))},
 	{"color", int(offset_of(Color_X11_Entry, color))},
 }
-@(private = "file") LAYOUT_FIELDS_Device_Attributes_Primary := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Device_Attributes_Primary := [3]Layout_Field {
 	{"conformance_level", int(offset_of(Device_Attributes_Primary, conformance_level))},
 	{"features", int(offset_of(Device_Attributes_Primary, features))},
 	{"num_features", int(offset_of(Device_Attributes_Primary, num_features))},
 }
-@(private = "file") LAYOUT_FIELDS_Device_Attributes_Secondary := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Device_Attributes_Secondary := [3]Layout_Field {
 	{"device_type", int(offset_of(Device_Attributes_Secondary, device_type))},
 	{"firmware_version", int(offset_of(Device_Attributes_Secondary, firmware_version))},
 	{"rom_cartridge", int(offset_of(Device_Attributes_Secondary, rom_cartridge))},
 }
-@(private = "file") LAYOUT_FIELDS_Device_Attributes_Tertiary := [1]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Device_Attributes_Tertiary := [1]Layout_Field {
 	{"unit_id", int(offset_of(Device_Attributes_Tertiary, unit_id))},
 }
-@(private = "file") LAYOUT_FIELDS_Device_Attributes := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Device_Attributes := [3]Layout_Field {
 	{"primary", int(offset_of(Device_Attributes, primary))},
 	{"secondary", int(offset_of(Device_Attributes, secondary))},
 	{"tertiary", int(offset_of(Device_Attributes, tertiary))},
 }
-@(private = "file") LAYOUT_FIELDS_Grid_Ref := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Grid_Ref := [3]Layout_Field {
 	{"node", int(offset_of(Grid_Ref, node))},
 	{"x", int(offset_of(Grid_Ref, x))},
 	{"y", int(offset_of(Grid_Ref, y))},
 }
-@(private = "file") LAYOUT_FIELDS_Reader := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Reader := [2]Layout_Field {
 	{"read", int(offset_of(Reader, read))},
 	{"userdata", int(offset_of(Reader, userdata))},
 }
-@(private = "file") LAYOUT_FIELDS_Writer := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Writer := [2]Layout_Field {
 	{"write", int(offset_of(Writer, write))},
 	{"userdata", int(offset_of(Writer, userdata))},
 }
-@(private = "file") LAYOUT_FIELDS_Mime_Reader := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Mime_Reader := [2]Layout_Field {
 	{"read", int(offset_of(Mime_Reader, read))},
 	{"userdata", int(offset_of(Mime_Reader, userdata))},
 }
-@(private = "file") LAYOUT_FIELDS_Key_Event_Win32 := [5]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Key_Event_Win32 := [5]Layout_Field {
 	{"virtual_key", int(offset_of(Key_Event_Win32, virtual_key))},
 	{"scan_code", int(offset_of(Key_Event_Win32, scan_code))},
 	{"extended", int(offset_of(Key_Event_Win32, extended))},
 	{"has_unicode_char", int(offset_of(Key_Event_Win32, has_unicode_char))},
 	{"unicode_char", int(offset_of(Key_Event_Win32, unicode_char))},
 }
-@(private = "file") LAYOUT_FIELDS_Kitty_Graphics_Placement_Render_Info := [12]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Kitty_Graphics_Placement_Render_Info := [12]Layout_Field {
 	{"size", int(offset_of(Kitty_Graphics_Placement_Render_Info, size))},
 	{"pixel_width", int(offset_of(Kitty_Graphics_Placement_Render_Info, pixel_width))},
 	{"pixel_height", int(offset_of(Kitty_Graphics_Placement_Render_Info, pixel_height))},
@@ -1842,7 +1842,7 @@ Terminal_Data :: distinct i32
 	{"source_width", int(offset_of(Kitty_Graphics_Placement_Render_Info, source_width))},
 	{"source_height", int(offset_of(Kitty_Graphics_Placement_Render_Info, source_height))},
 }
-@(private = "file") LAYOUT_FIELDS_Mouse_Encoder_Size := [9]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Mouse_Encoder_Size := [9]Layout_Field {
 	{"size", int(offset_of(Mouse_Encoder_Size, size))},
 	{"screen_width", int(offset_of(Mouse_Encoder_Size, screen_width))},
 	{"screen_height", int(offset_of(Mouse_Encoder_Size, screen_height))},
@@ -1853,11 +1853,11 @@ Terminal_Data :: distinct i32
 	{"padding_right", int(offset_of(Mouse_Encoder_Size, padding_right))},
 	{"padding_left", int(offset_of(Mouse_Encoder_Size, padding_left))},
 }
-@(private = "file") LAYOUT_FIELDS_Mouse_Position := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Mouse_Position := [2]Layout_Field {
 	{"x", int(offset_of(Mouse_Position, x))},
 	{"y", int(offset_of(Mouse_Position, y))},
 }
-@(private = "file") LAYOUT_FIELDS_Paste := [7]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Paste := [7]Layout_Field {
 	{"size", int(offset_of(Paste, size))},
 	{"location", int(offset_of(Paste, location))},
 	{"source", int(offset_of(Paste, source))},
@@ -1866,31 +1866,31 @@ Terminal_Data :: distinct i32
 	{"reader", int(offset_of(Paste, reader))},
 	{"allow_unsafe", int(offset_of(Paste, allow_unsafe))},
 }
-@(private = "file") LAYOUT_FIELDS_Point_Coordinate := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Point_Coordinate := [2]Layout_Field {
 	{"x", int(offset_of(Point_Coordinate, x))},
 	{"y", int(offset_of(Point_Coordinate, y))},
 }
-@(private = "file") LAYOUT_FIELDS_Point_Value := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Point_Value := [2]Layout_Field {
 	{"coordinate", int(offset_of(Point_Value, coordinate))},
 	{"_padding", int(offset_of(Point_Value, _padding))},
 }
-@(private = "file") LAYOUT_FIELDS_Point := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Point := [2]Layout_Field {
 	{"tag", int(offset_of(Point, tag))},
 	{"value", int(offset_of(Point, value))},
 }
-@(private = "file") LAYOUT_FIELDS_Render_State_Overscan := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Render_State_Overscan := [2]Layout_Field {
 	{"above", int(offset_of(Render_State_Overscan, above))},
 	{"below", int(offset_of(Render_State_Overscan, below))},
 }
-@(private = "file") LAYOUT_FIELDS_Render_State_Row_Id := [1]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Render_State_Row_Id := [1]Layout_Field {
 	{"bits", int(offset_of(Render_State_Row_Id, bits))},
 }
-@(private = "file") LAYOUT_FIELDS_Render_State_Row_Selection := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Render_State_Row_Selection := [3]Layout_Field {
 	{"size", int(offset_of(Render_State_Row_Selection, size))},
 	{"start_x", int(offset_of(Render_State_Row_Selection, start_x))},
 	{"end_x", int(offset_of(Render_State_Row_Selection, end_x))},
 }
-@(private = "file") LAYOUT_FIELDS_Render_State_Cursor := [9]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Render_State_Cursor := [9]Layout_Field {
 	{"size", int(offset_of(Render_State_Cursor, size))},
 	{"viewport_has_value", int(offset_of(Render_State_Cursor, viewport_has_value))},
 	{"viewport_x", int(offset_of(Render_State_Cursor, viewport_x))},
@@ -1901,7 +1901,7 @@ Terminal_Data :: distinct i32
 	{"password_input", int(offset_of(Render_State_Cursor, password_input))},
 	{"visual_style", int(offset_of(Render_State_Cursor, visual_style))},
 }
-@(private = "file") LAYOUT_FIELDS_Render_State_Colors := [6]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Render_State_Colors := [6]Layout_Field {
 	{"size", int(offset_of(Render_State_Colors, size))},
 	{"background", int(offset_of(Render_State_Colors, background))},
 	{"foreground", int(offset_of(Render_State_Colors, foreground))},
@@ -1909,58 +1909,58 @@ Terminal_Data :: distinct i32
 	{"cursor_has_value", int(offset_of(Render_State_Colors, cursor_has_value))},
 	{"palette", int(offset_of(Render_State_Colors, palette))},
 }
-@(private = "file") LAYOUT_FIELDS_Cells_View := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Cells_View := [2]Layout_Field {
 	{"ptr", int(offset_of(Cells_View, ptr))},
 	{"len", int(offset_of(Cells_View, len))},
 }
-@(private = "file") LAYOUT_FIELDS_Selection := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Selection := [3]Layout_Field {
 	{"start", int(offset_of(Selection, start))},
 	{"end", int(offset_of(Selection, end))},
 	{"rectangle", int(offset_of(Selection, rectangle))},
 }
-@(private = "file") LAYOUT_FIELDS_Selection_Buffer := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Selection_Buffer := [3]Layout_Field {
 	{"ptr", int(offset_of(Selection_Buffer, ptr))},
 	{"cap", int(offset_of(Selection_Buffer, cap))},
 	{"len", int(offset_of(Selection_Buffer, len))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Select_Word_Options := [4]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Select_Word_Options := [4]Layout_Field {
 	{"size", int(offset_of(Terminal_Select_Word_Options, size))},
 	{"ref", int(offset_of(Terminal_Select_Word_Options, ref))},
 	{"boundary_codepoints", int(offset_of(Terminal_Select_Word_Options, boundary_codepoints))},
 	{"boundary_codepoints_len", int(offset_of(Terminal_Select_Word_Options, boundary_codepoints_len))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Select_Word_Between_Options := [5]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Select_Word_Between_Options := [5]Layout_Field {
 	{"size", int(offset_of(Terminal_Select_Word_Between_Options, size))},
 	{"start", int(offset_of(Terminal_Select_Word_Between_Options, start))},
 	{"end", int(offset_of(Terminal_Select_Word_Between_Options, end))},
 	{"boundary_codepoints", int(offset_of(Terminal_Select_Word_Between_Options, boundary_codepoints))},
 	{"boundary_codepoints_len", int(offset_of(Terminal_Select_Word_Between_Options, boundary_codepoints_len))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Select_Line_Options := [5]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Select_Line_Options := [5]Layout_Field {
 	{"size", int(offset_of(Terminal_Select_Line_Options, size))},
 	{"ref", int(offset_of(Terminal_Select_Line_Options, ref))},
 	{"whitespace", int(offset_of(Terminal_Select_Line_Options, whitespace))},
 	{"whitespace_len", int(offset_of(Terminal_Select_Line_Options, whitespace_len))},
 	{"semantic_prompt_boundary", int(offset_of(Terminal_Select_Line_Options, semantic_prompt_boundary))},
 }
-@(private = "file") LAYOUT_FIELDS_Selection_Gesture_Behaviors := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Selection_Gesture_Behaviors := [3]Layout_Field {
 	{"single_click", int(offset_of(Selection_Gesture_Behaviors, single_click))},
 	{"double_click", int(offset_of(Selection_Gesture_Behaviors, double_click))},
 	{"triple_click", int(offset_of(Selection_Gesture_Behaviors, triple_click))},
 }
-@(private = "file") LAYOUT_FIELDS_Selection_Gesture_Geometry := [4]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Selection_Gesture_Geometry := [4]Layout_Field {
 	{"columns", int(offset_of(Selection_Gesture_Geometry, columns))},
 	{"cell_width", int(offset_of(Selection_Gesture_Geometry, cell_width))},
 	{"padding_left", int(offset_of(Selection_Gesture_Geometry, padding_left))},
 	{"screen_height", int(offset_of(Selection_Gesture_Geometry, screen_height))},
 }
-@(private = "file") LAYOUT_FIELDS_Sgr_Unknown := [4]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Sgr_Unknown := [4]Layout_Field {
 	{"full_ptr", int(offset_of(Sgr_Unknown, full_ptr))},
 	{"full_len", int(offset_of(Sgr_Unknown, full_len))},
 	{"partial_ptr", int(offset_of(Sgr_Unknown, partial_ptr))},
 	{"partial_len", int(offset_of(Sgr_Unknown, partial_len))},
 }
-@(private = "file") LAYOUT_FIELDS_Sgr_Attribute_Value := [13]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Sgr_Attribute_Value := [13]Layout_Field {
 	{"unknown", int(offset_of(Sgr_Attribute_Value, unknown))},
 	{"underline", int(offset_of(Sgr_Attribute_Value, underline))},
 	{"underline_color", int(offset_of(Sgr_Attribute_Value, underline_color))},
@@ -1975,48 +1975,48 @@ Terminal_Data :: distinct i32
 	{"fg_256", int(offset_of(Sgr_Attribute_Value, fg_256))},
 	{"_padding", int(offset_of(Sgr_Attribute_Value, _padding))},
 }
-@(private = "file") LAYOUT_FIELDS_Sgr_Attribute := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Sgr_Attribute := [2]Layout_Field {
 	{"tag", int(offset_of(Sgr_Attribute, tag))},
 	{"value", int(offset_of(Sgr_Attribute, value))},
 }
-@(private = "file") LAYOUT_FIELDS_Size_Report_Size := [4]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Size_Report_Size := [4]Layout_Field {
 	{"rows", int(offset_of(Size_Report_Size, rows))},
 	{"columns", int(offset_of(Size_Report_Size, columns))},
 	{"cell_width", int(offset_of(Size_Report_Size, cell_width))},
 	{"cell_height", int(offset_of(Size_Report_Size, cell_height))},
 }
-@(private = "file") LAYOUT_FIELDS_Style_Color_Value := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Style_Color_Value := [2]Layout_Field {
 	{"palette", int(offset_of(Style_Color_Value, palette))},
 	{"rgb", int(offset_of(Style_Color_Value, rgb))},
 }
-@(private = "file") LAYOUT_FIELDS_Style_Color := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Style_Color := [2]Layout_Field {
 	{"tag", int(offset_of(Style_Color, tag))},
 	{"value", int(offset_of(Style_Color, value))},
 }
-@(private = "file") LAYOUT_FIELDS_Style := [5]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Style := [5]Layout_Field {
 	{"fg_color", int(offset_of(Style, fg_color))},
 	{"bg_color", int(offset_of(Style, bg_color))},
 	{"underline_color", int(offset_of(Style, underline_color))},
 	{"flags", int(offset_of(Style, flags))},
 	{"reserved", int(offset_of(Style, reserved))},
 }
-@(private = "file") LAYOUT_FIELDS_Sys_Image := [4]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Sys_Image := [4]Layout_Field {
 	{"width", int(offset_of(Sys_Image, width))},
 	{"height", int(offset_of(Sys_Image, height))},
 	{"data", int(offset_of(Sys_Image, data))},
 	{"data_len", int(offset_of(Sys_Image, data_len))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Scroll_Viewport_Value := [4]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Scroll_Viewport_Value := [4]Layout_Field {
 	{"delta", int(offset_of(Terminal_Scroll_Viewport_Value, delta))},
 	{"row", int(offset_of(Terminal_Scroll_Viewport_Value, row))},
 	{"delta_prompt", int(offset_of(Terminal_Scroll_Viewport_Value, delta_prompt))},
 	{"_padding", int(offset_of(Terminal_Scroll_Viewport_Value, _padding))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Scroll_Viewport := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Scroll_Viewport := [2]Layout_Field {
 	{"tag", int(offset_of(Terminal_Scroll_Viewport, tag))},
 	{"value", int(offset_of(Terminal_Scroll_Viewport, value))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Write_Stop := [7]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Write_Stop := [7]Layout_Field {
 	{"size", int(offset_of(Terminal_Write_Stop, size))},
 	{"consumed", int(offset_of(Terminal_Write_Stop, consumed))},
 	{"reached", int(offset_of(Terminal_Write_Stop, reached))},
@@ -2025,12 +2025,12 @@ Terminal_Data :: distinct i32
 	{"end", int(offset_of(Terminal_Write_Stop, end))},
 	{"byte", int(offset_of(Terminal_Write_Stop, byte))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Scrollbar := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Scrollbar := [3]Layout_Field {
 	{"total", int(offset_of(Terminal_Scrollbar, total))},
 	{"offset", int(offset_of(Terminal_Scrollbar, offset))},
 	{"len", int(offset_of(Terminal_Scrollbar, len))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Memory_Usage := [14]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Memory_Usage := [14]Layout_Field {
 	{"size", int(offset_of(Terminal_Memory_Usage, size))},
 	{"compression_supported", int(offset_of(Terminal_Memory_Usage, compression_supported))},
 	{"primary_pages", int(offset_of(Terminal_Memory_Usage, primary_pages))},
@@ -2046,34 +2046,34 @@ Terminal_Data :: distinct i32
 	{"alternate_compressed_bytes", int(offset_of(Terminal_Memory_Usage, alternate_compressed_bytes))},
 	{"alternate_image_bytes", int(offset_of(Terminal_Memory_Usage, alternate_image_bytes))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Unknown_String_Sequence := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Unknown_String_Sequence := [2]Layout_Field {
 	{"truncated", int(offset_of(Terminal_Unknown_String_Sequence, truncated))},
 	{"content", int(offset_of(Terminal_Unknown_String_Sequence, content))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Unknown_Osc_Sequence := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Unknown_Osc_Sequence := [3]Layout_Field {
 	{"truncated", int(offset_of(Terminal_Unknown_Osc_Sequence, truncated))},
 	{"content", int(offset_of(Terminal_Unknown_Osc_Sequence, content))},
 	{"terminator", int(offset_of(Terminal_Unknown_Osc_Sequence, terminator))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Unknown_Sequence_Value := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Unknown_Sequence_Value := [3]Layout_Field {
 	{"apc", int(offset_of(Terminal_Unknown_Sequence_Value, apc))},
 	{"osc", int(offset_of(Terminal_Unknown_Sequence_Value, osc))},
 	{"_padding", int(offset_of(Terminal_Unknown_Sequence_Value, _padding))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Unknown_Sequence := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Unknown_Sequence := [2]Layout_Field {
 	{"tag", int(offset_of(Terminal_Unknown_Sequence, tag))},
 	{"value", int(offset_of(Terminal_Unknown_Sequence, value))},
 }
-@(private = "file") LAYOUT_FIELDS_Clipboard_Content := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Clipboard_Content := [2]Layout_Field {
 	{"mime", int(offset_of(Clipboard_Content, mime))},
 	{"data", int(offset_of(Clipboard_Content, data))},
 }
-@(private = "file") LAYOUT_FIELDS_Clipboard_Write_Reply := [3]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Clipboard_Write_Reply := [3]Layout_Field {
 	{"size", int(offset_of(Clipboard_Write_Reply, size))},
 	{"result", int(offset_of(Clipboard_Write_Reply, result))},
 	{"remember", int(offset_of(Clipboard_Write_Reply, remember))},
 }
-@(private = "file") LAYOUT_FIELDS_Clipboard_Write := [8]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Clipboard_Write := [8]Layout_Field {
 	{"location", int(offset_of(Clipboard_Write, location))},
 	{"contents", int(offset_of(Clipboard_Write, contents))},
 	{"contents_len", int(offset_of(Clipboard_Write, contents_len))},
@@ -2083,7 +2083,7 @@ Terminal_Data :: distinct i32
 	{"ctx", int(offset_of(Clipboard_Write, ctx))},
 	{"reply", int(offset_of(Clipboard_Write, reply))},
 }
-@(private = "file") LAYOUT_FIELDS_Clipboard_Read_Reply := [7]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Clipboard_Read_Reply := [7]Layout_Field {
 	{"size", int(offset_of(Clipboard_Read_Reply, size))},
 	{"result", int(offset_of(Clipboard_Read_Reply, result))},
 	{"contents", int(offset_of(Clipboard_Read_Reply, contents))},
@@ -2092,7 +2092,7 @@ Terminal_Data :: distinct i32
 	{"available_len", int(offset_of(Clipboard_Read_Reply, available_len))},
 	{"remember", int(offset_of(Clipboard_Read_Reply, remember))},
 }
-@(private = "file") LAYOUT_FIELDS_Clipboard_Read := [9]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Clipboard_Read := [9]Layout_Field {
 	{"location", int(offset_of(Clipboard_Read, location))},
 	{"mimes", int(offset_of(Clipboard_Read, mimes))},
 	{"mimes_len", int(offset_of(Clipboard_Read, mimes_len))},
@@ -2103,15 +2103,15 @@ Terminal_Data :: distinct i32
 	{"ctx", int(offset_of(Clipboard_Read, ctx))},
 	{"reply", int(offset_of(Clipboard_Read, reply))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Desktop_Notification := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Desktop_Notification := [2]Layout_Field {
 	{"title", int(offset_of(Terminal_Desktop_Notification, title))},
 	{"body", int(offset_of(Terminal_Desktop_Notification, body))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Progress_Report := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Progress_Report := [2]Layout_Field {
 	{"state", int(offset_of(Terminal_Progress_Report, state))},
 	{"progress", int(offset_of(Terminal_Progress_Report, progress))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Program_Status := [7]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Program_Status := [7]Layout_Field {
 	{"state", int(offset_of(Terminal_Program_Status, state))},
 	{"kind", int(offset_of(Terminal_Program_Status, kind))},
 	{"progress", int(offset_of(Terminal_Program_Status, progress))},
@@ -2120,7 +2120,7 @@ Terminal_Data :: distinct i32
 	{"title", int(offset_of(Terminal_Program_Status, title))},
 	{"message", int(offset_of(Terminal_Program_Status, message))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Semantic_Prompt := [6]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Semantic_Prompt := [6]Layout_Field {
 	{"kind", int(offset_of(Terminal_Semantic_Prompt, kind))},
 	{"prompt_kind", int(offset_of(Terminal_Semantic_Prompt, prompt_kind))},
 	{"has_exit_code", int(offset_of(Terminal_Semantic_Prompt, has_exit_code))},
@@ -2128,23 +2128,23 @@ Terminal_Data :: distinct i32
 	{"command", int(offset_of(Terminal_Semantic_Prompt, command))},
 	{"error", int(offset_of(Terminal_Semantic_Prompt, error))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Resize_Window_Grid := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Resize_Window_Grid := [2]Layout_Field {
 	{"rows", int(offset_of(Terminal_Resize_Window_Grid, rows))},
 	{"columns", int(offset_of(Terminal_Resize_Window_Grid, columns))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Resize_Window_Value := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Resize_Window_Value := [2]Layout_Field {
 	{"grid", int(offset_of(Terminal_Resize_Window_Value, grid))},
 	{"_padding", int(offset_of(Terminal_Resize_Window_Value, _padding))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Resize_Window := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Resize_Window := [2]Layout_Field {
 	{"tag", int(offset_of(Terminal_Resize_Window, tag))},
 	{"value", int(offset_of(Terminal_Resize_Window, value))},
 }
-@(private = "file") LAYOUT_FIELDS_Terminal_Mode_Config := [2]Layout_Field{
+@(private = "file") LAYOUT_FIELDS_Terminal_Mode_Config := [2]Layout_Field {
 	{"mode", int(offset_of(Terminal_Mode_Config, mode))},
 	{"value", int(offset_of(Terminal_Mode_Config, value))},
 }
-LAYOUTS := [69]Layout{
+LAYOUTS := [69]Layout {
 	{"GhosttyString", int(size_of(String)), LAYOUT_FIELDS_String[:]},
 	{"GhosttyBuffer", int(size_of(Buffer)), LAYOUT_FIELDS_Buffer[:]},
 	{"GhosttySurfacePosition", int(size_of(Surface_Position)), LAYOUT_FIELDS_Surface_Position[:]},

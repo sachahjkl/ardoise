@@ -16,31 +16,31 @@ fmt :: #import "std:format"
 #import "std:sync"
 thread :: #import "std:threads"
 
-DATA_PATH        :: "/api/data"
+DATA_PATH :: "/api/data"
 DATA_SUBPROTOCOL :: "rex.data.terminal.v1"
 
 Stream_Hooks :: struct {
-	user:         rawptr,
+	user: rawptr,
 	// Initial Ghostty binary snapshot ("GHOSTSNP"...) and the initial resize dimensions from the following rex1 APC.
-	snapshot:     proc(user: rawptr, data: []u8, cols, rows, cell_w, cell_h: int),
+	snapshot: proc(user: rawptr, data: []u8, cols, rows, cell_w, cell_h: int),
 	// Raw terminal VT output bytes (after stripping nonce-verified rex1 APC messages).
-	output:       proc(user: rawptr, data: []u8),
+	output: proc(user: rawptr, data: []u8),
 	// Server-authoritative terminal resize (cols, rows, cell px).
-	resize:       proc(user: rawptr, cols, rows, cell_w, cell_h: int),
+	resize: proc(user: rawptr, cols, rows, cell_w, cell_h: int),
 	// Terminal program exited with exit_code.
 	child_exited: proc(user: rawptr, exit_code: int),
 	// Stream ended (either closed cleanly or disconnected).
-	closed:       proc(user: rawptr, ok: bool),
+	closed: proc(user: rawptr, ok: bool),
 }
 
 Stream :: struct {
-	ws:              ^WS,
-	hooks:           Stream_Hooks,
-	reader:          ^thread.Thread,
-	nonce:           u64,
-	nonce_prefix:    string,   // "\x1b_rex1;<nonce>;" (heap)
+	ws:     ^WS,
+	hooks:  Stream_Hooks,
+	reader: ^thread.Thread,
+	nonce:  u64,
+	nonce_prefix:    string, // "\x1b_rex1;<nonce>;" (heap)
 	reconnect_token: [16]u8,
-	bytes_consumed:  u64,      // exact byte count of binary stream payloads processed (for RESUME)
+	bytes_consumed:  u64, // exact byte count of binary stream payloads processed (for RESUME)
 	stopping:        Atomic(bool),
 }
 
@@ -89,14 +89,14 @@ stream_open :: proc(endpoint, ticket_b64: string, hooks: Stream_Hooks, ssh_sess:
 		ws_destroy(ws)
 		return nil, "unexpected Rex data WELCOME"
 	}
-	heap := os.heap_allocator()
-	st, _ = memory.new(Stream, heap)
-	st.ws = ws
+	heap    := os.heap_allocator()
+	st, _    = memory.new(Stream, heap)
+	st.ws    = ws
 	st.hooks = hooks
 	copy(st.reconnect_token[:], wdata[1:17])
-	st.nonce = get_u64_le(wdata[24:32])
+	st.nonce        = get_u64_le(wdata[24:32])
 	st.nonce_prefix = fmt.to_string("\x1b_rex1;{};", st.nonce, allocator = heap)
-	st.reader = thread.create_and_start_with_poly_data(st, stream_reader, context)
+	st.reader       = thread.create_and_start_with_poly_data(st, stream_reader, context)
 	return st, ""
 }
 
@@ -117,17 +117,17 @@ stream_close :: proc(st: ^Stream) {
 
 @(private = "file")
 stream_reader :: proc(st: ^Stream) {
-	heap := os.heap_allocator()
+	heap    := os.heap_allocator()
 	scratch := memory.growing_arena_make(heap)
 	defer memory.destroy(&scratch)
-	context = Context{allocator = heap, temp_allocator = memory.allocator(&scratch)}
+	context = Context {allocator = heap, temp_allocator = memory.allocator(&scratch)}
 
 	pending := collections.array_make(u8, 8192, heap)
 	defer collections.destroy(&pending)
 	got_snapshot := false
-	prefix := transmute([]u8)st.nonce_prefix
-	apc_end := [2]u8{0x1b, '\\'}
-	clean := false
+	prefix       := transmute([]u8) st.nonce_prefix
+	apc_end      := [2]u8 {0x1b, '\\'}
+	clean        := false
 	defer if st.hooks.closed != nil { st.hooks.closed(st.hooks.user, clean) }
 
 	for !st.stopping.load(.Acquire) {
@@ -151,27 +151,27 @@ stream_reader :: proc(st: ^Stream) {
 				continue
 			}
 			// Wait for the APC terminator (ESC \)
-			st_end := bytes_index(pending.data[idx + len(prefix) : pending.count], apc_end[:])
+			st_end := bytes_index(pending.data[idx + len(prefix):pending.count], apc_end[:])
 			if st_end < 0 {
 				memory.clear(&scratch)
 				continue
 			}
-			snap := pending.data[:idx]
-			apc_json := pending.data[idx + len(prefix) : idx + len(prefix) + st_end]
-			after := idx + len(prefix) + st_end + 2
+			snap     := pending.data[:idx]
+			apc_json := pending.data[idx + len(prefix):idx + len(prefix) + st_end]
+			after    := idx + len(prefix) + st_end + 2
 			cols, rows, cw, ch := 80, 24, 0, 0
 			if v, err := json.parse(apc_json, allocator = context.temp_allocator); err.kind == .None {
 				if jstr(v, "type") == "resize" {
 					cols = int(jint(v, "cols", 80))
 					rows = int(jint(v, "rows", 24))
-					cw = int(jint(v, "cell_width_px", 0))
-					ch = int(jint(v, "cell_height_px", 0))
+					cw   = int(jint(v, "cell_width_px", 0))
+					ch   = int(jint(v, "cell_height_px", 0))
 				}
 			}
 			got_snapshot = true
 			if st.hooks.snapshot != nil { st.hooks.snapshot(st.hooks.user, snap, cols, rows, cw, ch) }
 			rem := pending.count - after
-			if rem > 0 { copy(pending.data[:rem], pending.data[after : pending.count]) }
+			if rem > 0 { copy(pending.data[:rem], pending.data[after:pending.count]) }
 			pending.count = rem
 		}
 
@@ -183,28 +183,30 @@ stream_reader :: proc(st: ^Stream) {
 				keep := partial_prefix_tail(collections.to_slice(&pending), prefix)
 				emit := pending.count - keep
 				if emit > 0 && st.hooks.output != nil { st.hooks.output(st.hooks.user, pending.data[:emit]) }
-				if keep > 0 && emit > 0 { copy(pending.data[:keep], pending.data[emit : pending.count]) }
+				if keep > 0 && emit > 0 { copy(pending.data[:keep], pending.data[emit:pending.count]) }
 				pending.count = keep
 				break
 			}
 			if idx > 0 && st.hooks.output != nil { st.hooks.output(st.hooks.user, pending.data[:idx]) }
-			st_end := bytes_index(pending.data[idx + len(prefix) : pending.count], apc_end[:])
+			st_end := bytes_index(pending.data[idx + len(prefix):pending.count], apc_end[:])
 			if st_end < 0 {
 				// Shift so the incomplete APC starts at index 0 and wait for the next chunk.
 				rem := pending.count - idx
-				if idx > 0 { copy(pending.data[:rem], pending.data[idx : pending.count]) }
+				if idx > 0 { copy(pending.data[:rem], pending.data[idx:pending.count]) }
 				pending.count = rem
 				break
 			}
-			apc_json := pending.data[idx + len(prefix) : idx + len(prefix) + st_end]
+			apc_json := pending.data[idx + len(prefix):idx + len(prefix) + st_end]
 			handle_rex_apc(st, apc_json)
 			after := idx + len(prefix) + st_end + 2
-			rem := pending.count - after
-			if rem > 0 { copy(pending.data[:rem], pending.data[after : pending.count]) }
+			rem   := pending.count - after
+			if rem > 0 { copy(pending.data[:rem], pending.data[after:pending.count]) }
 			pending.count = rem
 		}
+
 		memory.clear(&scratch)
 	}
+
 	clean = true
 }
 
@@ -229,14 +231,18 @@ bytes_index :: proc(hay, needle: []u8) -> int {
 	if len(needle) == 0 || len(needle) > len(hay) { return -1 }
 	first := needle[0]
 	limit := len(hay) - len(needle)
+
 	for i := 0; i <= limit; i += 1 {
 		if hay[i] != first { continue }
 		match := true
+
 		for j := 1; j < len(needle); j += 1 {
 			if hay[i + j] != needle[j] { match = false; break }
 		}
+
 		if match { return i }
 	}
+
 	return -1
 }
 
@@ -244,13 +250,17 @@ bytes_index :: proc(hay, needle: []u8) -> int {
 @(private)
 partial_prefix_tail :: proc(buf, needle: []u8) -> int {
 	max_k := min(len(buf), len(needle) - 1)
+
 	for k := max_k; k > 0; k -= 1 {
-		ok := true
+		ok  := true
 		off := len(buf) - k
+
 		for j := 0; j < k; j += 1 {
 			if buf[off + j] != needle[j] { ok = false; break }
 		}
+
 		if ok { return k }
 	}
+
 	return 0
 }

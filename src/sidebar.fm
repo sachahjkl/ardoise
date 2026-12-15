@@ -10,12 +10,12 @@ i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 #import "trame:ui"
 
-SIDEBAR_EM          :: 15.5
-SIDEBAR_HANDLE_PX   :: 5
-SIDEBAR_MIN_EM      :: 10.5
-SIDEBAR_MAX_EM      :: 30.0
+SIDEBAR_EM :: 15.5
+SIDEBAR_HANDLE_PX :: 5
+SIDEBAR_MIN_EM :: 10.5
+SIDEBAR_MAX_EM :: 30.0
 SIDEBAR_COLLAPSE_EM :: 7.5
-HOST_MENU           :: "###host_menu"
+HOST_MENU :: "###host_menu"
 
 SIDEBAR_MENU :: "###sidebar_menu"
 
@@ -35,11 +35,11 @@ sidebar_header :: proc(app: ^App, em: f32) -> (changed: bool) {
 			}
 			if ui.tags("bare") {
 				ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 1, font_size = em * 0.9})
-				hint := i18n.tr("Find a session")
+				hint  := i18n.tr("Find a session")
 				field := ui.line_edit("###sidebar_filter", &side.filter, {placeholder = hint, placeholder_focused = true, clearable = true})
 				ui.a11y_set(field.box, {name = hint})
 				side.filter_key = field.box.key
-				changed = field.changed
+				changed         = field.changed
 				if field.cancelled {
 					ui.line_edit_set(&side.filter, "")
 					changed = true
@@ -54,7 +54,7 @@ sidebar_header :: proc(app: ^App, em: f32) -> (changed: bool) {
 			if app.host != nil { sidebar_set(app, fmt.temp("fold:{}", sidebar_key(app.host)), "") }
 			action_run(app, .New_Session)
 		}
-		if ui.button("###sidebar_options", icon = lucide.ELLIPSIS, o = {width = ui.px(em * 1.9), icon_font = ui.lucide_icons(), tip = i18n.tr("Sidebar options")}).clicked {
+		if ui.button("###sidebar_options", icon = lucide.ELLIPSIS, o = { width = ui.px(em * 1.9), icon_font = ui.lucide_icons(), tip = i18n.tr("Sidebar options") }).clicked {
 			ui.menu_open(SIDEBAR_MENU, ui.mouse_pos())
 		}
 	}
@@ -63,18 +63,19 @@ sidebar_header :: proc(app: ^App, em: f32) -> (changed: bool) {
 }
 
 sidebar_rows :: proc(app: ^App, list: ^ui.Box, em: f32) {
-	side := &app.sidebar
-	side.target = {}
+	side        := &app.sidebar
+	side.target  = {}
 	side.row_key = 0
 	sidebar_project(side, hosts_shown(app.hosts), collections.to_slice(&app.tab_windows))
 	if side.rows.count == 0 && ui.line_edit_string(&side.filter) != "" {
 		if ui.tags("weak") { ui.label(i18n.tr("No matching sessions")) }
 	}
-	pitch := math.round(ui.dense(em * 2.4))
+	pitch       := math.round(ui.dense(em * 2.4))
 	first, last := ui.reorder_visible(list.view_off[1], list.rect.max.y - list.rect.min.y, pitch, side.rows.count, 3)
 	if first > 0 { ui.spacer(ui.px(f32(first) * pitch)) }
-	for i in first ..< last {
-		row := side.rows.data[i]
+
+	for i in first..<last {
+		row     := side.rows.data[i]
 		h, s, t := row.host, row.session, row.tab
 		if s == nil {
 			host_row(app, h, em, pitch, row.folded)
@@ -84,6 +85,7 @@ sidebar_rows :: proc(app: ^App, list: ^ui.Box, em: f32) {
 			sidebar_tab_row(app, h, s, t, app.host == h && app.session == s.id && s.active == t.id, em, pitch)
 		}
 	}
+
 	if last < side.rows.count { ui.spacer(ui.px(f32(side.rows.count - last) * pitch)) }
 	sidebar_drag_end(app)
 }
@@ -119,7 +121,7 @@ sidebar_build :: proc(app: ^App, em, width: f32, full, reset_list: bool) {
 	// Draggable resize handle: drag to resize width, drag narrower than SIDEBAR_COLLAPSE_EM to auto-collapse.
 	ui.next({width = ui.px(SIDEBAR_HANDLE_PX), height = ui.fill(), cursor = .Resize_H, axis = .X, cross = .Center, bg = side.target_bg})
 	handle := ui.build_box({.Clickable, .Draw_Background}, "###sidebar_rule")
-	sig_h := ui.signal(handle)
+	sig_h  := ui.signal(handle)
 	if sig_h.pressed { app.sidebar_dragging = true }
 	if app.sidebar_dragging && !sig_h.dragging && !sig_h.pressed {
 		app.sidebar_dragging = false
@@ -128,7 +130,7 @@ sidebar_build :: proc(app: ^App, em, width: f32, full, reset_list: bool) {
 	if app.sidebar_dragging && side != nil {
 		new_px := ui.mouse_pos().x - side.rect.min.x
 		if new_px < em * SIDEBAR_COLLAPSE_EM {
-			app.sidebar_dragging = false
+			app.sidebar_dragging    = false
 			app.sidebar_auto_hidden = false
 			pref_set_string(app, SIDEBAR_PREF, "false")
 		} else {
@@ -137,7 +139,7 @@ sidebar_build :: proc(app: ^App, em, width: f32, full, reset_list: bool) {
 	}
 	if ui.parent(handle) {
 		ui.spacer(ui.fill())
-		line_c := (sig_h.hovering || app.sidebar_dragging) ? ui.theme_color("accent") : ui.theme_color("border")
+		line_c := (sig_h.hovering || app.sidebar_dragging) ?ui.theme_color("accent"): ui.theme_color("border")
 		ui.next({width = ui.px(max(1, math.round(ui.scale()))), height = ui.fill(), bg = line_c})
 		ui.build_box({.Draw_Background}, "###sidebar_rule_line")
 	}
@@ -151,14 +153,14 @@ sidebar_actions :: proc(row: ^ui.Box) -> bool {
 
 @(private = "file")
 host_row :: proc(app: ^App, h: ^Host, em, pitch: f32, folded: bool) {
-	state := h.conn != nil ? h.conn.state.load(.Acquire) : Conn_State.Lost
-	icon := h == app.hosts.local ? lucide.MONITOR : lucide.SERVER
+	state := h.conn != nil ?h.conn.state.load(.Acquire): Conn_State.Lost
+	icon  := h == app.hosts.local ?lucide.MONITOR: lucide.SERVER
 	tip: string
 	switch state {
-	case .Ready:      tip = i18n.tr("Connected")
+	case .Ready: tip = i18n.tr("Connected")
 	case .Connecting: icon, tip = lucide.LOADER, i18n.tr("Connecting…")
-	case .Lost:       icon, tip = lucide.SERVER_OFF, conn_why(h.conn, i18n.tr("Not reachable: trying again"))
-	case .Refused:    icon, tip = lucide.SERVER_CRASH, conn_why(h.conn, i18n.tr("Refused"))
+	case .Lost: icon, tip = lucide.SERVER_OFF, conn_why(h.conn, i18n.tr("Not reachable: trying again"))
+	case .Refused: icon, tip = lucide.SERVER_CRASH, conn_why(h.conn, i18n.tr("Refused"))
 	}
 	if len(h.endpoints) > 0 { tip = fmt.temp("{} · {}", h.endpoints[0], tip) }
 	row_h := math.round(pitch * 0.78)
@@ -167,13 +169,15 @@ host_row :: proc(app: ^App, h: ^Host, em, pitch: f32, folded: bool) {
 	group := ui.build_box({.Clip}, fmt.temp("###computer_{:x}", uintptr(h)))
 	if ui.parent(group) {
 		actions := sidebar_actions(group)
-		color := sidebar_value(&app.sidebar, fmt.temp("color:{}", sidebar_key(h)))
+		color   := sidebar_value(&app.sidebar, fmt.temp("color:{}", sidebar_key(h)))
+
 		for c in SIDEBAR_COLORS {
 			if color != "" && color == c.id {
 				ui.next({width = ui.px(3), height = ui.px(row_h * 0.8), bg = draw.hex(c.ink)})
 				ui.build_box({.Draw_Background}, fmt.temp("###host_color_{:x}", uintptr(h)))
 			}
 		}
+
 		ui.next({font_size = math.round(em * 0.84), text_pad = em * 0.4, font = ui.styled_face(ui.text_face(.Interface), true, false)})
 		sig := ui.button(fmt.temp("###host_{:x}", uintptr(h)), text = h.label, icon = icon,
 			o = {face = .Ghost, quiet = true, left = true, width = ui.fill(), height = row_h, tip = tip,
@@ -186,10 +190,10 @@ host_row :: proc(app: ^App, h: ^Host, em, pitch: f32, folded: bool) {
 			ui.menu_open(HOST_MENU, ui.mouse_pos())
 		}
 		if actions || folded {
-			fold := ui.button(fmt.temp("###host_fold_{:x}", uintptr(h)), icon = folded ? lucide.CHEVRON_RIGHT : lucide.CHEVRON_DOWN,
+			fold := ui.button(fmt.temp("###host_fold_{:x}", uintptr(h)), icon = folded ?lucide.CHEVRON_RIGHT: lucide.CHEVRON_DOWN,
 				o = {icon_font = ui.lucide_icons(), width = ui.px(em * 1.5), height = row_h,
-					tip = folded ? i18n.tr("Show sessions") : i18n.tr("Hide sessions"), disabled = ui.line_edit_string(&app.sidebar.filter) != ""})
-			if fold.clicked { sidebar_set(app, fmt.temp("fold:{}", sidebar_key(h)), folded ? "" : "1") }
+					tip = folded ?i18n.tr("Show sessions"): i18n.tr("Hide sessions"), disabled = ui.line_edit_string(&app.sidebar.filter) != ""})
+			if fold.clicked { sidebar_set(app, fmt.temp("fold:{}", sidebar_key(h)), folded ?"": "1") }
 		}
 		if actions && state == .Ready {
 			btn_s := math.round(em * 1.35)
@@ -211,18 +215,20 @@ session_action_draw :: proc(row: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		base = ui.color_from_tags(state, 0, "button background")
 		ui.machined_bevel(dc, face, radii[0], base, 0, 0)
 		inset := 2 * max(1, math.round(state.scale))
-		face = draw.rect_pad(face, -inset)
+		face   = draw.rect_pad(face, -inset)
+
 		for &r in radii { r = max(0, r - inset) }
 	}
+
 	for b := row.first; b != nil; b = b.next {
 		if .Custom_Ground not_in b.flags || b.hot_t <= 0 { continue }
-		tint := ui.color_from_tags(state, b.tags_key, "hover_fill")
+		tint  := ui.color_from_tags(state, b.tags_key, "hover_fill")
 		press := ui.color_from_tags(state, b.tags_key, "press_fill")
-		step := ui.face_step(ui.face_state(b), tint.a, press.a)
+		step  := ui.face_step(ui.face_state(b), tint.a, press.a)
 		tint.a = draw.alpha_like_srgb(state.space, tint, step, base)
 		// Mirror the space left by the bevel without narrowing the click target.
 		center := (b.rect.min.x + b.rect.max.x) * 0.5
-		half := min(center - max(face.min.x, b.rect.min.x), min(face.max.x, b.rect.max.x) - center)
+		half   := min(center - max(face.min.x, b.rect.min.x), min(face.max.x, b.rect.max.x) - center)
 		if half <= 0 { continue }
 		draw.push_clip(dc, {{center - half, face.min.y}, {center + half, face.max.y}})
 		draw.rect_corners(dc, face, {tint, tint, tint, tint}, radii)
@@ -232,37 +238,37 @@ session_action_draw :: proc(row: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 
 @(private = "file")
 session_row :: proc(app: ^App, row: Sidebar_Row, em, pitch: f32) {
-	h, s := row.host, row.session
+	h, s  := row.host, row.session
 	shown := app.host == h && app.session == s.id
 	row_h := pitch - 2
 	band: ^ui.Box
-	if ui.tags("row", shown ? "selected" : "") {
+	if ui.tags("row", shown ?"selected": "") {
 		ui.next({width = ui.fill(), height = ui.px(row_h), radius = em * 0.4, axis = .X, cross = .Center})
 		flags: ui.Box_Flags = {.Row, .Clip}
 		if shown {
 			flags += {.Chosen}
-			if !ui.machined() { flags += {.Draw_Background} }
+			if !ui.machined() { flags += { .Draw_Background } }
 		}
 		band = ui.build_box(flags, fmt.temp("###session_row_{:x}_{}", uintptr(h), s.id))
 		band.custom, band.custom_user = session_action_draw, ui.current_state()
 	}
 	if ui.parent(band) {
 		actions := sidebar_actions(band)
-		if actions && !shown { band.flags += {.Draw_Hot_Effects, .Lit} }
-		size := math.round(em * 1.7)
+		if actions && !shown { band.flags += { .Draw_Hot_Effects, .Lit } }
+		size    := math.round(em * 1.7)
 		end_pad := math.round(em * 0.25)
-		chev_w := size + 2 * end_pad
+		chev_w  := size + 2 * end_pad
 		if row.terminals > 0 {
 			ui.next({font_size = math.round(em * 0.9)})
 			chev := ui.button(fmt.temp("###sess_chev_{:x}_{}", uintptr(h), s.id),
-				icon = row.folded ? lucide.CHEVRON_RIGHT : lucide.CHEVRON_DOWN,
+				icon = row.folded ?lucide.CHEVRON_RIGHT: lucide.CHEVRON_DOWN,
 				o = {quiet = true, width = ui.px(chev_w), height = row_h, icon_font = ui.lucide_icons(),
-					tip = row.folded ? i18n.tr("Show terminals") : i18n.tr("Hide terminals")})
+					tip = row.folded ?i18n.tr("Show terminals"): i18n.tr("Hide terminals")})
 			chev.box.flags += {.Custom_Ground}
 			ui.a11y_set(chev.box, {expanded = !row.folded, description = s.name})
 			if chev.clicked {
 				if row.forced { ui.line_edit_set(&app.sidebar.filter, "") }
-				sidebar_set(app, fmt.temp("open:{}", sidebar_key(h, s)), row.folded ? "1" : "")
+				sidebar_set(app, fmt.temp("open:{}", sidebar_key(h, s)), row.folded ?"1": "")
 			}
 		} else {
 			ui.spacer(ui.px(chev_w))
@@ -270,11 +276,11 @@ session_row :: proc(app: ^App, row: Sidebar_Row, em, pitch: f32) {
 		dir := sidebar_dir(session_tab(s, s.active))
 		if dir == "" { dir = s.dir }
 		ui.next({width = ui.fill(), height = ui.pct(1), text_pad = em * 0.18,
-			font = ui.styled_face(ui.text_face(.Interface), shown, false), cursor = .Hand})
+				font = ui.styled_face(ui.text_face(.Interface), shown, false), cursor = .Hand})
 		name := ui.build_box({.Clickable, .Focusable, .Draw_Focus_Ring, .Draw_Text, .Clip},
 			fmt.temp("{}###sess_{:x}_{}", s.name, uintptr(h), s.id))
 		count := ""
-		if len(s.tabs) > 0 { count = fmt.temp("{} {}", row.terminals, row.terminals == 1 ? i18n.tr("terminal") : i18n.tr("terminals")) }
+		if len(s.tabs) > 0 { count = fmt.temp("{} {}", row.terminals, row.terminals == 1 ?i18n.tr("terminal"): i18n.tr("terminals")) }
 		ui.a11y_set(name, {role = .Button, name = s.name, selected = shown, description = count})
 		sig := ui.signal(name)
 		if dir != "" && ui.hovered_for(sig) { if ui.tooltip() { ui.tooltip_text(dir) } }
@@ -297,9 +303,9 @@ session_row :: proc(app: ^App, row: Sidebar_Row, em, pitch: f32) {
 			ui.next({font_size = em * 0.85})
 			pin := ui.button(fmt.temp("###sess_pin_{:x}_{}", uintptr(h), s.id), icon = lucide.PIN,
 				o = {quiet = !row.pinned, selected = row.pinned, width = ui.px(size), height = size,
-					tip = row.pinned ? i18n.tr("Unpin session") : i18n.tr("Pin session"), icon_font = ui.lucide_icons()})
+					tip = row.pinned ?i18n.tr("Unpin session"): i18n.tr("Pin session"), icon_font = ui.lucide_icons()})
 			pin.box.flags += {.Custom_Ground}
-			if pin.clicked { sidebar_set(app, fmt.temp("pin:{}", sidebar_key(h, s)), row.pinned ? "" : "1") }
+			if pin.clicked { sidebar_set(app, fmt.temp("pin:{}", sidebar_key(h, s)), row.pinned ?"": "1") }
 		}
 		if actions {
 			add := ui.button(fmt.temp("###sess_add_{:x}_{}", uintptr(h), s.id), icon = lucide.PLUS,
@@ -325,23 +331,23 @@ session_row :: proc(app: ^App, row: Sidebar_Row, em, pitch: f32) {
 sidebar_tab_row :: proc(app: ^App, h: ^Host, s: ^Session_M, t: ^Tab_M, active: bool, em, row_h: f32) {
 	prog := ""
 	if p := tab_pane(t, t.active); p != nil { prog = p.program }
-	brand := tab_brand(t)
-	st := tab_status(t)
-	light := app.theme_shown.light
+	brand  := tab_brand(t)
+	st     := tab_status(t)
+	light  := app.theme_shown.light
 	indent := math.round(em * 2.1)
 	ui.next({width = ui.fill(), height = ui.px(row_h)})
 	if ui.row(.Center) {
 		ui.spacer(ui.px(indent))
-		guide_w := active ? f32(2) : f32(1)
+		guide_w     := active ?f32(2): f32(1)
 		guide_color := ui.theme_color("border")
 		if active {
-			guide_color = brand != .None ? brand_color(brand, light) : ui.theme_color("accent")
+			guide_color = brand != .None ?brand_color(brand, light): ui.theme_color("accent")
 		}
 		ui.next({width = ui.px(guide_w), height = ui.px(math.round(row_h * 0.72)), bg = guide_color, radius = 1})
 		ui.build_box({.Draw_Background}, fmt.temp("###stab_guide_{:x}_{}_{}", uintptr(h), s.id, t.id))
 		ui.spacer(ui.px(math.round(em * 0.35)))
 		box: ^ui.Box
-		if ui.tags("row", active ? "" : "weak") {
+		if ui.tags("row", active ?"": "weak") {
 			ui.next({width = ui.fill(), height = ui.px(row_h), radius = em * 0.25, axis = .X, cross = .Center})
 			box = ui.build_box({.Clickable, .Focusable, .Draw_Focus_Ring, .Middle_Click, .Draw_Background, .Clip}, fmt.temp("###stab_{:x}_{}_{}", uintptr(h), s.id, t.id))
 		}
@@ -357,7 +363,7 @@ sidebar_tab_row :: proc(app: ^App, h: ^Host, s: ^Session_M, t: ^Tab_M, active: b
 				}
 				ui.spacer(ui.px(math.round(em * 0.35)))
 				ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 0, font_size = te,
-					font = ui.styled_face(ui.text_face(.Interface), active, false)})
+						font = ui.styled_face(ui.text_face(.Interface), active, false)})
 				ui.build_box({.Draw_Text}, tab_label(t))
 				if st != .None {
 					ui.spacer(ui.px(math.round(em * 0.30)))
@@ -392,7 +398,7 @@ sidebar_tab_row :: proc(app: ^App, h: ^Host, s: ^Session_M, t: ^Tab_M, active: b
 }
 
 Sidebar_Color :: struct { id, label: string, ink: u32 }
-SIDEBAR_COLORS := [5]Sidebar_Color{
+SIDEBAR_COLORS := [5]Sidebar_Color {
 	{"", i18n.later("No color"), 0},
 	{"blue", i18n.later("Blue"), 0x4285f4ff},
 	{"green", i18n.later("Green"), 0x12aa80ff},
@@ -409,20 +415,22 @@ host_menu_build :: proc(app: ^App, em: f32) {
 		item(app, .Review)
 		if ui.menu_item(i18n.tr("Hide disconnected computers"), "", checked = app.sidebar.hide).clicked {
 			app.sidebar.hide = !app.sidebar.hide
-			sidebar_set(app, "hide", app.sidebar.hide ? "1" : "")
+			sidebar_set(app, "hide", app.sidebar.hide ?"1": "")
 		}
 	}
 	if ui.menu(HOST_MENU, em * MENU_WIDTH_EM) {
-		h := app.menu_host
+		h     := app.menu_host
 		ready := h != nil && h.conn != nil && h.conn.state.load(.Acquire) == .Ready
 		if ui.menu_item(i18n.tr("New session here"), "", disabled = !ready, icon = lucide.FOLDER_PLUS).clicked { host_new_session(app, h) }
 		if h != nil {
 			ui.menu_separator()
-			key := fmt.temp("color:{}", sidebar_key(h))
+			key   := fmt.temp("color:{}", sidebar_key(h))
 			color := sidebar_value(&app.sidebar, key)
+
 			for c in SIDEBAR_COLORS {
 				if ui.menu_item(i18n.tr(c.label), "", checked = color == c.id).clicked { sidebar_set(app, key, c.id) }
 			}
+
 			ui.menu_separator()
 		}
 		if h != nil && h != app.hosts.local {

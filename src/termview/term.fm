@@ -21,12 +21,12 @@ Color :: draw.Color
 Cell_Flag :: enum u8 {
 	Bold,
 	Italic,
-	Faint,       // its text drawn at Style.faint of its colour
-	Inverse,     // its text and its background change places
-	Invisible,   // its text is not drawn
+	Faint, // its text drawn at Style.faint of its colour
+	Inverse, // its text and its background change places
+	Invisible, // its text is not drawn
 	Strike,
 	Overline,
-	Selected,    // in the selection: drawn in Style.selection
+	Selected, // in the selection: drawn in Style.selection
 }
 Cell_Flags :: bit_set[Cell_Flag; u8]
 
@@ -35,44 +35,44 @@ Underline :: enum u8 { None, Single, Double, Curly, Dotted, Dashed }
 
 // One cell of a row, as the source reads it. Its text is only read during the call (sink_cell).
 Cell :: struct {
-	text:                string,   // its grapheme, UTF-8 ("": nothing in it; the second half of a wide cell is empty)
-	fg:                  Color,
-	bg:                  Color,
-	has_bg:              bool,     // false: the grid's background (Picture.background)
-	flags:               Cell_Flags,
-	underline:           Underline,
+	text:      string, // its grapheme, UTF-8 ("": nothing in it; the second half of a wide cell is empty)
+	fg:        Color,
+	bg:        Color,
+	has_bg:    bool, // false: the grid's background (Picture.background)
+	flags:     Cell_Flags,
+	underline: Underline,
 	underline_color:     Color,
-	has_underline_color: bool,     // false: the text's colour
-	wide:                bool,     // its grapheme takes this cell and the next
-	link:                u32,      // its hyperlink (OSC 8), an id the source keeps (0: none)
+	has_underline_color: bool, // false: the text's colour
+	wide: bool, // its grapheme takes this cell and the next
+	link: u32, // its hyperlink (OSC 8), an id the source keeps (0: none)
 }
 
 // Which rows of the picture changed since the source's rows were last read.
 Dirty :: enum u8 {
-	None,   // none: the rows are not read
-	Rows,   // some: each row says (sink_row)
-	All,    // every row is read again
+	None, // none: the rows are not read
+	Rows, // some: each row says (sink_row)
+	All, // every row is read again
 }
 
 Cursor_Shape :: enum u8 { Block, Bar, Underline, Hollow }
 
 Cursor :: struct {
-	shown:    bool,      // visible, and in the rows shown
-	x, y:     int,       // its cell, in the rows shown
+	shown:    bool, // visible, and in the rows shown
+	x, y:     int, // its cell, in the rows shown
 	shape:    Cursor_Shape,
 	color:    Color,
-	blinking: bool,      // the program asked for a blinking cursor
-	wide:     bool,      // on a wide cell: two cells wide
+	blinking: bool, // the program asked for a blinking cursor
+	wide:     bool, // on a wide cell: two cells wide
 }
 
 // What the source says of its screen when the widget draws it (Source.picture).
 Picture :: struct {
 	dirty:      Dirty,
-	foreground: Color,   // the text of a cell without its own background: an inverse cell takes it as background
+	foreground: Color, // the text of a cell without its own background: an inverse cell takes it as background
 	background: Color,
 	cursor:     Cursor,
-	above:      int,     // rows the source gives above the rows shown (its overscan): the fine scroll draws them
-	held:       bool,    // the program holds its output (mode 2026): the last picture stays
+	above:      int, // rows the source gives above the rows shown (its overscan): the fine scroll draws them
+	held:       bool, // the program holds its output (mode 2026): the last picture stays
 }
 
 // The scrollback in rows: all of them, the first one shown, how many are shown.
@@ -80,32 +80,32 @@ Scrollbar :: struct { total, offset, len: int }
 
 // What the program behind the screen asked of its terminal, as far as the widget is concerned.
 Mode :: enum u8 {
-	Bracketed_Paste,   // a paste comes between ESC [200~ and ESC [201~
-	App_Cursor,        // the arrows say ESC O and not ESC [ (DECCKM): read by the toolkit's own encoder (xterm_key)
-	Mouse_Tracking,    // the program wants the mouse (Source.encode_mouse says it): the pointer selects only with Shift
-	Focus_Events,      // the program wants to know when the grid gets and loses the keyboard (mode 1004)
+	Bracketed_Paste, // a paste comes between ESC [200~ and ESC [201~
+	App_Cursor, // the arrows say ESC O and not ESC [ (DECCKM): read by the toolkit's own encoder (xterm_key)
+	Mouse_Tracking, // the program wants the mouse (Source.encode_mouse says it): the pointer selects only with Shift
+	Focus_Events, // the program wants to know when the grid gets and loses the keyboard (mode 1004)
 }
 Modes :: bit_set[Mode; u8]
 
 // What the widget asks of the source's selection. The source keeps it: its ends follow their text as rows come and as
 // the grid is wrapped again, which only the emulator can know.
 Select_Op :: enum u8 {
-	Begin,    // a drag starts on `cell` (of the rows shown): the selection there is dropped, that cell is followed
-	Extend,   // the selection runs from where the drag began to `cell`
-	End,      // the drag is over: what was followed for it is let go, the selection stays
-	All,      // all of the screen and its scrollback
-	Drop,     // no selection
-	Has,      // whether there is one (the answer)
-	Word,     // the word under `cell` (a double click)
-	Line,     // the line under `cell` (a triple click)
+	Begin, // a drag starts on `cell` (of the rows shown): the selection there is dropped, that cell is followed
+	Extend, // the selection runs from where the drag began to `cell`
+	End, // the drag is over: what was followed for it is let go, the selection stays
+	All, // all of the screen and its scrollback
+	Drop, // no selection
+	Has, // whether there is one (the answer)
+	Word, // the word under `cell` (a double click)
+	Line, // the line under `cell` (a triple click)
 }
 
 Key_Input :: struct {
 	key:     platform.Key,
 	mods:    platform.Modifiers,
 	repeat:  bool,
-	release: bool,     // a key let go (the kitty keyboard protocol reports them)
-	text:    string,   // what the key types with the keyboard's layout ("": nothing, or not known yet)
+	release: bool, // a key let go (the kitty keyboard protocol reports them)
+	text:    string, // what the key types with the keyboard's layout ("": nothing, or not known yet)
 }
 
 Mouse_Action :: enum u8 { Press, Release, Motion }
@@ -116,70 +116,70 @@ Mouse_Input :: struct {
 	action: Mouse_Action,
 	button: Mouse_Button,
 	mods:   platform.Modifiers,
-	held:   bool,      // a button is down: a motion is a drag
-	pos:    [2]f32,    // in the grid's box, from its top left, inside it
-	size:   [2]f32,    // the box
-	cell:   [2]f32,    // a cell
-	pad_lo: [2]f32,    // between the box and the cells: at its left and its top (the grid is centered: grid_origin)
-	pad_hi: [2]f32,    // ... at its right and its bottom
+	held:   bool, // a button is down: a motion is a drag
+	pos:    [2]f32, // in the grid's box, from its top left, inside it
+	size:   [2]f32, // the box
+	cell:   [2]f32, // a cell
+	pad_lo: [2]f32, // between the box and the cells: at its left and its top (the grid is centered: grid_origin)
+	pad_hi: [2]f32, // ... at its right and its bottom
 }
 
 // The screen behind the widget. `data` goes to each procedure. The ones marked optional may be nil.
 Source :: struct {
-	data:           rawptr,
+	data: rawptr,
 	// The screen as it is now, for the frame being drawn. ok = false: nothing is drawn.
-	picture:        proc(data: rawptr) -> (p: Picture, ok: bool),
+	picture: proc(data: rawptr) -> (p: Picture, ok: bool),
 	// The rows of that picture, top to bottom (the overscan's first): each by sink_row, then, if it says so, its cells by
 	// sink_cell. The source then takes its dirty flags as read. Not called when the picture says Dirty.None.
-	rows:           proc(data: rawptr, sink: ^Sink),
-	scrollbar:      proc(data: rawptr) -> (bar: Scrollbar, ok: bool),
+	rows:      proc(data: rawptr, sink: ^Sink),
+	scrollbar: proc(data: rawptr) -> (bar: Scrollbar, ok: bool),
 	// Moves the rows shown by `delta` (up: below 0); `bottom`: to the last rows.
-	scroll:         proc(data: rawptr, delta: int, bottom: bool),
+	scroll: proc(data: rawptr, delta: int, bottom: bool),
 	// The grid laid out (each build): its size in cells. `changed`: another than the last one.
-	resize:         proc(data: rawptr, cols, rows: int, cell: [2]int, changed: bool),
+	resize: proc(data: rawptr, cols, rows: int, cell: [2]int, changed: bool),
 	// Bytes for the program behind the screen (typed, pasted, the mouse). Optional: nil reads only.
-	write:          proc(data: rawptr, bytes: string),
-	modes:          proc(data: rawptr) -> Modes,
+	write: proc(data: rawptr, bytes: string),
+	modes: proc(data: rawptr) -> Modes,
 	// Optional: a key's bytes in `buf` (nil: xterm_key's). Returns how many.
-	encode_key:     proc(data: rawptr, k: Key_Input, buf: []u8) -> int,
+	encode_key: proc(data: rawptr, k: Key_Input, buf: []u8) -> int,
 	// Optional: a mouse event's bytes in `buf`. Returns how many. nil: the mouse is never reported.
-	encode_mouse:   proc(data: rawptr, m: Mouse_Input, buf: []u8) -> int,
+	encode_mouse: proc(data: rawptr, m: Mouse_Input, buf: []u8) -> int,
 	// Optional: a focus change's bytes (mode 1004). Returns how many.
-	encode_focus:   proc(data: rawptr, focused: bool, buf: []u8) -> int,
+	encode_focus: proc(data: rawptr, focused: bool, buf: []u8) -> int,
 	// Optional: nil, nothing is selected.
 	select:         proc(data: rawptr, op: Select_Op, cell: [2]int) -> bool,
 	selection_text: proc(data: rawptr, allocator: Allocator) -> string,
 	// Optional: the address of the hyperlink on `cell` (of the rows shown), "" none.
-	link_at:        proc(data: rawptr, cell: [2]int, allocator: Allocator) -> string,
+	link_at: proc(data: rawptr, cell: [2]int, allocator: Allocator) -> string,
 	// Optional: the images of the picture last taken: their placements into `places` (cleared first), and the pixels of
 	// each image the view has not (has_image) into `pixels`, allocated with the view's allocator.
-	images:         proc(data: rawptr, v: ^View, places: ^collections.Array(Image_Place), pixels: ^collections.Array(Image_Pixels)),
+	images: proc(data: rawptr, v: ^View, places: ^collections.Array(Image_Place), pixels: ^collections.Array(Image_Pixels)),
 }
 
 // How the grid looks, given at each build.
 Style :: struct {
-	fonts:            ^tk_font.State,
-	font:             tk_font.Font_Id,
-	font_bold:        tk_font.Font_Id,
-	font_italic:      tk_font.Font_Id,   // (0: the regular face)
+	fonts:       ^tk_font.State,
+	font:        tk_font.Font_Id,
+	font_bold:   tk_font.Font_Id,
+	font_italic: tk_font.Font_Id, // (0: the regular face)
 	font_bold_italic: tk_font.Font_Id,
-	font_size:        f32,   // at zoom 1
-	pad:              f32,   // between the box and the cells, at least (what the cells leave goes half on each side)
-	background:       Color,
-	selection:        Color,
-	link:             Color, // the underline of the hyperlink under the pointer
-	faint:            f32,   // the alpha of a faint cell's text, times its colour's
-	cursor_alpha:     f32,   // the alpha of a block cursor
-	blink:            bool,  // the cursor blinks when the program asks for it
-	line_height:      f32,   // times the face's own (0: 1)
-	dim:              f32,   // the grid darkened by this much (a pane without the keyboard: 0 none)
+	font_size:        f32, // at zoom 1
+	pad:        f32, // between the box and the cells, at least (what the cells leave goes half on each side)
+	background: Color,
+	selection:  Color,
+	link:       Color, // the underline of the hyperlink under the pointer
+	faint:      f32, // the alpha of a faint cell's text, times its colour's
+	cursor_alpha: f32, // the alpha of a block cursor
+	blink:        bool, // the cursor blinks when the program asks for it
+	line_height:  f32, // times the face's own (0: 1)
+	dim: f32, // the grid darkened by this much (a pane without the keyboard: 0 none)
 }
 
 // A grid's cells as last laid out: its face's size (the style's times the zoom) and what follows from it.
 Metrics :: struct {
 	font_size, cell_w, cell_h, ascent: f32,
-	spacing, spacing_bold:             f32,   // what a letter of the face (its bold) is short of a cell: each letter is drawn on its cell
-	underline_at, thickness:           f32,   // below the baseline; a line's width
+	spacing, spacing_bold:   f32, // what a letter of the face (its bold) is short of a cell: each letter is drawn on its cell
+	underline_at, thickness: f32, // below the baseline; a line's width
 }
 
 // What the pointer holds on the grid. Its release comes wherever the pointer is: press_end.
@@ -187,114 +187,119 @@ Press :: enum u8 { None, Select, Program }
 
 // A row as it is drawn, in columns and not in pixels: a new face size or zoom moves it without building it again.
 Row :: struct {
-	text:  collections.Array(u8),         // the text of all its runs, one after the other
+	text:  collections.Array(u8), // the text of all its runs, one after the other
 	runs:  collections.Array(Run),
 	fills: collections.Array(Fill),
 	marks: collections.Array(Mark),
-	links: collections.Array(Link_Span),  // not drawn: what the pointer finds (the hovered link is drawn over the rows)
-	sum:   u64,                           // of its text, runs, fills and marks: two rows of one sum draw the same (row_picture)
+	links: collections.Array(Link_Span), // not drawn: what the pointer finds (the hovered link is drawn over the rows)
+	sum:   u64, // of its text, runs, fills and marks: two rows of one sum draw the same (row_picture)
 }
 
 // Cells side by side of the same look go together: a row is a few runs of text, not one draw per cell.
-Run  :: struct { col: u16, from, to: u32, color: Color, bold, italic, wide: bool }   // (its text: the row's text[from:to])
-Fill :: struct { from, to: u16, color: Color, selected: bool }        // columns from..<to
+Run :: struct { col: u16, from, to: u32, color: Color, bold, italic, wide: bool } // (its text: the row's text[from:to])
+Fill :: struct { from, to: u16, color: Color, selected: bool } // columns from..<to
 Mark_Kind :: enum u8 { Single, Double, Curly, Dotted, Dashed, Strike, Overline }
 Mark :: struct { from, to: u16, color: Color, kind: Mark_Kind }
 Link_Span :: struct { from, to: u16, id: u32 }
 
-ZOOM_MIN     :: 0.5
-ZOOM_MAX     :: 3.0
+ZOOM_MIN :: 0.5
+ZOOM_MAX :: 3.0
 // A zoom at rest after this long without a step: the grid then takes its new size. Each new number of columns wraps
 // every row of the scrollback again, thousands of them: not at every notch of the wheel.
 ZOOM_REST_MS :: 150.0
-KEY_BYTES    :: 128   // the most a key or a mouse event is encoded in
-BLINK_MS     :: 530.0 // half a cursor's blink
+KEY_BYTES :: 128 // the most a key or a mouse event is encoded in
+BLINK_MS :: 530.0 // half a cursor's blink
 
 View :: struct {
-	source:        Source,
-	quick:         Quick,
-	bottom_rect:   draw.Rect,
-	bottom_text:   string,
-	line_base:     u64,
-	away:          bool,
-	link_path:     bool,
-	read_only:     bool,     // nothing is typed: the keys that are not for reading are the program's, the pointer selects
+	source:      Source,
+	quick:       Quick,
+	bottom_rect: draw.Rect,
+	bottom_text: string,
+	line_base:   u64,
+	away:        bool,
+	link_path:   bool,
+	read_only:   bool, // nothing is typed: the keys that are not for reading are the program's, the pointer selects
 	// Its zoom is a zoom zone's (ui.zoom_zone): the standard zoom keys and Ctrl+wheel reach it through the interface.
-	zone:          ui.Zoom_Zone,
-	zoom:          f32,      // times Style.font_size: the zone's, as the last build read it
-	zoom_ms:       f64,      // when it last changed (0: never)
-	hold:          bool,     // the program awaits a whole new picture (a size just given): the last one drawn stays until then
-	cols, rows:    int,      // the grid, as the source was last told
-	fitted:        bool,     // laid out once: until then its size says nothing
-	fixed:         [2]int,   // a size the grid keeps whatever its box (another client's, smaller): 0 none
+	zone:       ui.Zoom_Zone,
+	zoom:       f32, // times Style.font_size: the zone's, as the last build read it
+	zoom_ms:    f64, // when it last changed (0: never)
+	hold:       bool, // the program awaits a whole new picture (a size just given): the last one drawn stays until then
+	cols, rows: int, // the grid, as the source was last told
+	fitted:     bool, // laid out once: until then its size says nothing
+	fixed:      [2]int, // a size the grid keeps whatever its box (another client's, smaller): 0 none
 	// As last built
-	box:           ui.Key,
-	rect:          draw.Rect,
-	origin:        [2]f32,   // the top left of the cells: the grid centered in the box (grid_origin)
-	metrics:       Metrics,
-	style:         Style,
-	focused:       bool,     // its box has the keyboard: a solid cursor
-	bar_at:        f32,      // where scroll_sync put the box's scroll: another place is the scroll bar, moved
-	bar_limit:     f32,      // scroll limit when bar_at was set: a limit change (resize/wrap) re-hooks the bar
-	bar_set:       bool,     // scroll_sync put this box's scroll once: until then, bar_at is an older box's
-	fine:          f32,      // the fine scroll: pixels the rows are moved down, within a row (0 ..< cell_h)
+	box:       ui.Key,
+	rect:      draw.Rect,
+	origin:    [2]f32, // the top left of the cells: the grid centered in the box (grid_origin)
+	metrics:   Metrics,
+	style:     Style,
+	focused:   bool, // its box has the keyboard: a solid cursor
+	bar_at:    f32, // where scroll_sync put the box's scroll: another place is the scroll bar, moved
+	bar_limit: f32, // scroll limit when bar_at was set: a limit change (resize/wrap) re-hooks the bar
+	bar_set:   bool, // scroll_sync put this box's scroll once: until then, bar_at is an older box's
+	fine:      f32, // the fine scroll: pixels the rows are moved down, within a row (0 ..< cell_h)
 	// The picture: rebuilt only for rows the source says changed (refresh)
-	picture:       Picture,
-	drawn:         bool,     // a picture was taken once
-	lines:         collections.Array(Row),
-	stale:         bool,     // the look of every row moved (recolour): all are built again
-	rows_built:    int,      // rows built since init: what a test counts
-	refreshes:     int,      // pictures taken since init: what a test counts
+	picture:    Picture,
+	drawn:      bool, // a picture was taken once
+	lines:      collections.Array(Row),
+	stale:      bool, // the look of every row moved (recolour): all are built again
+	rows_built: int, // rows built since init: what a test counts
+	refreshes:  int, // pictures taken since init: what a test counts
 	// The rows as drawn: a picture per row's sum and look, kept while a row shows it (src/md/features/termview.md)
 	pictures:      collections.Map(u64, Row_Picture),
-	spare:         collections.Array(^draw.Picture),   // released pictures, recorded over by the next new rows
-	draws:         u64,      // draws since init: a picture no row asked for in the last one goes
-	rows_recorded: int,      // rows recorded since init: what a test counts
-	direct:        bool,     // the rows drawn without pictures (a first frame drawn by the processor, a test)
+	spare:         collections.Array(^draw.Picture), // released pictures, recorded over by the next new rows
+	draws:         u64, // draws since init: a picture no row asked for in the last one goes
+	rows_recorded: int, // rows recorded since init: what a test counts
+	direct:        bool, // the rows drawn without pictures (a first frame drawn by the processor, a test)
 	// The cursor's blink: shown since blink_ms
-	blink_ms:      f64,
-	blink_at:      [2]int,
+	blink_ms: f64,
+	blink_at: [2]int,
 	// The pointer
-	press:         Press,
-	press_button:  platform.Mouse_Button,
-	press_pos:     [2]f32,
-	press_cell:    [2]int,   // where a selection's drag began: it selects once the pointer leaves that cell
-	hover_link:    u32,      // the hyperlink under the pointer (0: none)
-	hover_ctrl:    bool,     // with Ctrl held: a click opens it
-	clicks:        int,      // presses in a row on one cell (2: a word, 3: a line)
-	click_ms:      f64,
-	focus_told:    int,      // the focus last told to the program (mode 1004): 0 never, 1 out, 2 in
+	press:        Press,
+	press_button: platform.Mouse_Button,
+	press_pos:    [2]f32,
+	press_cell:   [2]int, // where a selection's drag began: it selects once the pointer leaves that cell
+	hover_link:   u32, // the hyperlink under the pointer (0: none)
+	hover_ctrl:   bool, // with Ctrl held: a click opens it
+	clicks:       int, // presses in a row on one cell (2: a word, 3: a line)
+	click_ms:     f64,
+	focus_told:   int, // the focus last told to the program (mode 1004): 0 never, 1 out, 2 in
 	// The images
-	places:        collections.Array(Image_Place),
-	pixels:        collections.Array(Image_Pixels),
-	textures:      collections.Map(u64, Image_Tex),
-	link_uri:      string,   // the hyperlink a click asked to open (Outcome.Open_Link; the frame's temp memory)
-	last_key:      platform.Key,         // the last key pressed: its Text comes after it
-	last_mods:     platform.Modifiers,
-	find:          Search_View,          // scrollback + screen search state (allocated only while find bar is open)
-	mark:          Mark_State,           // keyboard cursor / selection mode (Ctrl+Shift+M)
+	places:    collections.Array(Image_Place),
+	pixels:    collections.Array(Image_Pixels),
+	textures:  collections.Map(u64, Image_Tex),
+	link_uri:  string, // the hyperlink a click asked to open (Outcome.Open_Link; the frame's temp memory)
+	last_key:  platform.Key, // the last key pressed: its Text comes after it
+	last_mods: platform.Modifiers,
+	find:      Search_View, // scrollback + screen search state (allocated only while find bar is open)
+	mark:      Mark_State, // keyboard cursor / selection mode (Ctrl+Shift+M)
 }
 
 // `cols` and `rows`: the size the source starts with, until the grid is laid out.
 init :: proc(v: ^View, source: Source, cols, rows: int, allocator: Allocator = context.allocator) {
-	v^ = {source = source, zoom = 1, cols = cols, rows = rows, zone = {min = ZOOM_MIN, max = ZOOM_MAX}}
-	v.lines = collections.array_make(Row, 0, allocator)   // (its rows take its allocator: they are built in a frame, never in its temp one)
+	v^         = {source = source, zoom = 1, cols = cols, rows = rows, zone = {min = ZOOM_MIN, max = ZOOM_MAX}}
+	v.lines    = collections.array_make(Row, 0, allocator) // (its rows take its allocator: they are built in a frame, never in its temp one)
 	v.pictures = collections.map_make(u64, Row_Picture, 0, allocator)
-	v.spare = collections.array_make(^draw.Picture, 0, allocator)
+	v.spare    = collections.array_make(^draw.Picture, 0, allocator)
 }
 
 destroy :: proc(v: ^View) {
 	ui.zoom_zone_destroy(&v.zone)
 	search_free(&v.find)
 	images_destroy(v)
+
 	for entry in v.pictures.entries {
 		if entry.state != .Occupied { continue }
 		picture_free(v, entry.value.pic)
 	}
+
 	for pic in collections.to_slice(&v.spare) { picture_free(v, pic) }
+
 	collections.destroy(&v.pictures)
 	collections.destroy(&v.spare)
-	for i in 0 ..< v.lines.count { row_delete(&v.lines.data[i]) }
+
+	for i in 0..<v.lines.count { row_delete(&v.lines.data[i]) }
+
 	collections.destroy(&v.lines)
 }
 
@@ -309,11 +314,11 @@ refresh :: proc(v: ^View) -> bool {
 	p, ok := v.source.picture(v.source.data)
 	if !ok { return false }
 	v.refreshes += 1
-	if p.held && v.drawn { return true }   // (a synchronized update: the last picture until the program ends it)
+	if p.held && v.drawn { return true } // (a synchronized update: the last picture until the program ends it)
 	v.picture, v.drawn = p, true
 	every := v.stale || p.dirty == .All || v.lines.count == 0
 	if every || p.dirty != .None {
-		sink := Sink{view = v, every = every}
+		sink := Sink {view = v, every = every}
 		v.source.rows(v.source.data, &sink)
 		sink_end(&sink)
 	}
@@ -333,14 +338,14 @@ refresh :: proc(v: ^View) -> bool {
 
 // Where Source.rows puts what it reads.
 Sink :: struct {
-	view:       ^View,
-	every:      bool,
-	y:          int,      // the next row
-	row:        ^Row,     // the row being built (nil: kept)
-	x:          u16,      // its next cell
-	run_from:   int,
-	run_col:    u16,
-	run_color:  Color,
+	view:      ^View,
+	every:     bool,
+	y:         int, // the next row
+	row:       ^Row, // the row being built (nil: kept)
+	x:         u16, // its next cell
+	run_from:  int,
+	run_col:   u16,
+	run_color: Color,
 	run_bold, run_italic: bool,
 }
 
@@ -348,19 +353,19 @@ Sink :: struct {
 // kept as it was, and the source gives none of them.
 sink_row :: proc(s: ^Sink, changed: bool) -> bool {
 	sink_close(s)
-	v := s.view
-	y := s.y
-	s.y += 1
-	fresh := y == v.lines.count   // (never built: whatever its flag says)
+	v     := s.view
+	y     := s.y
+	s.y   += 1
+	fresh := y == v.lines.count // (never built: whatever its flag says)
 	if fresh {
 		a := v.lines.allocator
-		_ = collections.append(&v.lines, Row{
-			text  = collections.array_make(u8, 0, a),
-			runs  = collections.array_make(Run, 0, a),
-			fills = collections.array_make(Fill, 0, a),
-			marks = collections.array_make(Mark, 0, a),
-			links = collections.array_make(Link_Span, 0, a),
-		})
+		_ = collections.append(&v.lines, Row {
+				text  = collections.array_make(u8, 0, a),
+				runs  = collections.array_make(Run, 0, a),
+				fills = collections.array_make(Fill, 0, a),
+				marks = collections.array_make(Mark, 0, a),
+				links = collections.array_make(Link_Span, 0, a),
+			})
 	}
 	if !s.every && !fresh && !changed { return false }
 	r := &v.lines.data[y]
@@ -379,29 +384,29 @@ sink_row :: proc(s: ^Sink, changed: bool) -> bool {
 sink_cell :: proc(s: ^Sink, c: Cell) {
 	r := s.row
 	if r == nil { return }
-	x := s.x
+	x   := s.x
 	s.x += 1
-	p := &s.view.picture
+	p   := &s.view.picture
 	fg, bg, has_bg := c.fg, c.bg, c.has_bg
 	// Invert foreground and background on selected cells (XOR with Inverse) so selection always has full contrast.
 	if (.Inverse in c.flags) != (.Selected in c.flags) {
-		fg, bg, has_bg = has_bg ? bg : p.background, fg, true
+		fg, bg, has_bg = has_bg ?bg: p.background, fg, true
 	}
 	if has_bg {
 		row_fill(r, x, bg, false)
 	}
 	color := fg
-	if .Faint in c.flags && .Selected not_in c.flags { color.a *= s.view.style.faint > 0 ? s.view.style.faint : 1 }
+	if .Faint in c.flags && .Selected not_in c.flags { color.a *= s.view.style.faint > 0 ?s.view.style.faint: 1 }
 	if c.underline != .None {
-		kinds := [Underline]Mark_Kind{.None = .Single, .Single = .Single, .Double = .Double, .Curly = .Curly, .Dotted = .Dotted, .Dashed = .Dashed}
-		row_mark(r, x, c.has_underline_color ? c.underline_color : color, kinds[c.underline])
+		kinds := [Underline]Mark_Kind {.None = .Single, .Single = .Single, .Double = .Double, .Curly = .Curly, .Dotted = .Dotted, .Dashed = .Dashed}
+		row_mark(r, x, c.has_underline_color ?c.underline_color: color, kinds[c.underline])
 	}
 	if .Strike in c.flags { row_mark(r, x, color, .Strike) }
 	if .Overline in c.flags { row_mark(r, x, color, .Overline) }
 	if c.link != 0 { row_link(r, x, c.link) }
-	text := .Invisible in c.flags ? "" : c.text
+	text         := .Invisible in c.flags ?"": c.text
 	bold, italic := .Bold in c.flags, .Italic in c.flags
-	started := r.text.count > s.run_from
+	started      := r.text.count > s.run_from
 	if text == "" {
 		if started { _ = collections.append(&r.text, u8(' ')) }
 		return
@@ -411,7 +416,7 @@ sink_cell :: proc(s: ^Sink, c: Cell) {
 		run_close(r, s.run_from, s.run_col, s.run_color, s.run_bold, s.run_italic)
 		s.run_from, s.run_col, s.run_color, s.run_bold, s.run_italic = r.text.count, x, color, bold, italic
 	}
-	_ = collections.append_slice(&r.text, transmute([]u8)text)
+	_ = collections.append_slice(&r.text, transmute([]u8) text)
 	if !ascii {
 		run_close(r, s.run_from, s.run_col, s.run_color, s.run_bold, s.run_italic, c.wide)
 		s.run_from = r.text.count
@@ -444,22 +449,27 @@ row_detect_links :: proc(r: ^Row) {
 @(private)
 row_ascii :: proc(r: ^Row) -> []u8 {
 	max_col := 0
+
 	for run in collections.to_slice(&r.runs) {
 		if run.wide { continue }
 		end_c := int(run.col) + int(run.to - run.from)
 		if end_c > max_col { max_col = end_c }
 	}
+
 	if max_col == 0 { return nil }
 	if max_col > 4096 { max_col = 4096 }
 	cols, _ := memory.make_slice(u8, max_col, context.temp_allocator)
-	for i in 0 ..< max_col { cols[i] = ' ' }
+
+	for i in 0..<max_col { cols[i] = ' ' }
+
 	for run in collections.to_slice(&r.runs) {
 		if run.wide { continue }
 		col := int(run.col)
+
 		for b in r.text.data[run.from:run.to] {
 			if col >= max_col { break }
-			cols[col] = b < 0x80 ? b : ' '
-			col += 1
+			cols[col] = b < 0x80 ?b: ' '
+			col      += 1
 		}
 	}
 
@@ -477,24 +487,31 @@ row_detect_urls :: proc(r: ^Row, cols: []u8) {
 		return true
 	}
 
-	schemes := [5]string{"https://", "http://", "wss://", "ws://", "file://"}
-	col := 0
+	schemes := [5]string {"https://", "http://", "wss://", "ws://", "file://"}
+	col     := 0
+
 	for col < max_col {
 		matched_len := 0
+
 		for sc in schemes {
 			sl := len(sc)
 			if col + sl < max_col {
 				ok := true
-				for k in 0 ..< sl {
+
+				for k in 0..<sl {
 					if cols[col + k] != sc[k] { ok = false; break }
 				}
+
 				if ok { matched_len = sl; break }
 			}
 		}
+
 		if matched_len == 0 { col += 1; continue }
 		start := col
-		end := col + matched_len
+		end   := col + matched_len
+
 		for end < max_col && url_char(cols[end]) { end += 1 }
+
 		// Trim trailing sentence punctuation while keeping balanced parentheses/brackets (e.g. Wikipedia URLs).
 		for end > start + matched_len {
 			last := cols[end - 1]
@@ -504,30 +521,37 @@ row_detect_urls :: proc(r: ^Row, cols: []u8) {
 				trim = true
 			case ')':
 				opens, closes := 0, 0
-				for k in start ..< end {
+
+				for k in start..<end {
 					if cols[k] == '(' { opens += 1 } else if cols[k] == ')' { closes += 1 }
 				}
+
 				trim = closes > opens
 			case ']':
 				opens, closes := 0, 0
-				for k in start ..< end {
+
+				for k in start..<end {
 					if cols[k] == '[' { opens += 1 } else if cols[k] == ']' { closes += 1 }
 				}
+
 				trim = closes > opens
 			}
 			if !trim { break }
 			end -= 1
 		}
+
 		if end > start + matched_len {
 			// Skip if an explicit OSC 8 link already covers this span.
 			overlaps := false
+
 			for existing in collections.to_slice(&r.links) {
 				if int(existing.from) < end && int(existing.to) > start { overlaps = true; break }
 			}
+
 			if !overlaps {
 				h := u32(hash.fnv64a(cols[start:end]) & 0x7FFF_FFFF)
 				if h == 0 { h = 1 }
-				_ = collections.append(&r.links, Link_Span{from = u16(start), to = u16(end), id = 0x8000_0000 | h})
+				_ = collections.append(&r.links, Link_Span {from = u16(start), to = u16(end), id = 0x8000_0000 | h})
 			}
 		}
 		col = end
@@ -542,18 +566,22 @@ plain_link_at :: proc(v: ^View, cell: [2]int, allocator: Allocator) -> string {
 	r := &v.lines.data[y]
 	span: Link_Span
 	found := false
+
 	for l in collections.to_slice(&r.links) {
 		if (l.id & 0x8000_0000) != 0 && cell.x >= int(l.from) && cell.x < int(l.to) {
-			span = l
+			span  = l
 			found = true
 			break
 		}
 	}
+
 	if !found || span.to <= span.from { return "" }
 	cols := row_ascii(r)
 	if int(span.to) > len(cols) { return "" }
 	out, _ := memory.make_slice(u8, int(span.to - span.from), allocator)
-	for i in 0 ..< len(out) { out[i] = cols[int(span.from) + i] }
+
+	for i in 0..<len(out) { out[i] = cols[int(span.from) + i] }
+
 	return string(out)
 }
 
@@ -562,28 +590,34 @@ plain_link_at :: proc(v: ^View, cell: [2]int, allocator: Allocator) -> string {
 row_sum :: proc(r: ^Row) -> u64 {
 	color :: proc(h: u64, c: Color) -> u64 {
 		h := h
-		h = sum_mix(h, u64(transmute(u32)c.r))
-		h = sum_mix(h, u64(transmute(u32)c.g))
-		h = sum_mix(h, u64(transmute(u32)c.b))
-		h = sum_mix(h, u64(transmute(u32)c.a))
+		h  = sum_mix(h, u64(transmute(u32) c.r))
+		h  = sum_mix(h, u64(transmute(u32) c.g))
+		h  = sum_mix(h, u64(transmute(u32) c.b))
+		h  = sum_mix(h, u64(transmute(u32) c.a))
 		return h
 	}
 	h := hash.fnv64a(collections.to_slice(&r.text))
+
 	for run in collections.to_slice(&r.runs) {
-		h = sum_mix(h, u64(run.col) | u64(run.bold ? 1 : 0) << 16 | u64(run.italic ? 1 : 0) << 17 | u64(run.wide ? 1 : 0) << 18)
+		h = sum_mix(h, u64(run.col) | u64(run.bold ?1: 0) << 16 | u64(run.italic ?1: 0) << 17 | u64(run.wide ?1: 0) << 18)
 		h = sum_mix(h, u64(run.from) | u64(run.to) << 32)
 		h = color(h, run.color)
 	}
-	h = sum_mix(h, 0x66)   // (a run's end and a fill's start never read alike)
+
+	h = sum_mix(h, 0x66) // (a run's end and a fill's start never read alike)
+
 	for f in collections.to_slice(&r.fills) {
-		h = sum_mix(h, u64(f.from) | u64(f.to) << 16 | u64(f.selected ? 1 : 0) << 32)
+		h = sum_mix(h, u64(f.from) | u64(f.to) << 16 | u64(f.selected ?1: 0) << 32)
 		h = color(h, f.color)
 	}
+
 	h = sum_mix(h, 0x6d)
+
 	for k in collections.to_slice(&r.marks) {
 		h = sum_mix(h, u64(k.from) | u64(k.to) << 16 | u64(k.kind) << 32)
 		h = color(h, k.color)
 	}
+
 	return h
 }
 
@@ -598,6 +632,7 @@ sum_mix :: proc(h, x: u64) -> u64 {
 sink_end :: proc(s: ^Sink) {
 	sink_close(s)
 	v := s.view
+
 	for v.lines.count > s.y {
 		r, _ := collections.pop(&v.lines)
 		row_delete(&r)
@@ -608,9 +643,11 @@ sink_end :: proc(s: ^Sink) {
 run_close :: proc(r: ^Row, from: int, col: u16, color: Color, bold, italic: bool, wide: bool = false) {
 	if from > r.text.count { return }
 	end := r.text.count
-	for end > from && r.text.data[end - 1] == ' ' { end -= 1 }   // (the spaces after a run's last letter draw nothing)
+
+	for end > from && r.text.data[end - 1] == ' ' { end -= 1 } // (the spaces after a run's last letter draw nothing)
+
 	r.text.count = end
-	if end > from { _ = collections.append(&r.runs, Run{col, u32(from), u32(end), color, bold, italic, wide}) }
+	if end > from { _ = collections.append(&r.runs, Run { col, u32(from), u32(end), color, bold, italic, wide }) }
 }
 
 // (cells side by side of one colour, or of the selection, are one rectangle)
@@ -620,7 +657,7 @@ row_fill :: proc(r: ^Row, x: u16, color: Color, selected: bool) {
 		last := &r.fills.data[n - 1]
 		if last.to == x && last.selected == selected && (selected || last.color == color) { last.to = x + 1; return }
 	}
-	_ = collections.append(&r.fills, Fill{x, x + 1, color, selected})
+	_ = collections.append(&r.fills, Fill {x, x + 1, color, selected})
 }
 
 @(private)
@@ -630,7 +667,8 @@ row_mark :: proc(r: ^Row, x: u16, color: Color, kind: Mark_Kind) {
 		m := &r.marks.data[i]
 		if m.kind == kind && m.to == x && m.color == color { m.to = x + 1; return }
 	}
-	_ = collections.append(&r.marks, Mark{x, x + 1, color, kind})
+
+	_ = collections.append(&r.marks, Mark {x, x + 1, color, kind})
 }
 
 @(private)
@@ -639,7 +677,7 @@ row_link :: proc(r: ^Row, x: u16, id: u32) {
 		last := &r.links.data[n - 1]
 		if last.to == x && last.id == id { last.to = x + 1; return }
 	}
-	_ = collections.append(&r.links, Link_Span{x, x + 1, id})
+	_ = collections.append(&r.links, Link_Span {x, x + 1, id})
 }
 
 @(private)
@@ -664,12 +702,17 @@ row_text :: proc(v: ^View, y: int, allocator: Allocator = context.temp_allocator
 	if r == nil { return "" }
 	out := collections.array_make(u8, 64, allocator)
 	col := 0
+
 	for run in collections.to_slice(&r.runs) {
 		for col < int(run.col) { _ = collections.append(&out, u8(' ')); col += 1 }
+
 		s := string(r.text.data[run.from:run.to])
-		_ = collections.append_slice(&out, transmute([]u8)s)
+		_  = collections.append_slice(&out, transmute([]u8) s)
+
 		for _ in s { col += 1 }
+
 		if run.wide { col += 1 }
 	}
+
 	return string(collections.to_slice(&out))
 }

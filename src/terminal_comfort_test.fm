@@ -21,11 +21,11 @@ bottom_button_counts_only_new_lines :: proc(t: ^testing.T) {
 	testing.expect(t, termview.screen_init(&pv.screen, 40, 3))
 	termview.init(&pv.view, termview.screen_source(&pv.screen), 40, 3)
 	defer { termview.destroy(&pv.view); termview.screen_destroy(&pv.screen) }
-	termview.screen_feed(&pv.screen, transmute([]u8)"1\r\n2\r\n3\r\n4\r\n5")
+	termview.screen_feed(&pv.screen, transmute([]u8) "1\r\n2\r\n3\r\n4\r\n5")
 	termview.scroll(&pv.view, -1)
 	pane_extras(&app, &pv, nil)
 	testing.expect(t, pv.view.away)
-	termview.screen_feed(&pv.screen, transmute([]u8)"\r\n6\r\n7")
+	termview.screen_feed(&pv.screen, transmute([]u8) "\r\n6\r\n7")
 	pane_extras(&app, &pv, nil)
 	testing.expect_value(t, pv.screen.line_feeds.load(.Relaxed) - pv.view.line_base, u64(2))
 	pv.view.bottom_rect = {{1, 1}, {20, 20}}

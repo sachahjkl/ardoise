@@ -12,15 +12,15 @@ draw :: #import "trame:draw"
 ui :: #import "trame:ui"
 
 Search_View :: struct {
-	active:       bool,
-	raw_text:     string,   // owned snapshot of all rows (UNWRAP=false, TRIM=false)
-	lines:        []string, // owned slice pointing into raw_text
-	fed:          u64,      // Screen.fed when snapshot was built
-	cols, rows:   int,      // grid size when snapshot was built
-	ver:          u64,      // incremented on each snapshot rebuild (for ui.find_rows)
-	cur_row:      int,      // active match row (-1 if none)
-	cur_start:    int,      // active match byte start
-	cur_end:      int,      // active match byte end
+	active:     bool,
+	raw_text:   string, // owned snapshot of all rows (UNWRAP=false, TRIM=false)
+	lines:      []string, // owned slice pointing into raw_text
+	fed:        u64, // Screen.fed when snapshot was built
+	cols, rows: int, // grid size when snapshot was built
+	ver:        u64, // incremented on each snapshot rebuild (for ui.find_rows)
+	cur_row:    int, // active match row (-1 if none)
+	cur_start:  int, // active match byte start
+	cur_end:    int, // active match byte end
 }
 
 @(private)
@@ -45,31 +45,31 @@ find_build :: proc(v: ^View, b: ^ui.Box, screen: ^Screen) {
 		memory.free(v.find.raw_text, heap)
 		memory.free(v.find.lines, heap)
 		v.find.raw_text, v.find.lines = screen_lines_raw(screen, heap)
-		v.find.fed = fed
-		v.find.cols = v.cols
-		v.find.rows = v.rows
-		v.find.ver += 1
+		v.find.fed    = fed
+		v.find.cols   = v.cols
+		v.find.rows   = v.rows
+		v.find.ver   += 1
 		v.find.active = true
 	}
 	ui.find_rows(b.key, {
-		count   = len(v.find.lines),
-		user    = v,
-		version = v.find.ver,
-		text    = proc(user: rawptr, row: int, allocator: Allocator, _whole: bool) -> (string, bool) {
-			v := (^View)(user)
-			if row < 0 || row >= len(v.find.lines) { return "", false }
-			s, _ := strings.clone(v.find.lines[row], allocator)
-			return s, true
-		},
-	})
+			count   = len(v.find.lines),
+			user    = v,
+			version = v.find.ver,
+			text = proc(user: rawptr, row: int, allocator: Allocator, _whole: bool) -> (string, bool) {
+				v := (^View)(user)
+				if row < 0 || row >= len(v.find.lines) { return "", false }
+				s, _ := strings.clone(v.find.lines[row], allocator)
+				return s, true
+			},
+		})
 	res := ui.find_bar(b)
-	v.find.cur_row = res.row
+	v.find.cur_row   = res.row
 	v.find.cur_start = res.start
-	v.find.cur_end = res.end
+	v.find.cur_end   = res.end
 	if res.moved && res.row >= 0 {
 		target := max(0, res.row - max(v.rows / 3, 1))
 		screen_scroll_to_row(screen, target)
-		v.fine = 0
+		v.fine    = 0
 		v.bar_set = false
 	}
 }
@@ -78,14 +78,16 @@ find_build :: proc(v: ^View, b: ^ui.Box, screen: ^Screen) {
 @(private)
 byte_to_col :: proc(s: string, byte_off: int) -> int {
 	limit := clamp(byte_off, 0, len(s))
-	col := 0
-	i := 0
+	col   := 0
+	i     := 0
+
 	for i < limit {
 		r, size := utf8.decode_rune_in_string(s[i:])
 		if size <= 0 { break }
 		col += rune_cell_width(r)
-		i += size
+		i   += size
 	}
+
 	return col
 }
 
@@ -95,15 +97,15 @@ rune_cell_width :: proc "contextless" (r: rune) -> int {
 	if r < 0x1100 { return 1 }
 	// CJK / fullwidth / emoji ranges occupy 2 terminal cells.
 	if (r >= 0x1100 && r <= 0x115f) ||
-	   (r >= 0x2e80 && r <= 0xa4cf) ||
-	   (r >= 0xac00 && r <= 0xd7a3) ||
-	   (r >= 0xf900 && r <= 0xfaff) ||
-	   (r >= 0xfe10 && r <= 0xfe19) ||
-	   (r >= 0xfe30 && r <= 0xfe6f) ||
-	   (r >= 0xff00 && r <= 0xff60) ||
-	   (r >= 0xffe0 && r <= 0xffe6) ||
-	   (r >= 0x1f300 && r <= 0x1faff) ||
-	   (r >= 0x20000 && r <= 0x3fffd) {
+	(r >= 0x2e80 && r <= 0xa4cf) ||
+	(r >= 0xac00 && r <= 0xd7a3) ||
+	(r >= 0xf900 && r <= 0xfaff) ||
+	(r >= 0xfe10 && r <= 0xfe19) ||
+	(r >= 0xfe30 && r <= 0xfe6f) ||
+	(r >= 0xff00 && r <= 0xff60) ||
+	(r >= 0xffe0 && r <= 0xffe6) ||
+	(r >= 0x1f300 && r <= 0x1faff) ||
+	(r >= 0x20000 && r <= 0x3fffd) {
 		return 2
 	}
 	return 1
@@ -115,31 +117,33 @@ find_draw :: proc(v: ^View, dc: ^draw.Context, left, top: f32) {
 	if !v.find.active || len(v.find.lines) == 0 { return }
 	bar, ok := scrollbar(v)
 	if !ok { return }
-	m := &v.metrics
+	m  := &v.metrics
 	st := &v.style
 	// Opaque fills + pure black ink guarantee > 9:1 WCAG AAA contrast on both dark and light themes.
-	match_fill := draw.Color{0.90, 0.78, 0.32, 1.0}
-	cur_fill := draw.Color{1.0, 0.55, 0.10, 1.0}
-	ink := draw.Color{0.0, 0.0, 0.0, 1.0}
-	for y in 0 ..< v.lines.count {
+	match_fill := draw.Color {0.90, 0.78, 0.32, 1.0}
+	cur_fill   := draw.Color {1.0, 0.55, 0.10, 1.0}
+	ink        := draw.Color {0.0, 0.0, 0.0, 1.0}
+
+	for y in 0..<v.lines.count {
 		abs_row := bar.offset - v.picture.above + y
 		if abs_row < 0 || abs_row >= len(v.find.lines) { continue }
 		matches := ui.find_row_matches(abs_row, context.temp_allocator)
 		if len(matches) == 0 { continue }
-		line := v.find.lines[abs_row]
+		line  := v.find.lines[abs_row]
 		row_y := top + f32(y) * m.cell_h
+
 		for rng in matches {
 			if rng[0] < 0 || rng[1] <= rng[0] || rng[1] > len(line) { continue }
 			c0 := byte_to_col(line, rng[0])
 			c1 := max(c0 + 1, byte_to_col(line, rng[1]))
-			r := draw.Rect{
+			r := draw.Rect {
 				{left + f32(c0) * m.cell_w, row_y},
 				{left + f32(c1) * m.cell_w, row_y + m.cell_h},
 			}
 			is_cur := abs_row == v.find.cur_row && rng[0] == v.find.cur_start
-			draw.rect(dc, r, is_cur ? cur_fill : match_fill, radius = 2, soft = 0)
-			face := is_cur && st.font_bold != 0 ? st.font_bold : st.font
-			spacing := is_cur && st.font_bold != 0 ? m.spacing_bold : m.spacing
+			draw.rect(dc, r, is_cur ?cur_fill: match_fill, radius = 2, soft = 0)
+			face    := is_cur && st.font_bold != 0 ?st.font_bold: st.font
+			spacing := is_cur && st.font_bold != 0 ?m.spacing_bold: m.spacing
 			draw.text_ex(dc, face, m.font_size, {r.min.x, row_y + m.ascent}, ink, line[rng[0]:rng[1]], {letter_spacing = spacing})
 		}
 	}

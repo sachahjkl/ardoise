@@ -10,12 +10,12 @@ toolbox :: #import "trame:toolbox"
 
 VERSION_MARK :: "{{version}}"
 
-SITE_DOWNLOADS := [2]tk_site.Download{
+SITE_DOWNLOADS := [2]tk_site.Download {
 	{os = "windows", label = "Windows", href = "https://github.com/sachahjkl/ardoise/releases/download/v{{version}}/ardoise-{{version}}-windows-x64.zip", detail = "v{{version}} · Windows 10 / 11 · x64 · .zip"},
 	{os = "linux", label = "Linux", href = "https://github.com/sachahjkl/ardoise/releases/download/v{{version}}/ardoise-{{version}}-linux-x64.tar.gz", detail = "v{{version}} · x64 · .tar.gz"},
 }
 
-SITE_LD := [3][2]string{
+SITE_LD := [3][2]string {
 	{"applicationCategory", "DeveloperApplication"},
 	{"operatingSystem", "Windows, Linux"},
 	{"license", "https://opensource.org/license/mit"},

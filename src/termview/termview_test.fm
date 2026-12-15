@@ -15,7 +15,7 @@ ui :: #import "trame:ui"
 #import "trame:font"
 
 @(private = "file")
-feed :: proc(s: ^Screen, text: string) { screen_feed(s, transmute([]u8)text) }
+feed :: proc(s: ^Screen, text: string) { screen_feed(s, transmute([]u8) text) }
 
 @(private = "file")
 screen_view :: proc(s: ^Screen, v: ^View, cols, rows: int) {
@@ -42,9 +42,11 @@ styles_reach_the_rows :: proc(t: ^testing.T) {
 	testing.expect(t, r.runs.data[0].bold && !r.runs.data[0].italic)
 	testing.expect(t, r.runs.data[1].italic)
 	kinds := collections.array_make(Mark_Kind, 4, context.temp_allocator)
+
 	for m in collections.to_slice(&r.marks) { _ = collections.append(&kinds, m.kind) }
+
 	testing.expect(t, kinds.count == 2 && kinds.data[0] == .Curly && kinds.data[1] == .Double, "expected curly and double underline")
-	testing.expect_value(t, r.marks.data[1].color, Color{1, 0, 0, 1})
+	testing.expect_value(t, r.marks.data[1].color, Color {1, 0, 0, 1})
 	// a wide grapheme takes two columns: the next one starts after them
 	w := row_shown(&v, 1)
 	testing.expect(t, w != nil && w.runs.data[0].wide && w.runs.data[1].wide)
@@ -60,9 +62,11 @@ an_echo_builds_one_row :: proc(t: ^testing.T) {
 	screen_view(&s, &v, 80, 24)
 	defer { destroy(&v); screen_destroy(&s) }
 	feed(&s, "line one\r\nline two\r\n$ ")
-	_ = refresh(&v)
+	_      = refresh(&v)
 	built := v.rows_built
-	for _ in 0 ..< 3 { _ = refresh(&v) }
+
+	for _ in 0..<3 { _ = refresh(&v) }
+
 	testing.expect_value(t, v.rows_built, built)
 	feed(&s, "l")
 	_ = refresh(&v)
@@ -78,12 +82,14 @@ a_flood_costs_one_read_per_picture :: proc(t: ^testing.T) {
 	v: View
 	screen_view(&s, &v, 120, 40)
 	defer { destroy(&v); screen_destroy(&s) }
-	line, _ := strings.repeat("x", 119, context.temp_allocator)
-	line_crlf, _ := strings.concatenate([]string{line, "\r\n"}, context.temp_allocator)
-	block, _ := strings.repeat(line_crlf, 512, context.temp_allocator)   // (64 KiB)
+	line, _      := strings.repeat("x", 119, context.temp_allocator)
+	line_crlf, _ := strings.concatenate([]string {line, "\r\n"}, context.temp_allocator)
+	block, _     := strings.repeat(line_crlf, 512, context.temp_allocator) // (64 KiB)
 	_ = refresh(&v)
 	built, pictures := v.rows_built, v.refreshes
-	for _ in 0 ..< 1600 { feed(&s, block) }
+
+	for _ in 0..<1600 { feed(&s, block) }
+
 	testing.expect(t, screen_changed(&s))
 	_ = refresh(&v)
 	testing.expect_value(t, v.refreshes, pictures + 1)
@@ -97,20 +103,22 @@ fine_scroll_moves_in_pixels :: proc(t: ^testing.T) {
 	v: View
 	screen_view(&s, &v, 20, 5)
 	defer { destroy(&v); screen_destroy(&s) }
-	for i in 0 ..< 30 { feed(&s, fmt.temp("line {}\r\n", i)) }
-	_ = refresh(&v)
+
+	for i in 0..<30 { feed(&s, fmt.temp("line {}\r\n", i)) }
+
+	_        = refresh(&v)
 	bar0, _ := scrollbar(&v)
-	scroll_pixels(&v, -5)   // (five pixels up: the rows move down, the row above shows its last five)
+	scroll_pixels(&v, -5) // (five pixels up: the rows move down, the row above shows its last five)
 	bar1, _ := scrollbar(&v)
 	testing.expect_value(t, bar1.offset, bar0.offset)
 	testing.expect_value(t, v.fine, f32(5))
-	scroll_pixels(&v, -20)  // (past a row: the source's rows move by one, the rest stays fine)
+	scroll_pixels(&v, -20) // (past a row: the source's rows move by one, the rest stays fine)
 	bar2, _ := scrollbar(&v)
 	testing.expect_value(t, bar2.offset, bar0.offset - 1)
 	testing.expect_value(t, v.fine, f32(9))
 	_ = refresh(&v)
 	testing.expect_value(t, v.picture.above, 1)
-	scroll_pixels(&v, 1000)  // (to the bottom: no fine scroll there)
+	scroll_pixels(&v, 1000) // (to the bottom: no fine scroll there)
 	testing.expect_value(t, v.fine, f32(0))
 	scroll_bottom(&v)
 	bar3, _ := scrollbar(&v)
@@ -124,7 +132,7 @@ a_hyperlink_is_found_under_its_cells :: proc(t: ^testing.T) {
 	screen_view(&s, &v, 40, 3)
 	defer { destroy(&v); screen_destroy(&s) }
 	feed(&s, "see \x1b]8;;https://example.org/a\x1b\\the site\x1b]8;;\x1b\\ now")
-	_ = refresh(&v)
+	_  = refresh(&v)
 	r := row_shown(&v, 0)
 	testing.expect(t, r != nil && r.links.count == 1)
 	if r != nil && r.links.count == 1 {
@@ -176,7 +184,7 @@ a_double_click_selects_a_word :: proc(t: ^testing.T) {
 	testing.expect(t, vt_select(&s, .Word, {7, 0}))
 	testing.expect_value(t, selection_text(&v, context.temp_allocator), "beta")
 	// Selected cells invert their foreground and background for guaranteed readability.
-	_ = refresh(&v)
+	_  = refresh(&v)
 	r := row_shown(&v, 0)
 	testing.expect(t, r != nil && r.fills.count == 1)
 	if r != nil && r.fills.count == 1 {
@@ -194,154 +202,161 @@ keys_follow_the_kitty_protocol :: proc(t: ^testing.T) {
 	screen_view(&s, &v, 40, 3)
 	defer { destroy(&v); screen_destroy(&s) }
 	testing.expect_value(t, encode_key(&v, {key = .Escape}), "\x1b")
-	feed(&s, "\x1b[>1u")   // (disambiguate escape codes)
+	feed(&s, "\x1b[>1u") // (disambiguate escape codes)
 	testing.expect_value(t, encode_key(&v, {key = .Escape}), "\x1b[27u")
 }
 
 // In a window, drawn by the software renderer: rows are pictures of their content; an echo records one row; at rest none.
 @(test)
 an_echo_records_one_picture :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
-	Grid :: struct { s: Screen, v: View }
-	g, _ := memory.new(Grid, context.allocator)   // (the session's draws hold its address)
-	defer memory.free(g, context.allocator)
-	testing.expect(t, screen_init(&g.s, 80, 10))
-	defer screen_destroy(&g.s)
-	init(&g.v, screen_source(&g.s), 80, 10)
-	defer destroy(&g.v)
-	feed(&g.s, "one\r\ntwo\r\n$ ")
-	s := session.start(t, {size = {800, 300}, user = g, build = proc(s: ^session.Session) {
-		g := (^Grid)(s.user)
-		_, _ = build(&g.v, {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
-			pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1})
-	}})
-	// Measure echo invalidation independently of the atlas replacing temporary glyphs.
-	session.frames(s, 1)
-	font.slug_atlas_wait(&s.own.fonts)
-	session.frames(s, 2)
-	at_rest := g.v.rows_recorded
-	testing.expect(t, at_rest >= 3)
-	session.frames(s, 3)
-	testing.expect_value(t, g.v.rows_recorded, at_rest)
-	feed(&g.s, "o")
-	session.frames(s, 2)
-	testing.expect_value(t, g.v.rows_recorded, at_rest + 1)
-}) }
+			Grid :: struct { s: Screen, v: View }
+			g, _ := memory.new(Grid, context.allocator) // (the session's draws hold its address)
+			defer memory.free(g, context.allocator)
+			testing.expect(t, screen_init(&g.s, 80, 10))
+			defer screen_destroy(&g.s)
+			init(&g.v, screen_source(&g.s), 80, 10)
+			defer destroy(&g.v)
+			feed(&g.s, "one\r\ntwo\r\n$ ")
+			s := session.start(t, { size = { 800, 300 }, user = g, build = proc(s: ^session.Session) {
+						g := (^Grid)(s.user)
+						_, _ = build(&g.v, {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
+								pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1})
+					}})
+			// Measure echo invalidation independently of the atlas replacing temporary glyphs.
+			session.frames(s, 1)
+			font.slug_atlas_wait(&s.own.fonts)
+			session.frames(s, 2)
+			at_rest := g.v.rows_recorded
+			testing.expect(t, at_rest >= 3)
+			session.frames(s, 3)
+			testing.expect_value(t, g.v.rows_recorded, at_rest)
+			feed(&g.s, "o")
+			session.frames(s, 2)
+			testing.expect_value(t, g.v.rows_recorded, at_rest + 1)
+		})}
 
 // A build without the grid (a settings page over it) frees its box; the box made again on the return starts at the top
 // of its scroll, and that top must not be read as the scroll bar dragged there.
 @(test)
 a_grid_built_again_keeps_its_scrollback_position :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
-	Grid :: struct { s: Screen, v: View, hidden: bool }
-	g, _ := memory.new(Grid, context.allocator)   // (the session's draws hold its address)
-	defer memory.free(g, context.allocator)
-	testing.expect(t, screen_init(&g.s, 80, 10))
-	defer screen_destroy(&g.s)
-	init(&g.v, screen_source(&g.s), 80, 10)
-	defer destroy(&g.v)
-	for i in 0 ..< 200 { feed(&g.s, fmt.temp("line {}\r\n", i)) }
-	s := session.start(t, {size = {800, 300}, user = g, build = proc(s: ^session.Session) {
-		g := (^Grid)(s.user)
-		if g.hidden { return }
-		_, _ = build(&g.v, {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
-			pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1})
-	}})
-	session.frames(s, 3)
-	scroll(&g.v, -50)
-	session.frames(s, 3)
-	before, _ := scrollbar(&g.v)
-	testing.expect(t, before.offset > 0, "scrolled into the middle of the scrollback")
-	g.hidden = true
-	session.frames(s, 2)
-	g.hidden = false
-	// (the new box gets its scroll limit only on its third frame: the frames after that are the ones that count)
-	session.frames(s, 5)
-	after, _ := scrollbar(&g.v)
-	testing.expect_value(t, after.offset, before.offset)
-}) }
+			Grid :: struct { s: Screen, v: View, hidden: bool }
+			g, _ := memory.new(Grid, context.allocator) // (the session's draws hold its address)
+			defer memory.free(g, context.allocator)
+			testing.expect(t, screen_init(&g.s, 80, 10))
+			defer screen_destroy(&g.s)
+			init(&g.v, screen_source(&g.s), 80, 10)
+			defer destroy(&g.v)
+
+			for i in 0..<200 { feed(&g.s, fmt.temp("line {}\r\n", i)) }
+
+			s := session.start(t, { size = { 800, 300 }, user = g, build = proc(s: ^session.Session) {
+						g := (^Grid)(s.user)
+						if g.hidden { return }
+						_, _ = build(&g.v, {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
+								pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1})
+					}})
+			session.frames(s, 3)
+			scroll(&g.v, -50)
+			session.frames(s, 3)
+			before, _ := scrollbar(&g.v)
+			testing.expect(t, before.offset > 0, "scrolled into the middle of the scrollback")
+			g.hidden = true
+			session.frames(s, 2)
+			g.hidden = false
+			// (the new box gets its scroll limit only on its third frame: the frames after that are the ones that count)
+			session.frames(s, 5)
+			after, _ := scrollbar(&g.v)
+			testing.expect_value(t, after.offset, before.offset)
+		})}
 
 // Switching between two distinct Views (as tabs do) keeps each view's scroll position and draws non-black pixels on return.
 @(test)
 switching_between_two_views_preserves_scroll_and_pixels :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
-	Pair :: struct { sa, sb: Screen, va, vb: View, show_b: bool }
-	p, _ := memory.new(Pair, context.allocator)
-	defer memory.free(p, context.allocator)
-	testing.expect(t, screen_init(&p.sa, 80, 12))
-	defer screen_destroy(&p.sa)
-	testing.expect(t, screen_init(&p.sb, 80, 12))
-	defer screen_destroy(&p.sb)
-	init(&p.va, screen_source(&p.sa), 80, 12)
-	defer destroy(&p.va)
-	init(&p.vb, screen_source(&p.sb), 80, 12)
-	defer destroy(&p.vb)
-	for i in 0 ..< 120 { feed(&p.sa, fmt.temp("TAB_A_LINE_{}\r\n", i)) }
-	feed(&p.sb, "TAB_B_ONLY\r\n")
-	s := session.start(t, {size = {800, 300}, user = p, build = proc(s: ^session.Session) {
-		p := (^Pair)(s.user)
-		st := Style{fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
-			pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1}
-		if p.show_b {
-			_, _ = build(&p.vb, st, zoom_key = "paneB")
-		} else {
-			_, _ = build(&p.va, st, zoom_key = "paneA")
-		}
-	}})
-	session.frames(s, 4)
-	before_bar, _ := scrollbar(&p.va)
-	testing.expect(t, before_bar.offset > 0, "view A has scrollback")
-	bg := session.Color{0, 0, 0, 255}
-	img1 := session.capture(s)
-	px1 := session.count_other(img1, {10, 10}, {790, 290}, bg, 6)
-	testing.expectf(t, px1 > 200, "view A drew visible pixels before switch: {}", px1)
+			Pair :: struct { sa, sb: Screen, va, vb: View, show_b: bool }
+			p, _ := memory.new(Pair, context.allocator)
+			defer memory.free(p, context.allocator)
+			testing.expect(t, screen_init(&p.sa, 80, 12))
+			defer screen_destroy(&p.sa)
+			testing.expect(t, screen_init(&p.sb, 80, 12))
+			defer screen_destroy(&p.sb)
+			init(&p.va, screen_source(&p.sa), 80, 12)
+			defer destroy(&p.va)
+			init(&p.vb, screen_source(&p.sb), 80, 12)
+			defer destroy(&p.vb)
 
-	p.show_b = true
-	session.frames(s, 5)
-	p.show_b = false
-	session.frames(s, 5)
-	after_bar, _ := scrollbar(&p.va)
-	testing.expect_value(t, after_bar.offset, before_bar.offset)
-	img2 := session.capture(s)
-	px2 := session.count_other(img2, {10, 10}, {790, 290}, bg, 6)
-	testing.expectf(t, px2 > 200, "view A drew visible pixels after switching back: {}", px2)
-}) }
+			for i in 0..<120 { feed(&p.sa, fmt.temp("TAB_A_LINE_{}\r\n", i)) }
+
+			feed(&p.sb, "TAB_B_ONLY\r\n")
+			s := session.start(t, { size = { 800, 300 }, user = p, build = proc(s: ^session.Session) {
+						p := (^Pair)(s.user)
+						st := Style {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
+							pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1}
+						if p.show_b {
+							_, _ = build(&p.vb, st, zoom_key = "paneB")
+						} else {
+							_, _ = build(&p.va, st, zoom_key = "paneA")
+						}
+					}})
+			session.frames(s, 4)
+			before_bar, _ := scrollbar(&p.va)
+			testing.expect(t, before_bar.offset > 0, "view A has scrollback")
+			bg   := session.Color {0, 0, 0, 255}
+			img1 := session.capture(s)
+			px1  := session.count_other(img1, {10, 10}, {790, 290}, bg, 6)
+			testing.expectf(t, px1 > 200, "view A drew visible pixels before switch: {}", px1)
+
+			p.show_b = true
+			session.frames(s, 5)
+			p.show_b = false
+			session.frames(s, 5)
+			after_bar, _ := scrollbar(&p.va)
+			testing.expect_value(t, after_bar.offset, before_bar.offset)
+			img2 := session.capture(s)
+			px2  := session.count_other(img2, {10, 10}, {790, 290}, bg, 6)
+			testing.expectf(t, px2 > 200, "view A drew visible pixels after switching back: {}", px2)
+		})}
 
 // Switching to a fresh pane box snaps the scrollbar to the bottom on its very first frame (no top-to-bottom flash),
 // and squish-squash resizing keeps the viewport pinned to the bottom instead of scrolling up into scrollback.
 @(test)
 fresh_box_snaps_scrollbar_and_resize_stays_at_bottom :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^testing.T) {
-	Holder :: struct { s: Screen, v: View, box: ^ui.Box, w, h: f32 }
-	h, _ := memory.new(Holder, context.allocator)
-	defer memory.free(h, context.allocator)
-	h.w, h.h = 800, 300
-	testing.expect(t, screen_init(&h.s, 80, 12))
-	defer screen_destroy(&h.s)
-	init(&h.v, screen_source(&h.s), 80, 12)
-	defer destroy(&h.v)
-	for i in 0 ..< 160 { feed(&h.s, fmt.temp("LINE_{:03d} some wrapped content across the terminal width\r\n", i)) }
-	s := session.start(t, {size = {800, 400}, user = h, build = proc(s: ^session.Session) {
-		h := (^Holder)(s.user)
-		ui.next({width = ui.px(h.w), height = ui.px(h.h)})
-		wrap := ui.build_box({.Clip}, "###resize_wrap")
-		if ui.parent(wrap) {
-			h.box, _ = build(&h.v, {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
-				pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1}, zoom_key = "paneR")
-		}
-	}})
-	// session.start already ran frame 1: the scrollbar must already be snapped to the bottom, never sitting at 0.
-	lim1 := ui.view_limit(h.box)
-	testing.expectf(t, lim1 > 50, "fresh box has scroll limit on frame 1 (got {})", lim1)
-	testing.expectf(t, abs(h.box.view_off.y - lim1) < 1.0, "fresh box starts at bottom on frame 1 (off={}, lim={})", h.box.view_off.y, lim1)
+			Holder :: struct { s: Screen, v: View, box: ^ui.Box, w, h: f32 }
+			h, _ := memory.new(Holder, context.allocator)
+			defer memory.free(h, context.allocator)
+			h.w, h.h = 800, 300
+			testing.expect(t, screen_init(&h.s, 80, 12))
+			defer screen_destroy(&h.s)
+			init(&h.v, screen_source(&h.s), 80, 12)
+			defer destroy(&h.v)
 
-	// Squish-squash resize vertically and horizontally: viewport must stay pinned at the bottom.
-	sizes := ([2]f32).[{800, 140}, {320, 140}, {800, 360}, {420, 180}, {800, 300}]
-	for sz in sizes {
-		h.w, h.h = sz.x, sz.y
-		session.frames(s, 3)
-		bar, ok := scrollbar(&h.v)
-		testing.expect(t, ok)
-		testing.expectf(t, bar.offset == bar.total - bar.len,
-			"resize {}x{} scrolled up: offset={} want={}", sz.x, sz.y, bar.offset, bar.total - bar.len)
-	}
-}) }
+			for i in 0..<160 { feed(&h.s, fmt.temp("LINE_{:03d} some wrapped content across the terminal width\r\n", i)) }
+
+			s := session.start(t, { size = { 800, 400 }, user = h, build = proc(s: ^session.Session) {
+						h := (^Holder)(s.user)
+						ui.next({width = ui.px(h.w), height = ui.px(h.h)})
+						wrap := ui.build_box({.Clip}, "###resize_wrap")
+						if ui.parent(wrap) {
+							h.box, _ = build(&h.v, {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
+									pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1}, zoom_key = "paneR")
+						}
+					}})
+			// session.start already ran frame 1: the scrollbar must already be snapped to the bottom, never sitting at 0.
+			lim1 := ui.view_limit(h.box)
+			testing.expectf(t, lim1 > 50, "fresh box has scroll limit on frame 1 (got {})", lim1)
+			testing.expectf(t, abs(h.box.view_off.y - lim1) < 1.0, "fresh box starts at bottom on frame 1 (off={}, lim={})", h.box.view_off.y, lim1)
+
+			// Squish-squash resize vertically and horizontally: viewport must stay pinned at the bottom.
+			sizes := ([2]f32).[{800, 140}, {320, 140}, {800, 360}, {420, 180}, {800, 300}]
+
+			for sz in sizes {
+				h.w, h.h = sz.x, sz.y
+				session.frames(s, 3)
+				bar, ok := scrollbar(&h.v)
+				testing.expect(t, ok)
+				testing.expectf(t, bar.offset == bar.total - bar.len,
+					"resize {}x{} scrolled up: offset={} want={}", sz.x, sz.y, bar.offset, bar.total - bar.len)
+			}
+		})}
 
 // Mark mode: movable cursor, automatic scrolling into scrollback, Shift+Arrow and Space selection, Enter copy, Esc cancel.
 @(test)
@@ -351,7 +366,9 @@ test_mark_mode :: proc(t: ^testing.T) {
 	screen_view(&s, &v, 24, 6)
 	defer { destroy(&v); screen_destroy(&s) }
 	v.direct = true
-	for i in 0 ..< 15 { feed(&s, fmt.temp("line {:02d} hello world\r\n", i)) }
+
+	for i in 0..<15 { feed(&s, fmt.temp("line {:02d} hello world\r\n", i)) }
+
 	testing.expect(t, refresh(&v))
 
 	// Enter mark mode: cursor starts at terminal cursor position.
@@ -361,10 +378,12 @@ test_mark_mode :: proc(t: ^testing.T) {
 
 	// Move up past the top row: must scroll into scrollback and keep y at 0.
 	bar0, _ := scrollbar(&v)
-	for _ in 0 ..< 10 {
+
+	for _ in 0..<10 {
 		out := event(&v, {kind = .Key_Press, key = .Up})
 		testing.expect_value(t, out, Outcome.Taken)
 	}
+
 	bar1, _ := scrollbar(&v)
 	testing.expectf(t, bar1.offset < bar0.offset, "moving up past top row must scroll up (before={} after={})", bar0.offset, bar1.offset)
 	testing.expect_value(t, v.mark.y, 0)
@@ -373,9 +392,11 @@ test_mark_mode :: proc(t: ^testing.T) {
 	// Move to line start, then select "line" with Shift+Right.
 	_ = event(&v, {kind = .Key_Press, key = .Home})
 	testing.expect_value(t, v.mark.x, 0)
-	for _ in 0 ..< 3 {
+
+	for _ in 0..<3 {
 		_ = event(&v, {kind = .Key_Press, key = .Right, mods = {.Shift}})
 	}
+
 	testing.expect(t, mark_selecting(&v))
 	testing.expect(t, has_selection(&v))
 

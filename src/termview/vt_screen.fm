@@ -24,32 +24,32 @@ HOLD_MOST_MS :: 1000.0
 FEED_SLICE :: 64 * 1024
 
 Screen :: struct {
-	lock:       sync.Mutex,     // the terminal's: the writing thread and the interface
-	term:       vt.Terminal,
-	effects:    vt.Effects,     // installed on the terminal: the owner's (screen_effects) around the screen's own hold
-	owner:      Owner_Effects,
+	lock:    sync.Mutex, // the terminal's: the writing thread and the interface
+	term:    vt.Terminal,
+	effects: vt.Effects, // installed on the terminal: the owner's (screen_effects) around the screen's own hold
+	owner:   Owner_Effects,
 	// the interface's alone
-	state:      vt.Render_State,
-	rows_it:    vt.Render_State_Row_Iterator,
-	images_it:  vt.Render_State_Image_Iterator,
-	cells:      vt.Render_State_Row_Cells,
-	colors:     vt.Render_State_Colors,
-	key_enc:    vt.Key_Encoder,
-	key_ev:     vt.Key_Event,
-	mouse_enc:  vt.Mouse_Encoder,
-	mouse_ev:   vt.Mouse_Event,
-	formatter:  vt.Formatter,
-	anchor:     vt.Tracked_Grid_Ref,   // the cell a drag began on (nil: none)
-	utf:        collections.Array(u8), // a cell's grapheme, read
+	state:     vt.Render_State,
+	rows_it:   vt.Render_State_Row_Iterator,
+	images_it: vt.Render_State_Image_Iterator,
+	cells:     vt.Render_State_Row_Cells,
+	colors:    vt.Render_State_Colors,
+	key_enc:   vt.Key_Encoder,
+	key_ev:    vt.Key_Event,
+	mouse_enc: vt.Mouse_Encoder,
+	mouse_ev:  vt.Mouse_Event,
+	formatter: vt.Formatter,
+	anchor:    vt.Tracked_Grid_Ref, // the cell a drag began on (nil: none)
+	utf:       collections.Array(u8), // a cell's grapheme, read
 	// what the owner is told
-	user:       rawptr,
-	on_write:   proc(user: rawptr, bytes: string),                       // typed, pasted, the mouse: for the program
-	on_resize:  proc(user: rawptr, cols, rows: int, cell: [2]int),       // the grid laid out at another size
+	user:      rawptr,
+	on_write:  proc(user: rawptr, bytes: string), // typed, pasted, the mouse: for the program
+	on_resize: proc(user: rawptr, cols, rows: int, cell: [2]int), // the grid laid out at another size
 	// shared with the writing thread
-	fed:        Atomic(u64),    // bytes written in since the start
+	fed:        Atomic(u64), // bytes written in since the start
 	line_feeds: Atomic(u64),
-	changed:    Atomic(bool),   // written since the last picture: the interface has something to draw
-	held:       Atomic(bool),   // the program holds its output (mode 2026)
+	changed:    Atomic(bool), // written since the last picture: the interface has something to draw
+	held:       Atomic(bool), // the program holds its output (mode 2026)
 	held_tick:  time.Monotonic_Instant,
 	cols, rows: int,
 	cell:       [2]int,
@@ -62,27 +62,27 @@ screen_init :: proc(s: ^Screen, cols, rows: int, scrollback: int = 10_000) -> bo
 	if vt.terminal_new(nil, &s.term, u16(cols), u16(rows)) != vt.SUCCESS { return false }
 	if scrollback > 0 {
 		lines := uint(scrollback)
-		_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_SCROLLBACK_MAX_LINES, &lines)
+		_      = vt.terminal_set(s.term, vt.TERMINAL_OPT_SCROLLBACK_MAX_LINES, &lines)
 	}
 	_ = vt.render_state_new(nil, &s.state)
 	_ = vt.render_state_row_iterator_new(nil, &s.rows_it)
 	_ = vt.render_state_image_iterator_new(nil, &s.images_it)
 	vt.png_decoder_install()
-	_ = vt.render_state_row_cells_new(nil, &s.cells)
-	_ = vt.key_encoder_new(nil, &s.key_enc)
-	_ = vt.key_event_new(nil, &s.key_ev)
-	_ = vt.mouse_encoder_new(nil, &s.mouse_enc)
-	_ = vt.mouse_event_new(nil, &s.mouse_ev)
-	_ = vt.formatter_terminal_new(nil, &s.formatter, s.term)
-	unwrap := true   // (a line the grid wrapped is copied as the program wrote it)
-	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap)
-	over := vt.Render_State_Overscan{above = 1}
-	_ = vt.render_state_set(s.state, vt.RENDER_STATE_OPT_OVERSCAN, &over)
-	track := true
-	_ = vt.mouse_encoder_set(s.mouse_enc, vt.MOUSE_ENCODER_OPT_TRACK_LAST_CELL, &track)
-	s.utf = collections.array_make(u8, 64, context.allocator)
+	_       = vt.render_state_row_cells_new(nil, &s.cells)
+	_       = vt.key_encoder_new(nil, &s.key_enc)
+	_       = vt.key_event_new(nil, &s.key_ev)
+	_       = vt.mouse_encoder_new(nil, &s.mouse_enc)
+	_       = vt.mouse_event_new(nil, &s.mouse_ev)
+	_       = vt.formatter_terminal_new(nil, &s.formatter, s.term)
+	unwrap := true // (a line the grid wrapped is copied as the program wrote it)
+	_       = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap)
+	over   := vt.Render_State_Overscan {above = 1}
+	_       = vt.render_state_set(s.state, vt.RENDER_STATE_OPT_OVERSCAN, &over)
+	track  := true
+	_       = vt.mouse_encoder_set(s.mouse_enc, vt.MOUSE_ENCODER_OPT_TRACK_LAST_CELL, &track)
+	s.utf   = collections.array_make(u8, 64, context.allocator)
 	// (the render hold is the screen's own; the owner's effects come with screen_effects)
-	s.owner = {screen = s}
+	s.owner   = {screen = s}
 	s.effects = owner_wrap(&s.owner)
 	vt.effects_install(s.term, &s.effects)
 	return true
@@ -94,7 +94,7 @@ screen_effects :: proc(s: ^Screen, e: vt.Effects) {
 	sync.mutex_lock(&s.lock)
 	defer sync.mutex_unlock(&s.lock)
 	s.owner.inner = e
-	s.effects = owner_wrap(&s.owner)
+	s.effects     = owner_wrap(&s.owner)
 	vt.effects_install(s.term, &s.effects)
 }
 
@@ -118,6 +118,7 @@ screen_destroy :: proc(s: ^Screen) {
 // What the program wrote, into the terminal: on the writing thread, in slices, the lock taken for each.
 screen_feed :: proc(s: ^Screen, data: []u8) {
 	rest := data
+
 	for len(rest) > 0 {
 		n := min(len(rest), FEED_SLICE)
 		sync.mutex_lock(&s.lock)
@@ -125,8 +126,11 @@ screen_feed :: proc(s: ^Screen, data: []u8) {
 		sync.mutex_unlock(&s.lock)
 		rest = rest[n:]
 	}
+
 	lines: u64
+
 	for b in data { if b == '\n' { lines += 1 } }
+
 	if lines > 0 { _ = s.line_feeds.add(lines, .Relaxed) }
 	_ = s.fed.add(u64(len(data)), .Relaxed)
 	s.changed.store(true, .Release)
@@ -157,25 +161,27 @@ screen_load :: proc(s: ^Screen, data: []u8, native: bool, cols, rows: int) -> bo
 	// (the old terminal's options kept: its scrollback, its colours set by the theme)
 	lines: uint
 	if vt.terminal_get(s.term, vt.TERMINAL_DATA_SCROLLBACK_MAX_LINES, &lines) == vt.SUCCESS { _ = vt.terminal_set(fresh, vt.TERMINAL_OPT_SCROLLBACK_MAX_LINES, &lines) }
-	pairs := [3][2]i32{
+	pairs := [3][2]i32 {
 		{vt.TERMINAL_DATA_COLOR_BACKGROUND_DEFAULT, vt.TERMINAL_OPT_COLOR_BACKGROUND},
 		{vt.TERMINAL_DATA_COLOR_FOREGROUND_DEFAULT, vt.TERMINAL_OPT_COLOR_FOREGROUND},
 		{vt.TERMINAL_DATA_COLOR_CURSOR_DEFAULT, vt.TERMINAL_OPT_COLOR_CURSOR},
 	}
+
 	for pair in pairs {
 		c: vt.Color_Rgb
 		if vt.terminal_get(s.term, vt.Terminal_Data(pair[0]), &c) == vt.SUCCESS { _ = vt.terminal_set(fresh, vt.Terminal_Option(pair[1]), &c) }
 	}
+
 	pal: [256]vt.Color_Rgb
 	if vt.terminal_get(s.term, vt.TERMINAL_DATA_COLOR_PALETTE_DEFAULT, &pal) == vt.SUCCESS { _ = vt.terminal_set(fresh, vt.TERMINAL_OPT_COLOR_PALETTE, &pal) }
 	vt.tracked_grid_ref_free(s.anchor)
 	s.anchor = nil
 	vt.formatter_free(s.formatter)
 	vt.terminal_free(s.term)
-	s.term = fresh
-	_ = vt.formatter_terminal_new(nil, &s.formatter, s.term)
+	s.term  = fresh
+	_       = vt.formatter_terminal_new(nil, &s.formatter, s.term)
 	unwrap := true
-	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap)
+	_       = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap)
 	vt.effects_install(s.term, &s.effects)
 	s.cols, s.rows = cols, rows
 	s.changed.store(true, .Release)
@@ -201,7 +207,9 @@ screen_colors :: proc(s: ^Screen, background, foreground, cursor: u32, palette: 
 	_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_COLOR_CURSOR, &cur)
 	if palette != nil {
 		p: [256]vt.Color_Rgb
+
 		for x, i in palette { p[i] = vt.rgb_of(x) }
+
 		_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_COLOR_PALETTE, &p)
 	}
 	s.changed.store(true, .Release)
@@ -209,7 +217,7 @@ screen_colors :: proc(s: ^Screen, background, foreground, cursor: u32, palette: 
 
 // The rows shown moved to the previous (`by` < 0) or next prompt the shell marked (OSC 133).
 screen_prompt_jump :: proc(s: ^Screen, by: int) {
-	how := vt.Terminal_Scroll_Viewport{tag = vt.TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT}
+	how := vt.Terminal_Scroll_Viewport {tag = vt.TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT}
 	how.value.delta_prompt = by
 	sync.mutex_lock(&s.lock)
 	_ = vt.terminal_scroll_viewport(s.term, how)
@@ -219,7 +227,7 @@ screen_prompt_jump :: proc(s: ^Screen, by: int) {
 
 // Moves the viewport to absolute scrollback row `row` (0 = top of scrollback).
 screen_scroll_to_row :: proc(s: ^Screen, row: int) {
-	how := vt.Terminal_Scroll_Viewport{tag = vt.TERMINAL_SCROLL_VIEWPORT_ROW}
+	how := vt.Terminal_Scroll_Viewport {tag = vt.TERMINAL_SCROLL_VIEWPORT_ROW}
 	how.value.row = uint(max(row, 0))
 	sync.mutex_lock(&s.lock)
 	_ = vt.terminal_scroll_viewport(s.term, how)
@@ -229,7 +237,7 @@ screen_scroll_to_row :: proc(s: ^Screen, row: int) {
 
 // Moves the viewport to the top of the scrollback.
 screen_scroll_top :: proc(s: ^Screen) {
-	how := vt.Terminal_Scroll_Viewport{tag = vt.TERMINAL_SCROLL_VIEWPORT_TOP}
+	how := vt.Terminal_Scroll_Viewport {tag = vt.TERMINAL_SCROLL_VIEWPORT_TOP}
 	sync.mutex_lock(&s.lock)
 	_ = vt.terminal_scroll_viewport(s.term, how)
 	sync.mutex_unlock(&s.lock)
@@ -242,12 +250,12 @@ screen_lines_raw :: proc(s: ^Screen, allocator: Allocator = context.allocator) -
 	sync.mutex_lock(&s.lock)
 	defer sync.mutex_unlock(&s.lock)
 	unwrap_off := false
-	trim_off := false
-	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap_off)
-	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_TRIM, &trim_off)
+	trim_off   := false
+	_   = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap_off)
+	_   = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_TRIM, &trim_off)
 	raw = format_text(s, allocator)
 	unwrap_on := true
-	trim_on := true
+	trim_on   := true
 	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap_on)
 	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_TRIM, &trim_on)
 	if len(raw) == 0 { return raw, nil }
@@ -266,9 +274,10 @@ screen_last_output_text :: proc(s: ^Screen, allocator: Allocator = context.alloc
 	last_prompt := -1
 	prev_prompt := -1
 	sync.mutex_lock(&s.lock)
+
 	for y := len(lines) - 1; y >= 0; y -= 1 {
 		ref: vt.Grid_Ref
-		if vt.terminal_grid_ref(s.term, point_of(vt.POINT_TAG_SCREEN, {0, y}), &ref) != vt.SUCCESS { continue }
+		if vt.terminal_grid_ref(s.term, point_of(vt.POINT_TAG_SCREEN, { 0, y }), &ref) != vt.SUCCESS { continue }
 		row: vt.Row
 		if vt.grid_ref_row(&ref, &row) != vt.SUCCESS { continue }
 		prompt: u8
@@ -282,18 +291,20 @@ screen_last_output_text :: proc(s: ^Screen, allocator: Allocator = context.alloc
 			}
 		}
 	}
+
 	sync.mutex_unlock(&s.lock)
 
 	start := 0
-	end := len(lines)
+	end   := len(lines)
 	if prev_prompt >= 0 && last_prompt > prev_prompt {
 		start = prev_prompt + 1
-		end = last_prompt
+		end   = last_prompt
 		// Skip wrapped prompt continuation lines right after `prev_prompt`.
 		sync.mutex_lock(&s.lock)
+
 		for start < end {
 			ref: vt.Grid_Ref
-			if vt.terminal_grid_ref(s.term, point_of(vt.POINT_TAG_SCREEN, {0, start}), &ref) != vt.SUCCESS { break }
+			if vt.terminal_grid_ref(s.term, point_of(vt.POINT_TAG_SCREEN, { 0, start }), &ref) != vt.SUCCESS { break }
 			row: vt.Row
 			if vt.grid_ref_row(&ref, &row) != vt.SUCCESS { break }
 			prompt: u8
@@ -301,21 +312,26 @@ screen_last_output_text :: proc(s: ^Screen, allocator: Allocator = context.alloc
 			if prompt != u8(vt.ROW_SEMANTIC_PROMPT_CONTINUATION) { break }
 			start += 1
 		}
+
 		sync.mutex_unlock(&s.lock)
 	} else {
 		// Trim trailing empty rows and skip the bottom prompt line when no OSC 133 marks are present.
 		for end > 0 && strings.trim_space(lines[end - 1]) == "" { end -= 1 }
+
 		if end > 1 { end -= 1 }
 		start = max(0, end - s.rows)
 	}
 
 	for end > start && strings.trim_space(lines[end - 1]) == "" { end -= 1 }
+
 	if start >= end { return "" }
 	b := strings.builder_make(256, allocator)
-	for i in start ..< end {
+
+	for i in start..<end {
 		if i > start { _ = strings.builder_write_byte(&b, '\n') }
 		_, _ = strings.builder_write_string(&b, strings.trim_right_space(lines[i]))
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -350,7 +366,7 @@ Owner_Effects :: struct { screen: ^Screen, inner: vt.Effects }
 // (the library has one userdata per terminal: the owner's procedures are called through this, with their own user)
 @(private)
 owner_wrap :: proc(o: ^Owner_Effects) -> vt.Effects {
-	e := o.inner
+	e     := o.inner
 	e.user = o
 	e.xtversion = o.inner.xtversion
 	in_ :: proc(user: rawptr) -> ^vt.Effects { return &(^Owner_Effects)(user).inner }
@@ -398,25 +414,25 @@ vt_picture :: proc(data: rawptr) -> (p: Picture, ok: bool) {
 	if r != vt.SUCCESS { return }
 	s.colors = vt.sized(vt.Render_State_Colors)
 	if vt.render_state_get(s.state, vt.RENDER_STATE_DATA_COLORS, &s.colors) != vt.SUCCESS { return }
-	dirty := vt.Render_State_Dirty(vt.RENDER_STATE_DIRTY_FULL)
-	_ = vt.render_state_get(s.state, vt.RENDER_STATE_DATA_DIRTY, &dirty)
-	p.dirty = dirty == vt.RENDER_STATE_DIRTY_FULL ? .All : dirty == vt.RENDER_STATE_DIRTY_FALSE ? .None : .Rows
+	dirty  := vt.Render_State_Dirty(vt.RENDER_STATE_DIRTY_FULL)
+	_       = vt.render_state_get(s.state, vt.RENDER_STATE_DATA_DIRTY, &dirty)
+	p.dirty = dirty == vt.RENDER_STATE_DIRTY_FULL ? .All: dirty == vt.RENDER_STATE_DIRTY_FALSE ? .None: .Rows
 	p.foreground, p.background = color_of(s.colors.foreground), color_of(s.colors.background)
 	c := vt.sized(vt.Render_State_Cursor)
-	_ = vt.render_state_get(s.state, vt.RENDER_STATE_DATA_CURSOR, &c)
+	_  = vt.render_state_get(s.state, vt.RENDER_STATE_DATA_CURSOR, &c)
 	p.cursor = {
 		shown = c.visible && c.viewport_has_value, x = int(c.viewport_x), y = int(c.viewport_y),
 		blinking = c.blinking, wide = c.wide_tail,
-		color = color_of(s.colors.cursor_has_value ? s.colors.cursor : s.colors.foreground),
+		color = color_of(s.colors.cursor_has_value ?s.colors.cursor: s.colors.foreground),
 	}
 	switch c.visual_style {
-	case vt.CURSOR_STYLE_BAR:          p.cursor.shape = .Bar
-	case vt.CURSOR_STYLE_UNDERLINE:    p.cursor.shape = .Underline
+	case vt.CURSOR_STYLE_BAR: p.cursor.shape = .Bar
+	case vt.CURSOR_STYLE_UNDERLINE: p.cursor.shape = .Underline
 	case vt.CURSOR_STYLE_BLOCK_HOLLOW: p.cursor.shape = .Hollow
-	case:                              p.cursor.shape = .Block
+	case: p.cursor.shape = .Block
 	}
 	over: vt.Render_State_Overscan
-	_ = vt.render_state_get(s.state, vt.RENDER_STATE_DATA_OVERSCAN, &over)
+	_       = vt.render_state_get(s.state, vt.RENDER_STATE_DATA_OVERSCAN, &over)
 	p.above = int(over.above)
 	return p, true
 }
@@ -427,38 +443,40 @@ vt_rows :: proc(data: rawptr, sink: ^Sink) {
 	if vt.render_state_get(s.state, vt.RENDER_STATE_DATA_ROW_ITERATOR, &s.rows_it) != vt.SUCCESS { return }
 	defer vt.render_state_clean(s.state)
 	row_index := 0
+
 	for vt.render_state_row_iterator_next(s.rows_it) {
 		defer row_index += 1
 		changed := true
-		_ = vt.render_state_row_get(s.rows_it, vt.RENDER_STATE_ROW_DATA_DIRTY, &changed)
+		_        = vt.render_state_row_get(s.rows_it, vt.RENDER_STATE_ROW_DATA_DIRTY, &changed)
 		if !sink_row(sink, changed) { continue }
 		if vt.render_state_row_get(s.rows_it, vt.RENDER_STATE_ROW_DATA_CELLS, &s.cells) != vt.SUCCESS { continue }
-		picked := vt.sized(vt.Render_State_Row_Selection)
-		has_picked := vt.render_state_row_get(s.rows_it, vt.RENDER_STATE_ROW_DATA_SELECTION, &picked) == vt.SUCCESS
-		x: u16 = 0
+		picked        := vt.sized(vt.Render_State_Row_Selection)
+		has_picked    := vt.render_state_row_get(s.rows_it, vt.RENDER_STATE_ROW_DATA_SELECTION, &picked) == vt.SUCCESS
+		x: u16         = 0
 		link_from: u16 = 0
-		in_link := false
+		in_link       := false
+
 		for vt.render_state_row_cells_next(s.cells) {
 			defer x += 1
-			cell := Cell{fg = color_of(s.colors.foreground)}
+			cell := Cell {fg = color_of(s.colors.foreground)}
 			raw: vt.Cell
-			_ = vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_RAW, &raw)
-			wide := vt.Cell_Wide(vt.CELL_WIDE_NARROW)
-			_ = vt.cell_get(raw, vt.CELL_DATA_WIDE, &wide)
+			_         = vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_RAW, &raw)
+			wide     := vt.Cell_Wide(vt.CELL_WIDE_NARROW)
+			_         = vt.cell_get(raw, vt.CELL_DATA_WIDE, &wide)
 			cell.wide = wide == vt.CELL_WIDE_WIDE
-			styled := false
-			_ = vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING, &styled)
+			styled   := false
+			_         = vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING, &styled)
 			if styled {
 				st: vt.Style
-				_ = vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_STYLE, &st)
+				_  = vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_STYLE, &st)
 				f := st.flags
-				if f & vt.STYLE_FLAG_BOLD != 0 { cell.flags += {.Bold} }
-				if f & vt.STYLE_FLAG_ITALIC != 0 { cell.flags += {.Italic} }
-				if f & vt.STYLE_FLAG_FAINT != 0 { cell.flags += {.Faint} }
-				if f & vt.STYLE_FLAG_INVERSE != 0 { cell.flags += {.Inverse} }
-				if f & vt.STYLE_FLAG_INVISIBLE != 0 { cell.flags += {.Invisible} }
-				if f & vt.STYLE_FLAG_STRIKETHROUGH != 0 { cell.flags += {.Strike} }
-				if f & vt.STYLE_FLAG_OVERLINE != 0 { cell.flags += {.Overline} }
+				if f & vt.STYLE_FLAG_BOLD != 0 { cell.flags += { .Bold } }
+				if f & vt.STYLE_FLAG_ITALIC != 0 { cell.flags += { .Italic } }
+				if f & vt.STYLE_FLAG_FAINT != 0 { cell.flags += { .Faint } }
+				if f & vt.STYLE_FLAG_INVERSE != 0 { cell.flags += { .Inverse } }
+				if f & vt.STYLE_FLAG_INVISIBLE != 0 { cell.flags += { .Invisible } }
+				if f & vt.STYLE_FLAG_STRIKETHROUGH != 0 { cell.flags += { .Strike } }
+				if f & vt.STYLE_FLAG_OVERLINE != 0 { cell.flags += { .Overline } }
 				u := (f & vt.STYLE_UNDERLINE_MASK) >> vt.STYLE_UNDERLINE_SHIFT
 				if u >= 1 && u <= 5 { cell.underline = Underline(u) }
 				switch st.underline_color.tag {
@@ -472,10 +490,10 @@ vt_rows :: proc(data: rawptr, sink: ^Sink) {
 			}
 			bg: vt.Color_Rgb
 			if vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg) == vt.SUCCESS { cell.bg, cell.has_bg = color_of(bg), true }
-			if has_picked && x >= picked.start_x && x <= picked.end_x { cell.flags += {.Selected} }
+			if has_picked && x >= picked.start_x && x <= picked.end_x { cell.flags += { .Selected } }
 			// the hyperlink: cells side by side in one link share an id (the row and its first column)
 			linked := false
-			_ = vt.cell_get(raw, vt.CELL_DATA_HAS_HYPERLINK, &linked)
+			_       = vt.cell_get(raw, vt.CELL_DATA_HAS_HYPERLINK, &linked)
 			if linked {
 				if !in_link { link_from, in_link = x, true }
 				cell.link = u32(row_index + 1) << 16 | u32(link_from + 1)
@@ -483,14 +501,14 @@ vt_rows :: proc(data: rawptr, sink: ^Sink) {
 				in_link = false
 			}
 			has_text := false
-			_ = vt.cell_get(raw, vt.CELL_DATA_HAS_TEXT, &has_text)
+			_         = vt.cell_get(raw, vt.CELL_DATA_HAS_TEXT, &has_text)
 			if has_text {
-				buf := vt.Buffer{ptr = s.utf.data, cap = uint(s.utf.capacity)}
-				r := vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &buf)
+				buf := vt.Buffer {ptr = s.utf.data, cap = uint(s.utf.capacity)}
+				r   := vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &buf)
 				if r == vt.OUT_OF_SPACE {
-					_ = collections.reserve(&s.utf, int(buf.len))
-					buf = vt.Buffer{ptr = s.utf.data, cap = uint(s.utf.capacity)}
-					r = vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &buf)
+					_   = collections.reserve(&s.utf, int(buf.len))
+					buf = vt.Buffer {ptr = s.utf.data, cap = uint(s.utf.capacity)}
+					r   = vt.render_state_row_cells_get(s.cells, vt.RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &buf)
 				}
 				if r == vt.SUCCESS { cell.text = string(buf.ptr[:buf.len]) }
 			}
@@ -512,9 +530,9 @@ vt_scrollbar :: proc(data: rawptr) -> (bar: Scrollbar, ok: bool) {
 
 @(private)
 vt_scroll :: proc(data: rawptr, delta: int, bottom: bool) {
-	s := (^Screen)(data)
-	how := vt.Terminal_Scroll_Viewport{tag = vt.TERMINAL_SCROLL_VIEWPORT_BOTTOM}
-	if !bottom { how = {tag = vt.TERMINAL_SCROLL_VIEWPORT_DELTA}; how.value.delta = delta }
+	s   := (^Screen)(data)
+	how := vt.Terminal_Scroll_Viewport {tag = vt.TERMINAL_SCROLL_VIEWPORT_BOTTOM}
+	if !bottom { how = { tag = vt.TERMINAL_SCROLL_VIEWPORT_DELTA }; how.value.delta = delta }
 	sync.mutex_lock(&s.lock)
 	_ = vt.terminal_scroll_viewport(s.term, how)
 	sync.mutex_unlock(&s.lock)
@@ -537,46 +555,46 @@ vt_modes :: proc(data: rawptr) -> Modes {
 	m: Modes
 	sync.mutex_lock(&s.lock)
 	defer sync.mutex_unlock(&s.lock)
-	if vt.mode_is(s.term, vt.MODE_BRACKETED_PASTE) { m += {.Bracketed_Paste} }
-	if vt.mode_is(s.term, vt.MODE_CURSOR_KEYS) { m += {.App_Cursor} }
-	if vt.mode_is(s.term, vt.MODE_FOCUS_EVENT) { m += {.Focus_Events} }
+	if vt.mode_is(s.term, vt.MODE_BRACKETED_PASTE) { m += { .Bracketed_Paste } }
+	if vt.mode_is(s.term, vt.MODE_CURSOR_KEYS) { m += { .App_Cursor } }
+	if vt.mode_is(s.term, vt.MODE_FOCUS_EVENT) { m += { .Focus_Events } }
 	on: bool
-	if vt.terminal_get(s.term, vt.TERMINAL_DATA_MOUSE_TRACKING, &on) == vt.SUCCESS && on { m += {.Mouse_Tracking} }
+	if vt.terminal_get(s.term, vt.TERMINAL_DATA_MOUSE_TRACKING, &on) == vt.SUCCESS && on { m += { .Mouse_Tracking } }
 	return m
 }
 
 // The encoder's key of one of ours (0: none), and the character it types without Shift.
 key_of :: proc(k: platform.Key) -> (key: vt.Key, unshifted: u32) {
 	#partial switch k {
-	case .A ..= .Z:       return vt.Key(vt.KEY_A + int(k) - int(platform.Key.A)), 'a' + u32(k) - u32(platform.Key.A)
-	case .N0 ..= .N9:     return vt.Key(vt.KEY_DIGIT_0 + int(k) - int(platform.Key.N0)), '0' + u32(k) - u32(platform.Key.N0)
-	case .F1 ..= .F12:    return vt.Key(vt.KEY_F1 + int(k) - int(platform.Key.F1)), 0
-	case .Space:          return vt.KEY_SPACE, ' '
-	case .Comma:          return vt.KEY_COMMA, ','
-	case .Period:         return vt.KEY_PERIOD, '.'
-	case .Slash:          return vt.KEY_SLASH, '/'
-	case .Minus:          return vt.KEY_MINUS, '-'
-	case .Equal:          return vt.KEY_EQUAL, '='
-	case .Num_Add:        return vt.KEY_NUMPAD_ADD, '+'
-	case .Num_Subtract:   return vt.KEY_NUMPAD_SUBTRACT, '-'
-	case .Escape:         return vt.KEY_ESCAPE, 0
-	case .Return:         return vt.KEY_ENTER, 0
-	case .Tab:            return vt.KEY_TAB, 0
-	case .Backspace:      return vt.KEY_BACKSPACE, 0
-	case .Delete:         return vt.KEY_DELETE, 0
-	case .Insert:         return vt.KEY_INSERT, 0
-	case .Left:           return vt.KEY_ARROW_LEFT, 0
-	case .Right:          return vt.KEY_ARROW_RIGHT, 0
-	case .Up:             return vt.KEY_ARROW_UP, 0
-	case .Down:           return vt.KEY_ARROW_DOWN, 0
-	case .Home:           return vt.KEY_HOME, 0
-	case .End:            return vt.KEY_END, 0
-	case .Page_Up:        return vt.KEY_PAGE_UP, 0
-	case .Page_Down:      return vt.KEY_PAGE_DOWN, 0
-	case .Menu:           return vt.KEY_CONTEXT_MENU, 0
-	case .Shift:          return vt.KEY_SHIFT_LEFT, 0
-	case .Ctrl:           return vt.KEY_CONTROL_LEFT, 0
-	case .Alt:            return vt.KEY_ALT_LEFT, 0
+	case .A..=.Z: return vt.Key(vt.KEY_A + int(k) - int(platform.Key.A)), 'a' + u32(k) - u32(platform.Key.A)
+	case .N0..=.N9: return vt.Key(vt.KEY_DIGIT_0 + int(k) - int(platform.Key.N0)), '0' + u32(k) - u32(platform.Key.N0)
+	case .F1..=.F12: return vt.Key(vt.KEY_F1 + int(k) - int(platform.Key.F1)), 0
+	case .Space: return vt.KEY_SPACE, ' '
+	case .Comma: return vt.KEY_COMMA, ','
+	case .Period: return vt.KEY_PERIOD, '.'
+	case .Slash: return vt.KEY_SLASH, '/'
+	case .Minus: return vt.KEY_MINUS, '-'
+	case .Equal: return vt.KEY_EQUAL, '='
+	case .Num_Add: return vt.KEY_NUMPAD_ADD, '+'
+	case .Num_Subtract: return vt.KEY_NUMPAD_SUBTRACT, '-'
+	case .Escape: return vt.KEY_ESCAPE, 0
+	case .Return: return vt.KEY_ENTER, 0
+	case .Tab: return vt.KEY_TAB, 0
+	case .Backspace: return vt.KEY_BACKSPACE, 0
+	case .Delete: return vt.KEY_DELETE, 0
+	case .Insert: return vt.KEY_INSERT, 0
+	case .Left: return vt.KEY_ARROW_LEFT, 0
+	case .Right: return vt.KEY_ARROW_RIGHT, 0
+	case .Up: return vt.KEY_ARROW_UP, 0
+	case .Down: return vt.KEY_ARROW_DOWN, 0
+	case .Home: return vt.KEY_HOME, 0
+	case .End: return vt.KEY_END, 0
+	case .Page_Up: return vt.KEY_PAGE_UP, 0
+	case .Page_Down: return vt.KEY_PAGE_DOWN, 0
+	case .Menu: return vt.KEY_CONTEXT_MENU, 0
+	case .Shift: return vt.KEY_SHIFT_LEFT, 0
+	case .Ctrl: return vt.KEY_CONTROL_LEFT, 0
+	case .Alt: return vt.KEY_ALT_LEFT, 0
 	}
 	return 0, 0
 }
@@ -616,7 +634,7 @@ vt_encode_key :: proc(data: rawptr, k: Key_Input, buf: []u8) -> int {
 	vt.key_event_set_action(s.key_ev, action)
 	vt.key_event_set_mods(s.key_ev, mods_of(k.mods))
 	// (Shift made the text: it is consumed by it, as a layout says)
-	consumed: vt.Mods = k.text != "" && .Shift in k.mods ? vt.MODS_SHIFT : 0
+	consumed: vt.Mods = k.text != "" && .Shift in k.mods ?vt.MODS_SHIFT: 0
 	vt.key_event_set_consumed_mods(s.key_ev, consumed)
 	vt.key_event_set_unshifted_codepoint(s.key_ev, unshifted)
 	vt.key_event_set_utf8(s.key_ev, vt.string_of(k.text))
@@ -629,7 +647,7 @@ vt_encode_key :: proc(data: rawptr, k: Key_Input, buf: []u8) -> int {
 vt_encode_focus :: proc(data: rawptr, focused: bool, buf: []u8) -> int {
 	_ = data
 	n: uint
-	ev := vt.Focus_Event(focused ? vt.FOCUS_GAINED : vt.FOCUS_LOST)
+	ev := vt.Focus_Event(focused ?vt.FOCUS_GAINED: vt.FOCUS_LOST)
 	if vt.focus_encode(ev, raw_data(buf), uint(len(buf)), &n) != vt.SUCCESS { return 0 }
 	return int(n)
 }
@@ -642,26 +660,26 @@ vt_encode_mouse :: proc(data: rawptr, m: Mouse_Input, buf: []u8) -> int {
 	sync.mutex_unlock(&s.lock)
 	size := vt.sized(vt.Mouse_Encoder_Size)
 	size.screen_width, size.screen_height = u32(m.size.x), u32(m.size.y)
-	size.cell_width, size.cell_height = u32(m.cell.x), u32(m.cell.y)
+	size.cell_width, size.cell_height     = u32(m.cell.x), u32(m.cell.y)
 	// (the grid is centered in its box: its margins are not alike)
 	size.padding_left, size.padding_top, size.padding_right, size.padding_bottom = u32(m.pad_lo.x), u32(m.pad_lo.y), u32(m.pad_hi.x), u32(m.pad_hi.y)
-	_ = vt.mouse_encoder_set(s.mouse_enc, vt.MOUSE_ENCODER_OPT_SIZE, &size)
+	_     = vt.mouse_encoder_set(s.mouse_enc, vt.MOUSE_ENCODER_OPT_SIZE, &size)
 	held := m.held
-	_ = vt.mouse_encoder_set(s.mouse_enc, vt.MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED, &held)
+	_     = vt.mouse_encoder_set(s.mouse_enc, vt.MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED, &held)
 	action: vt.Mouse_Action
 	switch m.action {
-	case .Press:   action = vt.MOUSE_ACTION_PRESS
+	case .Press: action = vt.MOUSE_ACTION_PRESS
 	case .Release: action = vt.MOUSE_ACTION_RELEASE
-	case .Motion:  action = vt.MOUSE_ACTION_MOTION
+	case .Motion: action = vt.MOUSE_ACTION_MOTION
 	}
 	vt.mouse_event_set_action(s.mouse_ev, action)
 	button: vt.Mouse_Button
 	switch m.button {
 	case .None:
-	case .Left:       button = vt.MOUSE_BUTTON_LEFT
-	case .Right:      button = vt.MOUSE_BUTTON_RIGHT
-	case .Middle:     button = vt.MOUSE_BUTTON_MIDDLE
-	case .Wheel_Up:   button = vt.MOUSE_BUTTON_FOUR
+	case .Left: button = vt.MOUSE_BUTTON_LEFT
+	case .Right: button = vt.MOUSE_BUTTON_RIGHT
+	case .Middle: button = vt.MOUSE_BUTTON_MIDDLE
+	case .Wheel_Up: button = vt.MOUSE_BUTTON_FOUR
 	case .Wheel_Down: button = vt.MOUSE_BUTTON_FIVE
 	}
 	if button != 0 { vt.mouse_event_set_button(s.mouse_ev, button) } else { vt.mouse_event_clear_button(s.mouse_ev) }
@@ -674,7 +692,7 @@ vt_encode_mouse :: proc(data: rawptr, m: Mouse_Input, buf: []u8) -> int {
 
 @(private)
 point_of :: proc(tag: vt.Point_Tag, cell: [2]int) -> vt.Point {
-	p := vt.Point{tag = tag}
+	p := vt.Point {tag = tag}
 	p.value.coordinate = {x = u16(max(cell.x, 0)), y = u32(max(cell.y, 0))}
 	return p
 }
@@ -693,8 +711,8 @@ vt_select :: proc(data: rawptr, op: Select_Op, cell: [2]int) -> bool {
 	case .Begin:
 		vt.tracked_grid_ref_free(s.anchor)
 		s.anchor = nil
-		_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, nil)
-		_ = vt.terminal_grid_ref_track(s.term, point_of(vt.POINT_TAG_VIEWPORT, cell), &s.anchor)
+		_        = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, nil)
+		_        = vt.terminal_grid_ref_track(s.term, point_of(vt.POINT_TAG_VIEWPORT, cell), &s.anchor)
 	case .Extend:
 		if s.anchor == nil { return false }
 		if vt.tracked_grid_ref_snapshot(s.anchor, &sel.start) != vt.SUCCESS { return false }
@@ -706,7 +724,7 @@ vt_select :: proc(data: rawptr, op: Select_Op, cell: [2]int) -> bool {
 	case .Drop:
 		vt.tracked_grid_ref_free(s.anchor)
 		s.anchor = nil
-		_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, nil)
+		_        = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, nil)
 	case .All:
 		if vt.terminal_select_all(s.term, &sel) != vt.SUCCESS { return false }
 		_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, &sel)
@@ -715,13 +733,13 @@ vt_select :: proc(data: rawptr, op: Select_Op, cell: [2]int) -> bool {
 		if vt.terminal_grid_ref(s.term, point_of(vt.POINT_TAG_VIEWPORT, cell), &ref) != vt.SUCCESS { return false }
 		r: vt.Result
 		if op == .Word {
-			o := vt.sized(vt.Terminal_Select_Word_Options)
+			o    := vt.sized(vt.Terminal_Select_Word_Options)
 			o.ref = ref
-			r = vt.terminal_select_word(s.term, &o, &sel)
+			r     = vt.terminal_select_word(s.term, &o, &sel)
 		} else {
-			o := vt.sized(vt.Terminal_Select_Line_Options)
+			o    := vt.sized(vt.Terminal_Select_Line_Options)
 			o.ref = ref
-			r = vt.terminal_select_line(s.term, &o, &sel)
+			r     = vt.terminal_select_line(s.term, &o, &sel)
 		}
 		if r != vt.SUCCESS { return false }
 		_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, &sel)
@@ -775,8 +793,9 @@ vt_images :: proc(data: rawptr, v: ^View, places: ^collections.Array(Image_Place
 	collections.clear(places)
 	if vt.render_state_get(s.state, vt.RENDER_STATE_DATA_IMAGE_ITERATOR, &s.images_it) != vt.SUCCESS { return }
 	// (the terminal's cell, in which the library measures; the view's own, in which it draws)
-	sx := s.cell.x > 0 ? v.metrics.cell_w / f32(s.cell.x) : 1
-	sy := s.cell.y > 0 ? v.metrics.cell_h / f32(s.cell.y) : 1
+	sx := s.cell.x > 0 ?v.metrics.cell_w / f32(s.cell.x): 1
+	sy := s.cell.y > 0 ?v.metrics.cell_h / f32(s.cell.y): 1
+
 	for vt.render_state_image_iterator_next(s.images_it) {
 		protocol: vt.Image_Protocol
 		id: u32
@@ -802,13 +821,13 @@ vt_images :: proc(data: rawptr, v: ^View, places: ^collections.Array(Image_Place
 		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_SOURCE_WIDTH, &srcw)
 		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_SOURCE_HEIGHT, &srch)
 		key := u64(id) << 32 | (generation & 0xffff_ffff)
-		x := f32(col) * v.metrics.cell_w + f32(ox) * sx
-		y := f32(row) * v.metrics.cell_h + f32(oy) * sy
-		_ = collections.append(places, Image_Place{
-			key = key, layer = Image_Layer(clamp(int(layer), 0, 2)), z = z,
-			dst = {{x, y}, {x + f32(w) * sx, y + f32(h) * sy}},
-			src = {{f32(srcx), f32(srcy)}, {f32(srcx + srcw), f32(srcy + srch)}},
-		})
+		x   := f32(col) * v.metrics.cell_w + f32(ox) * sx
+		y   := f32(row) * v.metrics.cell_h + f32(oy) * sy
+		_ = collections.append(places, Image_Place {
+				key = key, layer = Image_Layer(clamp(int(layer), 0, 2)), z = z,
+				dst = {{x, y}, {x + f32(w) * sx, y + f32(h) * sy}},
+				src = {{f32(srcx), f32(srcy)}, {f32(srcx + srcw), f32(srcy + srch)}},
+			})
 		if has_image(v, key) { continue }
 		if p, ok := image_pixels(s, id, key, pixels.allocator); ok { _ = collections.append(pixels, p) }
 	}
@@ -830,18 +849,18 @@ image_pixels :: proc(s: ^Screen, id: u32, key: u64, allocator: Allocator) -> (p:
 	_ = vt.kitty_graphics_image_get(img, vt.KITTY_GRAPHICS_IMAGE_DATA_HEIGHT, &h)
 	_ = vt.kitty_graphics_image_get(img, vt.KITTY_GRAPHICS_IMAGE_DATA_FORMAT, &format)
 	if vt.kitty_graphics_image_get(img, vt.KITTY_GRAPHICS_IMAGE_DATA_PIXELS, &data) != vt.SUCCESS || w == 0 || h == 0 { return }
-	n := int(w * h)
-	src := data.ptr[:data.len]
+	n       := int(w * h)
+	src     := data.ptr[:data.len]
 	rgba, _ := memory.make_slice(u8, n * 4, allocator)
 	switch format {
 	case vt.KITTY_IMAGE_FORMAT_RGBA:
 		copy(rgba, src)
 	case vt.KITTY_IMAGE_FORMAT_RGB:
-		for i in 0 ..< min(n, len(src) / 3) { rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3] = src[i * 3], src[i * 3 + 1], src[i * 3 + 2], 255 }
+		for i in 0..<min(n, len(src) / 3) { rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3] = src[i * 3], src[i * 3 + 1], src[i * 3 + 2], 255 }
 	case vt.KITTY_IMAGE_FORMAT_GRAY:
-		for i in 0 ..< min(n, len(src)) { rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3] = src[i], src[i], src[i], 255 }
+		for i in 0..<min(n, len(src)) { rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3] = src[i], src[i], src[i], 255 }
 	case vt.KITTY_IMAGE_FORMAT_GRAY_ALPHA:
-		for i in 0 ..< min(n, len(src) / 2) { rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3] = src[i * 2], src[i * 2], src[i * 2], src[i * 2 + 1] }
+		for i in 0..<min(n, len(src) / 2) { rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3] = src[i * 2], src[i * 2], src[i * 2], src[i * 2 + 1] }
 	case:
 		memory.free(rgba, allocator)
 		return

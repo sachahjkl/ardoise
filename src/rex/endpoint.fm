@@ -12,7 +12,7 @@ time :: #import "std:temporal"
 strconv :: #import "std:text/strconv"
 http :: #import "trame:http"
 
-DEFAULT_REMOTE_REX_SOCK  :: "/run/rex/server.sock"
+DEFAULT_REMOTE_REX_SOCK :: "/run/rex/server.sock"
 REX_TAILSCALE_SERVE_PORT :: 7297
 
 // Parses `ssh://[user@]host[/remote/sock]`; defaults `remote_sock` to `/run/rex/server.sock`.
@@ -22,11 +22,11 @@ parse_ssh_endpoint :: proc(endpoint: string) -> (dest, remote_sock: string, ok: 
 	rest := e[len("ssh://"):]
 	if rest == "" { return }
 	if slash := strings.index_byte(rest, '/'); slash >= 0 {
-		dest = rest[:slash]
+		dest        = rest[:slash]
 		remote_sock = rest[slash:]
 		if remote_sock == "/" { remote_sock = DEFAULT_REMOTE_REX_SOCK }
 	} else {
-		dest = rest
+		dest        = rest
 		remote_sock = DEFAULT_REMOTE_REX_SOCK
 	}
 	if dest == "" { return }
@@ -37,9 +37,11 @@ parse_ssh_endpoint :: proc(endpoint: string) -> (dest, remote_sock: string, ok: 
 is_bare_host :: proc(endpoint: string) -> bool {
 	e := strings.trim_space(endpoint)
 	if e == "" { return false }
-	for prefix in ([]string{"unix://", "ssh://", "ws://", "wss://", "http://", "https://", "npipe:", "/", "\\"}) {
+
+	for prefix in ([]string { "unix://", "ssh://", "ws://", "wss://", "http://", "https://", "npipe:", "/", "\\" }) {
 		if strings.has_prefix(e, prefix) { return false }
 	}
+
 	if strings.index_any(e, "/?#") >= 0 { return false }
 	if has_port(e) { return false }
 	if strings.count(e, ":") > 1 { return false }
@@ -57,22 +59,22 @@ endpoint_url :: proc(endpoint, path: string, allocator: Allocator = context.temp
 	case strings.has_prefix(e, "ws://"), strings.has_prefix(e, "wss://"):
 		base = e
 	case strings.has_prefix(e, "http://"):
-		base, _ = strings.concatenate([]string{"ws://", e[len("http://"):]}, context.temp_allocator)
+		base, _ = strings.concatenate([]string {"ws://", e[len("http://"):]}, context.temp_allocator)
 	case strings.has_prefix(e, "https://"):
-		base, _ = strings.concatenate([]string{"wss://", e[len("https://"):]}, context.temp_allocator)
+		base, _ = strings.concatenate([]string {"wss://", e[len("https://"):]}, context.temp_allocator)
 	case has_port(e):
 		scheme := "ws://"
 		if colon := strings.last_index_byte(e, ':'); colon > 0 && strings.has_suffix(e[:colon], ".ts.net") {
 			scheme = "wss://"
 		}
-		base, _ = strings.concatenate([]string{scheme, e}, context.temp_allocator)
+		base, _ = strings.concatenate([]string {scheme, e}, context.temp_allocator)
 	case strings.count(e, ":") > 1 && !strings.has_prefix(e, "["):
 		// Bare IPv6 literal without brackets: wrap in brackets so URL parsing stays unambiguous.
 		base = fmt.temp("wss://[{}]", e)
 	case:
-		base, _ = strings.concatenate([]string{"wss://", e}, context.temp_allocator)
+		base, _ = strings.concatenate([]string {"wss://", e}, context.temp_allocator)
 	}
-	res, _ := strings.concatenate([]string{strings.trim_right(base, "/"), path}, allocator)
+	res, _ := strings.concatenate([]string {strings.trim_right(base, "/"), path}, allocator)
 	return res
 }
 
@@ -80,20 +82,20 @@ endpoint_url :: proc(endpoint, path: string, allocator: Allocator = context.temp
 parse_tcp_url :: proc(url: string) -> (host: string, port: u16, path: string, ok: bool) {
 	rest := strings.trim_space(url)
 	switch {
-	case strings.has_prefix(rest, "ws://"):   rest = rest[len("ws://"):]
+	case strings.has_prefix(rest, "ws://"): rest = rest[len("ws://"):]
 	case strings.has_prefix(rest, "http://"): rest = rest[len("http://"):]
 	case: return
 	}
-	slash := strings.index_any(rest, "/?#")
-	authority := slash < 0 ? rest : rest[:slash]
-	path = slash < 0 ? "/" : rest[slash:]
+	slash     := strings.index_any(rest, "/?#")
+	authority := slash < 0 ?rest: rest[:slash]
+	path       = slash < 0 ?"/": rest[slash:]
 	if path == "" || path[0] != '/' { path = "/" }
 	if authority == "" || strings.contains_rune(authority, '@') { return }
 	port = 80
 	if strings.has_prefix(authority, "[") {
 		close := strings.index_byte(authority, ']')
 		if close <= 1 { return }
-		host = authority[1:close]
+		host   = authority[1:close]
 		after := authority[close + 1:]
 		if after != "" {
 			if len(after) < 2 || after[0] != ':' { return }
@@ -123,7 +125,9 @@ has_port :: proc(e: string) -> bool {
 	i := strings.last_index_byte(e, ':')
 	if i < 0 || i == len(e) - 1 || strings.index_byte(e, '/') >= 0 { return false }
 	if strings.count(e, ":") > 1 && !strings.has_prefix(e, "[") { return false }
+
 	for c in e[i + 1:] { if c < '0' || c > '9' { return false } }
+
 	return true
 }
 
@@ -144,16 +148,16 @@ ws_connect_endpoint :: proc(endpoint, path, subprotocol: string, autostart: bool
 		if tr == nil { return nil, dwhy }
 		host_hdr: string
 		if strings.contains_rune(host, ':') {
-			host_hdr = port == 80 ? fmt.temp("[{}]", host) : fmt.temp("[{}]:{}", host, int(port))
+			host_hdr = port == 80 ?fmt.temp("[{}]", host): fmt.temp("[{}]:{}", host, int(port))
 		} else {
-			host_hdr = port == 80 ? host : fmt.temp("{}:{}", host, int(port))
+			host_hdr = port == 80 ?host: fmt.temp("{}:{}", host, int(port))
 		}
 		return ws_open(tr, host_hdr, req_path, subprotocol)
 	}
-	headers := [1]http.Header{{"Sec-WebSocket-Protocol", subprotocol}}
-	s, err := http.ws_connect(url, {headers = headers[:], connect_timeout = 3 * time.Second, timeout = 10 * time.Second, max_bytes = 32 << 20})
+	headers := [1]http.Header {{"Sec-WebSocket-Protocol", subprotocol}}
+	s, err  := http.ws_connect(url, {headers = headers[:], connect_timeout = 3 * time.Second, timeout = 10 * time.Second, max_bytes = 32 << 20})
 	if err != .None { return nil, fmt.temp("cannot reach {}: {}", url, http.error_text(err)) }
-	ws, _ = memory.new(WS, os.heap_allocator())
+	ws, _  = memory.new(WS, os.heap_allocator())
 	ws.net = s
 	return ws, ""
 }

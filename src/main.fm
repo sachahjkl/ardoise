@@ -14,16 +14,16 @@ process :: #import "trame:process"
 setup :: #import "trame:setup"
 
 APP_VERSION :: "0.16.3"
-APP_NAME    :: "ardoise"
-APP_TITLE   :: "Ardoise"
-APP_FOLDER  :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
+APP_NAME :: "ardoise"
+APP_TITLE :: "Ardoise"
+APP_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
 // libghostty-vt's commit, the one Trame's flake pins: a server of another one sends VT text, not snapshots
-VT_COMMIT   :: "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec"
+VT_COMMIT :: "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec"
 
 main :: proc() {
 	trace_mark(.Process)
 	args, _ := os.command_line_arguments(context.temp_allocator)
-	cli.exit(run(len(args) > 1 ? args[1:] : nil))
+	cli.exit(run(len(args) > 1 ?args[1:]: nil))
 }
 
 USAGE :: `ardoise: a native terminal client for Rex
@@ -53,24 +53,25 @@ run :: proc(given: []string) -> cli.Exit {
 		}
 	}
 	remote := ""
-	dir := ""
-	prefs := collections.array_make(string, 0, context.temp_allocator)
+	dir    := ""
+	prefs  := collections.array_make(string, 0, context.temp_allocator)
+
 	for i := 0; i < len(args); i += 1 {
 		a := args[i]
 		switch {
 		case a == "--trace-start":
 			trace_on = true
 		case a == "--working-directory" && i + 1 < len(args):
-			i += 1
+			i  += 1
 			dir = os.absolute_path(args[i], context.temp_allocator) or_else ""
 			if dir == "" || !os.is_dir(dir) { return .Usage }
 		case (a == "-S" || a == "--server") && i + 1 < len(args):
-			i += 1
+			i     += 1
 			remote = args[i]
 		case a == "--pref" && i + 1 < len(args):
 			i += 1
-			_ = collections.append(&prefs, "--pref")
-			_ = collections.append(&prefs, args[i])
+			_  = collections.append(&prefs, "--pref")
+			_  = collections.append(&prefs, args[i])
 		case strings.has_prefix(a, "--pref="):
 			_ = collections.append(&prefs, a)
 		case:
@@ -89,7 +90,7 @@ run :: proc(given: []string) -> cli.Exit {
 	if remote == "" {
 		path := dir
 		if path == "" { path, _ = os.working_directory(context.temp_allocator) }
-		message := instance.launch_encode({token = token, args = []string{setup_asked ? "--setup" : path}})
+		message       := instance.launch_encode({token = token, args = []string {setup_asked ?"--setup": path}})
 		outcome, owner = instance.acquire({name = app_instance_name()}, message)
 		if outcome == .Forwarded { return .Done }
 		if !setup_asked && dir == "" {
@@ -99,11 +100,11 @@ run :: proc(given: []string) -> cli.Exit {
 		}
 	}
 
-	conn := conn_start(remote != "" ? []string{remote} : nil, folder_requested = dir != "")
-	p := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
-	ctx := context
+	conn      := conn_start(remote != "" ? []string {remote}: nil, folder_requested = dir != "")
+	p         := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
+	ctx       := context
 	ctx.logger = p.logger
-	context = ctx
+	context    = ctx
 	defer host.program_end(&p)
 
 	app := app_open({conn = conn, pref_args = collections.to_slice(&prefs), last_crash = p.last_crash})
@@ -121,10 +122,12 @@ run :: proc(given: []string) -> cli.Exit {
 	if token != "" { platform.raise_window_token(app.main.win, token) }
 	prefs_page.install_offer(&app.install, &app.main.state, offer = SETUP_AT_START && !setup_asked)
 	if setup_asked { prefs_page.install_open(&app.install) }
+
 	for !app.quit && !platform.is_closed(app.main.win) {
-		host.hosts_wait([]^host.Host{&app.main})
+		host.hosts_wait([]^host.Host {&app.main})
 		app_step(app)
 	}
+
 	host.instance_serve_stop(&service)
 	app_close(app)
 	return .Done

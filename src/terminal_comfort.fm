@@ -22,7 +22,7 @@ pane_extras :: proc(app: ^App, pv: ^Pane_View, _: ^ui.Box) {
 	switch n {
 	case 0: v.bottom_text = i18n.tr("↓ Bottom")
 	case 1: v.bottom_text = i18n.tr("↓ 1 new line")
-	case:   v.bottom_text = fmt.temp(i18n.tr("↓ {} new lines"), n)
+	case: v.bottom_text = fmt.temp(i18n.tr("↓ {} new lines"), n)
 	}
 }
 
@@ -52,9 +52,9 @@ quick_input :: proc(app: ^App, pv: ^Pane_View, e: platform.Event) -> bool {
 	case .Text, .Key_Release: return true
 	case .Key_Press:
 		if e.key == .Escape { pv.view.quick.count = 0; host_settle(app); return true }
-		if e.key < .A || e.key > .Z || (e.mods != {} && e.mods != {.Shift}) { return true }
+		if e.key < .A || e.key > .Z || (e.mods != {} && e.mods != { .Shift }) { return true }
 		app.quick_key = e.key
-		index := int(e.key) - int(platform.Key.A)
+		index        := int(e.key) - int(platform.Key.A)
 		if index >= pv.view.quick.count { return true }
 		text, kind := termview.quick_take(&pv.view, index)
 		if text != "" {
@@ -74,7 +74,7 @@ quick_input :: proc(app: ^App, pv: ^Pane_View, e: platform.Event) -> bool {
 @(private)
 drive_path :: proc(p: string) -> bool {
 	return len(p) >= 3 && p[1] == ':' && (p[2] == '/' || p[2] == '\\') &&
-		((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z'))
+	((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z'))
 }
 
 editor_uri :: proc(text, dir: string) -> string {
@@ -85,17 +85,18 @@ editor_uri :: proc(text, dir: string) -> string {
 		path = fmt.temp("{}/{}", strings.trim_right(dir, "/\\"), path)
 	}
 	if strings.has_prefix(path, "//") || strings.has_prefix(path, "\\\\") { return "" }
-	b := strings.builder_make(len(path) + 32, context.temp_allocator)
-	_, _ = strings.builder_write_string(&b, "vscode://file")
+	b     := strings.builder_make(len(path) + 32, context.temp_allocator)
+	_, _   = strings.builder_write_string(&b, "vscode://file")
 	drive := drive_path(path)
 	if drive { _ = strings.builder_write_byte(&b, '/') }
 	hex :: "0123456789ABCDEF"
-	for i in 0 ..< len(path) {
+
+	for i in 0..<len(path) {
 		c := path[i]
 		if c == '\\' { c = '/' }
 		if c < 32 || c == 127 || (c == ':' && !(drive && i == 1)) { return "" }
 		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-			c == '/' || c == '.' || c == '-' || c == '_' || c == ':' {
+		c == '/' || c == '.' || c == '-' || c == '_' || c == ':' {
 			_ = strings.builder_write_byte(&b, c)
 		} else {
 			_ = strings.builder_write_byte(&b, '%')
@@ -103,6 +104,7 @@ editor_uri :: proc(text, dir: string) -> string {
 			_ = strings.builder_write_byte(&b, hex[c & 15])
 		}
 	}
+
 	_, _ = strings.builder_write_string(&b, pos)
 	return strings.to_string(&b)
 }
@@ -118,7 +120,7 @@ open_target :: proc(app: ^App, pv: ^Pane_View, text: string, path: bool) {
 	}
 	p := tab_pane(shown_tab(app), pv.id)
 	if p != nil && app.hosts != nil && app.host == app.hosts.local {
-		if uri := editor_uri(text, p.pwd != "" ? p.pwd : p.dir); uri != "" {
+		if uri := editor_uri(text, p.pwd != "" ?p.pwd: p.dir); uri != "" {
 			launch(app, .Url, uri)
 			return
 		}
@@ -138,10 +140,12 @@ paste_request :: proc(app: ^App, pv: ^Pane_View, text: string) {
 
 paste_excerpt :: proc(text: string) -> string {
 	n := min(len(text), 640)
+
 	for n > 0 && n < len(text) && (text[n] & 0xc0) == 0x80 { n -= 1 }
+
 	s, _ := strings.replace_all(text[:n], "\r\n", "\n", context.temp_allocator)
-	s, _ = strings.replace_all(s, "\r", "\n", context.temp_allocator)
-	s, _ = strings.replace_all(s, "\n", " ↵\n", context.temp_allocator)
+	s, _  = strings.replace_all(s, "\r", "\n", context.temp_allocator)
+	s, _  = strings.replace_all(s, "\n", " ↵\n", context.temp_allocator)
 	if n < len(text) { return fmt.temp("{}…", s) }
 	return s
 }
@@ -153,7 +157,7 @@ extras_build :: proc(app: ^App) {
 		lines := strings.split(paste_excerpt(p.text), "\n", context.temp_allocator) or_else nil
 		if len(lines) > 0 && lines[len(lines) - 1] == "" { lines = lines[:len(lines) - 1] }
 		ui.confirm_open(PASTE_CONFIRM, {title = i18n.tr("Paste multiple lines?"),
-			note = i18n.tr("Line breaks can run commands immediately."), lines = lines, act = i18n.tr("Paste")})
+				note = i18n.tr("Line breaks can run commands immediately."), lines = lines, act = i18n.tr("Paste")})
 		p.opened = true
 		return
 	}

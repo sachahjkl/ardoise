@@ -15,10 +15,10 @@ fmt :: #import "std:format"
 #import "std:text/strconv"
 cli :: #import "trame:cli"
 
-VT_GEN      :: "src/vt/vt_gen.fm"
-VT_ANSI_BIT :: 15   // ghostty_mode_new: what says a mode is an ANSI one
+VT_GEN :: "src/vt/vt_gen.fm"
+VT_ANSI_BIT :: 15 // ghostty_mode_new: what says a mode is an ANSI one
 // (headers of another build: the WebAssembly one's allocation helpers are not in the native library)
-VT_SKIPPED_HEADERS := [1]string{"wasm.h"}
+VT_SKIPPED_HEADERS := [1]string {"wasm.h"}
 
 Vt_Kind :: enum u8 { Opaque, Enum, Alias, Struct, Union, Callback }
 
@@ -27,10 +27,10 @@ Vt_Field :: struct { ctype, name, count: string }
 
 Vt_Decl :: struct {
 	kind:   Vt_Kind,
-	c:      string,                       // GhosttyTerminalOption
-	base:   string,                       // an alias's C type
-	fields: collections.Array(Vt_Field),  // a record's fields, a callback's parameters
-	ret:    string,                       // a callback's return type
+	c:      string, // GhosttyTerminalOption
+	base:   string, // an alias's C type
+	fields: collections.Array(Vt_Field), // a record's fields, a callback's parameters
+	ret:    string, // a callback's return type
 }
 
 Vt_Call :: struct { name, ret: string, params: collections.Array(Vt_Field) }
@@ -38,9 +38,9 @@ Vt_Call :: struct { name, ret: string, params: collections.Array(Vt_Field) }
 Vt_Api :: struct {
 	decls:     collections.Array(Vt_Decl),
 	by_name:   collections.Map(string, int),
-	constants: collections.Array(string),        // in the headers' order
+	constants: collections.Array(string), // in the headers' order
 	numbers:   collections.Map(string, i64),
-	strings_:  collections.Map(string, string),  // a define that is a string ("1.0.0")
+	strings_:  collections.Map(string, string), // a define that is a string ("1.0.0")
 	defines:   collections.Map(string, string),
 	calls:     collections.Array(Vt_Call),
 }
@@ -48,6 +48,7 @@ Vt_Api :: struct {
 // (a string with // in it would be cut: the headers have none outside their comments)
 vt_uncomment :: proc(text: string) -> string {
 	b := strings.builder_make(allocator = context.temp_allocator)
+
 	for i := 0; i < len(text); {
 		rest := text[i:]
 		switch {
@@ -60,10 +61,11 @@ vt_uncomment :: proc(text: string) -> string {
 			if end < 0 { return strings.to_string(&b) }
 			i += end
 		case:
-			_ = strings.builder_write_byte(&b, text[i])
+			_  = strings.builder_write_byte(&b, text[i])
 			i += 1
 		}
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -75,10 +77,12 @@ vt_eval :: proc(api: ^Vt_Api, expr: string, depth: int = 0) -> (value: i64, ok: 
 	if s == "" { return }
 	if strings.index_byte(s, '|') >= 0 {
 		parts, _ := strings.split(s, "|", context.temp_allocator)
+
 		for part in parts {
-			v := vt_eval(api, part, depth + 1) or_return
+			v     := vt_eval(api, part, depth + 1) or_return
 			value |= v
 		}
+
 		return value, true
 	}
 	if strings.has_prefix(s, "-") {
@@ -88,22 +92,25 @@ vt_eval :: proc(api: ^Vt_Api, expr: string, depth: int = 0) -> (value: i64, ok: 
 	if at := strings.index_string(s, "ghostty_mode_new("); at >= 0 {
 		args, _ := strings.split(s[at + len("ghostty_mode_new("):], ",", context.temp_allocator)
 		if len(args) != 2 { return }
-		v := vt_eval(api, args[0], depth + 1) or_return
-		ansi: i64 = strings.contains(args[1], "true") ? 1 : 0
+		v        := vt_eval(api, args[0], depth + 1) or_return
+		ansi: i64 = strings.contains(args[1], "true") ?1: 0
 		return v & 0x7FFF | ansi << VT_ANSI_BIT, true
 	}
-	for {   // (a cast)
+
+	for { // (a cast)
 		open := strings.index_string(s, "(Ghostty")
 		if open < 0 { open = strings.index_string(s, "(uint") }
 		if open < 0 { break }
 		close := strings.index_byte(s[open:], ')')
 		if close < 0 { return }
-		s, _ = strings.concatenate([]string{s[:open], s[open + close + 1:]}, context.temp_allocator)
+		s, _ = strings.concatenate([]string {s[:open], s[open + close + 1:]}, context.temp_allocator)
 	}
-	s, _ = strings.replace_all(s, "(", "", context.temp_allocator)
-	s, _ = strings.replace_all(s, ")", "", context.temp_allocator)
+
+	s, _      = strings.replace_all(s, "(", "", context.temp_allocator)
+	s, _      = strings.replace_all(s, ")", "", context.temp_allocator)
 	parts, _ := strings.split(s, "<<", context.temp_allocator)
 	if len(parts) > 2 { return }
+
 	for p, i in parts {
 		word := strings.trim_space(p)
 		v: i64
@@ -118,26 +125,28 @@ vt_eval :: proc(api: ^Vt_Api, expr: string, depth: int = 0) -> (value: i64, ok: 
 		} else {
 			return
 		}
-		value = i == 0 ? v : value << uint(v)
+		value = i == 0 ?v: value << uint(v)
 	}
+
 	return value, true
 }
 
 // (the parts for C++ only, the preprocessor's lines: what is left is declarations)
 @(private = "file")
 vt_declarations :: proc(api: ^Vt_Api, source: string) -> string {
-	text, _ := strings.replace_all(vt_uncomment(source), "\r\n", "\n", context.temp_allocator)
-	text, _ = strings.replace_all(text, "\\\n", " ", context.temp_allocator)
-	b := strings.builder_make(allocator = context.temp_allocator)
+	text, _   := strings.replace_all(vt_uncomment(source), "\r\n", "\n", context.temp_allocator)
+	text, _    = strings.replace_all(text, "\\\n", " ", context.temp_allocator)
+	b         := strings.builder_make(allocator = context.temp_allocator)
 	cplusplus := false
-	rest := text
+	rest      := text
+
 	for line in strings.lines_iterator(&rest) {
 		l := strings.trim_space(line)
 		if strings.has_prefix(l, "#") {
 			directive := strings.trim_space(l[1:])
 			switch {
 			case strings.has_prefix(directive, "ifdef __cplusplus"): cplusplus = true
-			case strings.has_prefix(directive, "endif"):             cplusplus = false
+			case strings.has_prefix(directive, "endif"): cplusplus = false
 			case strings.has_prefix(directive, "define "):
 				fields, _ := strings.fields(directive, context.temp_allocator)
 				if len(fields) >= 3 && strings.index_byte(fields[1], '(') < 0 {
@@ -149,16 +158,18 @@ vt_declarations :: proc(api: ^Vt_Api, source: string) -> string {
 		}
 		if cplusplus { continue }
 		_, _ = strings.builder_write_string(&b, l)
-		_ = strings.builder_write_byte(&b, '\n')
+		_    = strings.builder_write_byte(&b, '\n')
 	}
+
 	return strings.to_string(&b)
 }
 
 // The statements of a header: what ends at a semicolon outside braces.
 @(private = "file")
 vt_statements :: proc(text: string) -> []string {
-	out := collections.array_make(string, 32, context.temp_allocator)
+	out         := collections.array_make(string, 32, context.temp_allocator)
 	depth, from := 0, 0
+
 	for i := 0; i < len(text); i += 1 {
 		switch text[i] {
 		case '{': depth += 1
@@ -166,19 +177,20 @@ vt_statements :: proc(text: string) -> []string {
 			depth -= 1
 			// (an inline function's body ends its statement: no semicolon follows it)
 			if depth == 0 {
-				st := strings.trim_space(text[from:i])
+				st    := strings.trim_space(text[from:i])
 				brace := strings.index_byte(st, '{')
 				if !strings.has_prefix(st, "typedef") && brace > 0 && strings.index_byte(st[:brace], ')') >= 0 { from = i + 1 }
 			}
 		case ';':
 			if depth == 0 {
 				flds, _ := strings.fields(text[from:i], context.temp_allocator)
-				s, _ := strings.join(flds, " ", context.temp_allocator)
+				s, _    := strings.join(flds, " ", context.temp_allocator)
 				if s != "" { _ = collections.append(&out, s) }
 				from = i + 1
 			}
 		}
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -188,14 +200,16 @@ vt_statements :: proc(text: string) -> []string {
 vt_field :: proc(decl: string) -> (f: Vt_Field) {
 	d := strings.trim_space(decl)
 	if open := strings.index_byte(d, '['); open >= 0 {
-		close := strings.index_byte(d, ']')
+		close  := strings.index_byte(d, ']')
 		f.count = strings.trim_space(d[open + 1:close])
-		d = strings.trim_space(d[:open])
+		d       = strings.trim_space(d[:open])
 	}
 	at := len(d)
+
 	for at > 0 && vt_is_word(d[at - 1]) { at -= 1 }
+
 	head := strings.trim_space(d[:at])
-	if head == "" || head == "const" || head == "struct" {   // (a type alone: void, GhosttyTerminal)
+	if head == "" || head == "const" || head == "struct" { // (a type alone: void, GhosttyTerminal)
 		f.ctype = d
 		return
 	}
@@ -214,34 +228,39 @@ vt_add :: proc(api: ^Vt_Api, d: Vt_Decl) {
 
 @(private = "file")
 vt_record :: proc(api: ^Vt_Api, kind: Vt_Kind, name, inner: string) -> Vt_Decl {
-	_ = api
-	d := Vt_Decl{kind = kind, c = name, fields = collections.array_make(Vt_Field, 4, context.temp_allocator)}
+	_         = api
+	d        := Vt_Decl {kind = kind, c = name, fields = collections.array_make(Vt_Field, 4, context.temp_allocator)}
 	lines, _ := strings.split(inner, ";", context.temp_allocator)
+
 	for line in lines {
 		l := strings.trim_space(line)
 		if l == "" { continue }
 		// ("uint16_t x, y": one type, several names)
 		parts, _ := strings.split(l, ",", context.temp_allocator)
-		first := vt_field(parts[0])
-		_ = collections.append(&d.fields, first)
+		first    := vt_field(parts[0])
+		_         = collections.append(&d.fields, first)
+
 		for extra in parts[1:] {
-			cat, _ := strings.concatenate([]string{"int ", strings.trim_space(extra)}, context.temp_allocator)
-			e := vt_field(cat)
-			_ = collections.append(&d.fields, Vt_Field{ctype = first.ctype, name = e.name, count = e.count})
+			cat, _ := strings.concatenate([]string {"int ", strings.trim_space(extra)}, context.temp_allocator)
+			e      := vt_field(cat)
+			_       = collections.append(&d.fields, Vt_Field {ctype = first.ctype, name = e.name, count = e.count})
 		}
 	}
+
 	return d
 }
 
 @(private = "file")
 vt_params :: proc(list: string) -> collections.Array(Vt_Field) {
-	out := collections.array_make(Vt_Field, 4, context.temp_allocator)
+	out      := collections.array_make(Vt_Field, 4, context.temp_allocator)
 	parts, _ := strings.split(list, ",", context.temp_allocator)
+
 	for p in parts {
 		arg := strings.trim_space(p)
 		if arg == "" || arg == "void" { continue }
 		_ = collections.append(&out, vt_field(arg))
 	}
+
 	return out
 }
 
@@ -251,15 +270,15 @@ vt_read :: proc(api: ^Vt_Api, source: string) {
 		st := s
 		if dep := strings.index_string(st, "GHOSTTY_DEPRECATED("); dep >= 0 {
 			close := strings.index_byte(st[dep:], ')')
-			st, _ = strings.concatenate([]string{st[:dep], st[dep + close + 1:]}, context.temp_allocator)
+			st, _  = strings.concatenate([]string {st[:dep], st[dep + close + 1:]}, context.temp_allocator)
 		}
 		if at := strings.index_string(st, "GHOSTTY_API"); at >= 0 {
-			decl := strings.trim_space(st[at + len("GHOSTTY_API"):])
-			open := strings.index_byte(decl, '(')
+			decl  := strings.trim_space(st[at + len("GHOSTTY_API"):])
+			open  := strings.index_byte(decl, '(')
 			close := strings.last_index_byte(decl, ')')
 			if open < 0 || close < open { continue }
 			head := vt_field(decl[:open])
-			_ = collections.append(&api.calls, Vt_Call{name = head.name, ret = head.ctype, params = vt_params(decl[open + 1:close])})
+			_     = collections.append(&api.calls, Vt_Call {name = head.name, ret = head.ctype, params = vt_params(decl[open + 1:close])})
 			continue
 		}
 		// (a struct defined apart from its typedef: "typedef struct X X;" first, "struct X { ... };" later)
@@ -276,13 +295,14 @@ vt_read :: proc(api: ^Vt_Api, source: string) {
 		body := strings.trim_space(st[len("typedef "):])
 		if open := strings.index_byte(body, '{'); open >= 0 {
 			close := strings.last_index_byte(body, '}')
-			name := strings.trim_space(body[close + 1:])
+			name  := strings.trim_space(body[close + 1:])
 			inner := body[open + 1:close]
 			switch {
 			case strings.has_prefix(body, "enum"):
 				vt_add(api, {kind = .Enum, c = name})
 				next: i64 = 0
 				items, _ := strings.split(inner, ",", context.temp_allocator)
+
 				for item in items {
 					word := strings.trim_space(item)
 					if word == "" { continue }
@@ -290,30 +310,30 @@ vt_read :: proc(api: ^Vt_Api, source: string) {
 					if eq := strings.index_byte(word, '='); eq >= 0 {
 						item_name = strings.trim_space(word[:eq])
 						v, known := vt_eval(api, word[eq + 1:])
-						if !known { continue }   // (the _MAX_VALUE that sizes an enum)
+						if !known { continue } // (the _MAX_VALUE that sizes an enum)
 						next = v
 					}
-					_ = collections.set(&api.numbers, item_name, next)
-					_ = collections.append(&api.constants, item_name)
+					_     = collections.set(&api.numbers, item_name, next)
+					_     = collections.append(&api.constants, item_name)
 					next += 1
 				}
 			case strings.has_prefix(body, "struct"), strings.has_prefix(body, "union"):
-				vt_add(api, vt_record(api, strings.has_prefix(body, "union") ? .Union : .Struct, name, inner))
+				vt_add(api, vt_record(api, strings.has_prefix(body, "union") ? .Union: .Struct, name, inner))
 			}
 			continue
 		}
 		if at := strings.index_string(body, "(*"); at >= 0 {
 			close := strings.index_byte(body[at:], ')')
-			name := strings.trim_space(body[at + 2:at + close])
-			rest := body[at + close + 1:]
-			open := strings.index_byte(rest, '(')
-			end := strings.last_index_byte(rest, ')')
+			name  := strings.trim_space(body[at + 2:at + close])
+			rest  := body[at + close + 1:]
+			open  := strings.index_byte(rest, '(')
+			end   := strings.last_index_byte(rest, ')')
 			vt_add(api, {kind = .Callback, c = name, ret = strings.trim_space(body[:at]), fields = vt_params(rest[open + 1:end])})
 			continue
 		}
 		f := vt_field(body)
 		if strings.contains(f.ctype, "struct") || strings.index_byte(f.ctype, '*') >= 0 {
-			vt_add(api, {kind = .Opaque, c = f.name})   // (a handle: a pointer to a struct the headers never open)
+			vt_add(api, {kind = .Opaque, c = f.name}) // (a handle: a pointer to a struct the headers never open)
 		} else {
 			vt_add(api, {kind = .Alias, c = f.name, base = f.ctype})
 		}
@@ -324,7 +344,8 @@ vt_read :: proc(api: ^Vt_Api, source: string) {
 vt_type_name :: proc(c: string) -> string {
 	s := strings.trim_prefix(c, "Ghostty")
 	b := strings.builder_make(allocator = context.temp_allocator)
-	for i in 0 ..< len(s) {
+
+	for i in 0..<len(s) {
 		ch := s[i]
 		if i > 0 && ch >= 'A' && ch <= 'Z' {
 			prev := s[i - 1]
@@ -332,18 +353,20 @@ vt_type_name :: proc(c: string) -> string {
 		}
 		_ = strings.builder_write_byte(&b, ch)
 	}
+
 	return strings.to_string(&b)
 }
 
 @(private = "file")
-VT_KEYWORDS := [37]string{
+VT_KEYWORDS := [37]string {
 	"map", "proc", "in", "not_in", "context", "dynamic", "struct", "union", "enum", "bit_set", "distinct", "using", "cast",
 	"transmute", "auto_cast", "defer", "when", "where", "matrix", "or_else", "or_return", "package", "import", "foreign",
 	"typeid", "do", "if", "for", "switch", "case", "return", "break", "continue", "fallthrough", "nil", "true", "false",
 }
 
 vt_word :: proc(name: string) -> string {
-	for k in VT_KEYWORDS { if name == k { res, _ := strings.concatenate([]string{name, "_"}, context.temp_allocator); return res } }
+	for k in VT_KEYWORDS { if name == k { res, _ := strings.concatenate([]string { name, "_" }, context.temp_allocator); return res } }
+
 	return name
 }
 
@@ -351,26 +374,28 @@ Vt_Place :: enum u8 { Param, Field, Return }
 
 // A C type as Formula says it. "": none (void).
 vt_type :: proc(api: ^Vt_Api, c: string, place: Vt_Place) -> (fm: string, ok: bool) {
-	stars := strings.count(c, "*")
-	base, _ := strings.replace_all(c, "*", "", context.temp_allocator)
+	stars    := strings.count(c, "*")
+	base, _  := strings.replace_all(c, "*", "", context.temp_allocator)
 	words, _ := strings.fields(base, context.temp_allocator)
-	kept := collections.array_make(string, 4, context.temp_allocator)
+	kept     := collections.array_make(string, 4, context.temp_allocator)
+
 	for w in words { if w != "const" && w != "struct" && w != "unsigned" && w != "signed" { _ = collections.append(&kept, w) } }
+
 	if kept.count != 1 { return }
 	base = kept.data[0]
 	plain: string
 	switch base {
-	case "void":      plain = ""
-	case "bool":      plain = "bool"
-	case "char":      plain = "u8"
-	case "int":       plain = "i32"
-	case "float":     plain = "f32"
-	case "double":    plain = "f64"
-	case "size_t":    plain = "uint"
-	case "intptr_t":  plain = "int"
+	case "void": plain = ""
+	case "bool": plain = "bool"
+	case "char": plain = "u8"
+	case "int": plain = "i32"
+	case "float": plain = "f32"
+	case "double": plain = "f64"
+	case "size_t": plain = "uint"
+	case "intptr_t": plain = "int"
 	case "uintptr_t": plain = "uintptr"
 	case "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t":
-		plain, _ = strings.concatenate([]string{strings.has_prefix(base, "u") ? "u" : "i", strings.trim_suffix(strings.trim_prefix(strings.trim_prefix(base, "u"), "int"), "_t")}, context.temp_allocator)
+		plain, _ = strings.concatenate([]string {strings.has_prefix(base, "u") ?"u": "i", strings.trim_suffix(strings.trim_prefix(strings.trim_prefix(base, "u"), "int"), "_t")}, context.temp_allocator)
 	case:
 		if _, exists := collections.get(&api.by_name, base); !exists { return }
 		plain = vt_type_name(base)
@@ -380,18 +405,18 @@ vt_type :: proc(api: ^Vt_Api, c: string, place: Vt_Place) -> (fm: string, ok: bo
 		return plain, true
 	case 1:
 		switch {
-		case plain == "":                       return "rawptr", true
+		case plain == "": return "rawptr", true
 		case base == "char" && place != .Param: return "cstring", true
-		case plain == "u8":                     return "[^]u8", true
+		case plain == "u8": return "[^]u8", true
 		}
-		res, _ := strings.concatenate([]string{"^", plain}, context.temp_allocator)
+		res, _ := strings.concatenate([]string {"^", plain}, context.temp_allocator)
 		return res, true
 	case 2:
 		switch plain {
-		case "":   return "^rawptr", true
+		case "": return "^rawptr", true
 		case "u8": return "^[^]u8", true
 		}
-		res, _ := strings.concatenate([]string{"^^", plain}, context.temp_allocator)
+		res, _ := strings.concatenate([]string {"^^", plain}, context.temp_allocator)
 		return res, true
 	}
 	return
@@ -400,15 +425,17 @@ vt_type :: proc(api: ^Vt_Api, c: string, place: Vt_Place) -> (fm: string, ok: bo
 @(private = "file")
 vt_signature :: proc(api: ^Vt_Api, params: []Vt_Field, ret: string, bad: ^collections.Array(string), what: string) -> string {
 	args := collections.array_make(string, len(params), context.temp_allocator)
+
 	for p, i in params {
 		t, known := vt_type(api, p.ctype, .Param)
 		if !known { _ = collections.append(bad, fmt.temp("{}: no Formula type for {}", what, p.ctype)); continue }
-		name := p.name != "" ? vt_word(p.name) : fmt.temp("p{}", i)
-		_ = collections.append(&args, fmt.temp("{}: {}", name, t))
+		name := p.name != "" ?vt_word(p.name): fmt.temp("p{}", i)
+		_     = collections.append(&args, fmt.temp("{}: {}", name, t))
 	}
+
 	r, known := vt_type(api, ret, .Return)
 	if !known { _ = collections.append(bad, fmt.temp("{}: no Formula type for its result {}", what, ret)) }
-	arrow := r != "" ? fmt.temp(" -> {}", r) : ""
+	arrow     := r != "" ?fmt.temp(" -> {}", r): ""
 	joined, _ := strings.join(collections.to_slice(&args), ", ", context.temp_allocator)
 	return fmt.temp("({}){}", joined, arrow)
 }
@@ -416,7 +443,7 @@ vt_signature :: proc(api: ^Vt_Api, params: []Vt_Field, ret: string, bad: ^collec
 // The file, or every name that stops it.
 vt_generate :: proc(api: ^Vt_Api, commit: string) -> (text: string, problems: []string) {
 	bad := collections.array_make(string, 0, context.temp_allocator)
-	b := strings.builder_make(allocator = context.temp_allocator)
+	b   := strings.builder_make(allocator = context.temp_allocator)
 	_, _ = fmt.write(&b, "// Made by ardoisetool vt from the headers of libghostty-vt at {}: not to be edited.\n", commit)
 	_, _ = strings.builder_write_string(&b, "// What it holds: tools/ardoisetool/vtgen.fm. What is written by hand around it: vt.fm.\n")
 	_, _ = strings.builder_write_string(&b, "#module vt\n\n")
@@ -427,18 +454,22 @@ vt_generate :: proc(api: ^Vt_Api, commit: string) -> (text: string, problems: []
 	for name in collections.to_slice(&api.constants) {
 		if strings.has_suffix(name, "_MAX_VALUE") { continue }
 		num, _ := collections.get(&api.numbers, name)
-		_, _ = fmt.write(&b, "{} :: {}\n", strings.trim_prefix(name, "GHOSTTY_"), num)
+		_, _    = fmt.write(&b, "{} :: {}\n", strings.trim_prefix(name, "GHOSTTY_"), num)
 	}
+
 	define_names := collections.array_make(string, 32, context.temp_allocator)
+
 	for entry in api.defines.entries {
 		if entry.state != .Occupied { continue }
 		if strings.has_prefix(entry.key, "GHOSTTY_") { _ = collections.append(&define_names, entry.key) }
 	}
+
 	slice.sort(collections.to_slice(&define_names))
+
 	for name in collections.to_slice(&define_names) {
 		if _, has := collections.get(&api.numbers, name); has { continue }
 		raw_body, _ := collections.get(&api.defines, name)
-		body := strings.trim_space(raw_body)
+		body        := strings.trim_space(raw_body)
 		if strings.has_prefix(body, "\"") && strings.has_suffix(body, "\"") && len(body) >= 2 {
 			_, _ = fmt.write(&b, "{} :: {}\n", strings.trim_prefix(name, "GHOSTTY_"), body)
 			continue
@@ -451,11 +482,12 @@ vt_generate :: proc(api: ^Vt_Api, commit: string) -> (text: string, problems: []
 	// the types
 	_ = strings.builder_write_byte(&b, '\n')
 	record_count := 0
+
 	for d in collections.to_slice(&api.decls) {
 		name := vt_type_name(d.c)
 		switch d.kind {
-		case .Opaque:   _, _ = fmt.write(&b, "{} :: distinct rawptr\n", name)
-		case .Enum:     _, _ = fmt.write(&b, "{} :: distinct i32\n", name)
+		case .Opaque: _, _ = fmt.write(&b, "{} :: distinct rawptr\n", name)
+		case .Enum: _, _ = fmt.write(&b, "{} :: distinct i32\n", name)
 		case .Alias:
 			t, known := vt_type(api, d.base, .Field)
 			if !known { _ = collections.append(&bad, fmt.temp("{}: no Formula type for {}", d.c, d.base)); continue }
@@ -464,7 +496,8 @@ vt_generate :: proc(api: ^Vt_Api, commit: string) -> (text: string, problems: []
 			_, _ = fmt.write(&b, "{} :: #type proc \"c\" {}\n", name, vt_signature(api, collections.to_slice(&d.fields), d.ret, &bad, d.c))
 		case .Struct, .Union:
 			record_count += 1
-			_, _ = fmt.write(&b, "{} :: struct {}{{\n", name, d.kind == .Union ? "#raw_union " : "")
+			_, _ = fmt.write(&b, "{} :: struct {}{{\n", name, d.kind == .Union ?"#raw_union ": "")
+
 			for f in collections.to_slice(&d.fields) {
 				t, known := vt_type(api, f.ctype, .Field)
 				if !known { _ = collections.append(&bad, fmt.temp("{}.{}: no Formula type for {}", d.c, f.name, f.ctype)); continue }
@@ -475,32 +508,40 @@ vt_generate :: proc(api: ^Vt_Api, commit: string) -> (text: string, problems: []
 				}
 				_, _ = fmt.write(&b, "\t{}: {},\n", vt_word(f.name), t)
 			}
+
 			_, _ = strings.builder_write_string(&b, "}\n")
 		}
 	}
 
 	// the calls
 	_, _ = strings.builder_write_string(&b, "\n@(default_calling_convention = \"c\", link_prefix = \"ghostty_\")\n#foreign _ {\n")
+
 	for c in collections.to_slice(&api.calls) {
 		if !strings.has_prefix(c.name, "ghostty_") { _ = collections.append(&bad, fmt.temp("{}: not a ghostty_ call", c.name)); continue }
 		_, _ = fmt.write(&b, "\t{} :: proc{} ---\n", strings.trim_prefix(c.name, "ghostty_"), vt_signature(api, collections.to_slice(&c.params), c.ret, &bad, c.name))
 	}
+
 	_, _ = strings.builder_write_string(&b, "}\n")
 
 	// what the test checks against the library's own description of its types
 	_, _ = strings.builder_write_string(&b, "\n// Every record, for layout_test.fm: its C name, Formula size, and field offsets.\n")
+
 	for d in collections.to_slice(&api.decls) {
 		if d.kind != .Struct && d.kind != .Union { continue }
 		tname := vt_type_name(d.c)
 		if d.fields.count > 0 {
 			_, _ = fmt.write(&b, "@(private = \"file\") LAYOUT_FIELDS_{} := [{}]Layout_Field{{\n", tname, d.fields.count)
+
 			for f in collections.to_slice(&d.fields) {
 				_, _ = fmt.write(&b, "\t{{{:q}, int(offset_of({}, {}))}},\n", f.name, tname, vt_word(f.name))
 			}
+
 			_, _ = strings.builder_write_string(&b, "}\n")
 		}
 	}
+
 	_, _ = fmt.write(&b, "LAYOUTS := [{}]Layout{{\n", record_count)
+
 	for d in collections.to_slice(&api.decls) {
 		if d.kind != .Struct && d.kind != .Union { continue }
 		tname := vt_type_name(d.c)
@@ -510,26 +551,29 @@ vt_generate :: proc(api: ^Vt_Api, commit: string) -> (text: string, problems: []
 			_, _ = fmt.write(&b, "\t{{{:q}, int(size_of({})), nil}},\n", d.c, tname)
 		}
 	}
+
 	_, _ = strings.builder_write_string(&b, "}\n")
 	return strings.to_string(&b), collections.to_slice(&bad)
 }
 
 run_vt :: proc(args: []string) -> cli.Exit {
 	folder := VT_HEADERS
-	check := false
+	check  := false
+
 	for i := 0; i < len(args); i += 1 {
 		switch {
 		case args[i] == "--check":
 			check = true
 		case args[i] == "--headers" && i + 1 < len(args):
-			i += 1
+			i     += 1
 			folder = args[i]
 		case:
 			fmt.eprintln("vt: what is {}?", args[i])
 			return .Usage
 		}
 	}
-	return vt_gen_run(folder, check) ? .Done : .Failed
+
+	return vt_gen_run(folder, check) ? .Done: .Failed
 }
 
 // (`check`: the file must be what these headers make)
@@ -538,28 +582,36 @@ vt_gen_run :: proc(folder: string, check: bool) -> bool {
 	files_under(folder, &files)
 	slice.sort(collections.to_slice(&files))
 	api: Vt_Api
-	api.decls = collections.array_make(Vt_Decl, 64, context.temp_allocator)
-	api.by_name = collections.map_make(string, int, 64, context.temp_allocator)
+	api.decls     = collections.array_make(Vt_Decl, 64, context.temp_allocator)
+	api.by_name   = collections.map_make(string, int, 64, context.temp_allocator)
 	api.constants = collections.array_make(string, 128, context.temp_allocator)
-	api.numbers = collections.map_make(string, i64, 128, context.temp_allocator)
-	api.strings_ = collections.map_make(string, string, 16, context.temp_allocator)
-	api.defines = collections.map_make(string, string, 64, context.temp_allocator)
-	api.calls = collections.array_make(Vt_Call, 128, context.temp_allocator)
+	api.numbers   = collections.map_make(string, i64, 128, context.temp_allocator)
+	api.strings_  = collections.map_make(string, string, 16, context.temp_allocator)
+	api.defines   = collections.map_make(string, string, 64, context.temp_allocator)
+	api.calls     = collections.array_make(Vt_Call, 128, context.temp_allocator)
 	// (types.h first: every other header names its types; then the rest in order)
 	ordered := collections.array_make(string, files.count, context.temp_allocator)
+
 	for f in collections.to_slice(&files) { if strings.has_suffix(f, "/types.h") || strings.has_suffix(f, "\\types.h") { _ = collections.append(&ordered, f) } }
+
 	outer: for f in collections.to_slice(&files) {
 		if !strings.has_suffix(f, ".h") || strings.has_suffix(f, "/types.h") || strings.has_suffix(f, "\\types.h") { continue }
+
 		for skip in VT_SKIPPED_HEADERS { if strings.has_suffix(f, skip) { continue outer } }
+
 		_ = collections.append(&ordered, f)
 	}
+
 	// (two passes: an enumerator may name a define of a header read later)
 	for f in collections.to_slice(&ordered) { vt_declarations(&api, read_text(f)) }
+
 	for f in collections.to_slice(&ordered) { vt_read(&api, read_text(f)) }
+
 	if api.calls.count == 0 { fmt.eprintln("vt: no headers in {}", folder); return false }
 	text, problems := vt_generate(&api, GHOSTTY_COMMIT)
 	if len(problems) > 0 {
 		for p in problems { fmt.eprintln("vt: {}", p) }
+
 		return false
 	}
 	if check {
@@ -569,7 +621,7 @@ vt_gen_run :: proc(folder: string, check: bool) -> bool {
 		return true
 	}
 	if !make_folder("src/vt") { return false }
-	if os.write_entire_file(VT_GEN, transmute([]u8)text) != .None { fmt.eprintln("vt: cannot write {}", VT_GEN); return false }
+	if os.write_entire_file(VT_GEN, transmute([]u8) text) != .None { fmt.eprintln("vt: cannot write {}", VT_GEN); return false }
 	fmt.println("vt: {} written ({} calls, {} types)", VT_GEN, api.calls.count, api.decls.count)
 	return true
 }

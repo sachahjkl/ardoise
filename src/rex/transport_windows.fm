@@ -41,7 +41,7 @@ advapi32 :: #foreign "system:Advapi32.lib"
 }
 
 @(private = "file") TOKEN_QUERY :: win.DWORD(0x0008)
-@(private = "file") TOKEN_USER  :: win.DWORD(1)
+@(private = "file") TOKEN_USER :: win.DWORD(1)
 
 ws2_32 :: #foreign "system:Ws2_32.lib"
 
@@ -67,52 +67,52 @@ WSAPOLLFD :: struct {
 
 @(private = "file", default_calling_convention = "win64")
 #foreign ws2_32 {
-	WSAStartup      :: proc(version_requested: u16, wsa_data: rawptr) -> i32 ---
+	WSAStartup :: proc(version_requested: u16, wsa_data: rawptr) -> i32 ---
 	WSAGetLastError :: proc() -> i32 ---
-	GetAddrInfoW    :: proc(node: win.LPCWSTR, service: win.LPCWSTR, hints: ^ADDRINFOW, res: ^^ADDRINFOW) -> i32 ---
-	FreeAddrInfoW   :: proc(res: ^ADDRINFOW) ---
+	GetAddrInfoW :: proc(node: win.LPCWSTR, service: win.LPCWSTR, hints: ^ADDRINFOW, res: ^^ADDRINFOW) -> i32 ---
+	FreeAddrInfoW :: proc(res: ^ADDRINFOW) ---
 	@(link_name = "socket")
-	win_socket      :: proc(af, typ, proto: i32) -> uintptr ---
+	win_socket :: proc(af, typ, proto: i32) -> uintptr ---
 	@(link_name = "connect")
-	win_connect     :: proc(s: uintptr, name: rawptr, namelen: i32) -> i32 ---
-	ioctlsocket     :: proc(s: uintptr, cmd: i32, argp: ^u32) -> i32 ---
-	WSAPoll         :: proc(fds: ^WSAPOLLFD, nfds: u32, timeout_ms: i32) -> i32 ---
+	win_connect :: proc(s: uintptr, name: rawptr, namelen: i32) -> i32 ---
+	ioctlsocket :: proc(s: uintptr, cmd: i32, argp: ^u32) -> i32 ---
+	WSAPoll :: proc(fds: ^WSAPOLLFD, nfds: u32, timeout_ms: i32) -> i32 ---
 	@(link_name = "setsockopt")
-	win_setsockopt  :: proc(s: uintptr, level, optname: i32, optval: rawptr, optlen: i32) -> i32 ---
+	win_setsockopt :: proc(s: uintptr, level, optname: i32, optval: rawptr, optlen: i32) -> i32 ---
 	@(link_name = "getsockopt")
-	win_getsockopt  :: proc(s: uintptr, level, optname: i32, optval: rawptr, optlen: ^i32) -> i32 ---
+	win_getsockopt :: proc(s: uintptr, level, optname: i32, optval: rawptr, optlen: ^i32) -> i32 ---
 	@(link_name = "recv")
-	win_recv        :: proc(s: uintptr, buf: rawptr, len: i32, flags: i32) -> i32 ---
+	win_recv :: proc(s: uintptr, buf: rawptr, len: i32, flags: i32) -> i32 ---
 	@(link_name = "send")
-	win_send        :: proc(s: uintptr, buf: rawptr, len: i32, flags: i32) -> i32 ---
+	win_send :: proc(s: uintptr, buf: rawptr, len: i32, flags: i32) -> i32 ---
 	@(link_name = "shutdown")
-	win_shutdown    :: proc(s: uintptr, how: i32) -> i32 ---
-	closesocket     :: proc(s: uintptr) -> i32 ---
+	win_shutdown :: proc(s: uintptr, how: i32) -> i32 ---
+	closesocket :: proc(s: uintptr) -> i32 ---
 }
 
-@(private = "file") INVALID_SOCKET  :: ~uintptr(0)
-@(private = "file") AF_UNSPEC       :: i32(0)
-@(private = "file") AF_INET         :: i32(2)
-@(private = "file") AF_INET6        :: i32(23)
-@(private = "file") SOCK_STREAM     :: i32(1)
-@(private = "file") IPPROTO_TCP     :: i32(6)
-@(private = "file") SOL_SOCKET      :: i32(0xffff)
-@(private = "file") SO_ERROR        :: i32(0x1007)
-@(private = "file") TCP_NODELAY     :: i32(1)
-@(private = "file") SD_BOTH         :: i32(2)
-@(private = "file") FIONBIO         :: i32(-2147195266) // 0x8004667e
-@(private = "file") POLLWRNORM      :: i16(0x0010)
-@(private = "file") WSAEWOULDBLOCK  :: i32(10035)
+@(private = "file") INVALID_SOCKET :: ~uintptr(0)
+@(private = "file") AF_UNSPEC :: i32(0)
+@(private = "file") AF_INET :: i32(2)
+@(private = "file") AF_INET6 :: i32(23)
+@(private = "file") SOCK_STREAM :: i32(1)
+@(private = "file") IPPROTO_TCP :: i32(6)
+@(private = "file") SOL_SOCKET :: i32(0xffff)
+@(private = "file") SO_ERROR :: i32(0x1007)
+@(private = "file") TCP_NODELAY :: i32(1)
+@(private = "file") SD_BOTH :: i32(2)
+@(private = "file") FIONBIO :: i32(-2147195266) // 0x8004667e
+@(private = "file") POLLWRNORM :: i16(0x0010)
+@(private = "file") WSAEWOULDBLOCK :: i32(10035)
 
 @(private = "file") wsa_once: sync.Once
-@(private = "file") wsa_ok:   bool
+@(private = "file") wsa_ok: bool
 
 @(private = "file")
 ensure_wsa :: proc() -> bool {
 	sync.once_do(&wsa_once, proc() {
-		data: [512]u8
-		wsa_ok = WSAStartup(0x0202, raw_data(data[:])) == 0
-	})
+			data: [512]u8
+			wsa_ok = WSAStartup(0x0202, raw_data(data[:])) == 0
+		})
 	return wsa_ok
 }
 
@@ -130,15 +130,15 @@ Pipe_Transport :: struct {
 
 @(private = "file")
 pipe_transport :: proc(h: win.HANDLE) -> ^Transport {
-	t, _ := memory.new(Pipe_Transport, os.heap_allocator())
-	t.h = h
-	t.read_ev = win.CreateEventW(nil, win.TRUE, win.FALSE, nil)
+	t, _      := memory.new(Pipe_Transport, os.heap_allocator())
+	t.h        = h
+	t.read_ev  = win.CreateEventW(nil, win.TRUE, win.FALSE, nil)
 	t.write_ev = win.CreateEventW(nil, win.TRUE, win.FALSE, nil)
 	t.read = proc(tr: ^Transport, buf: []u8) -> (int, bool) {
 		p := (^Pipe_Transport)(tr)
 		if p.closed.load(.Acquire) { return 0, false }
 		got: win.DWORD
-		ov := win.OVERLAPPED{hEvent = p.read_ev}
+		ov := win.OVERLAPPED {hEvent = p.read_ev}
 		if win.ReadFile(p.h, raw_data(buf), win.DWORD(len(buf)), &got, &ov) == win.FALSE {
 			if win.GetLastError() != ERROR_IO_PENDING { return 0, false }
 			if GetOverlappedResult(p.h, &ov, &got, win.TRUE) == win.FALSE { return 0, false }
@@ -146,12 +146,13 @@ pipe_transport :: proc(h: win.HANDLE) -> ^Transport {
 		return int(got), got > 0
 	}
 	t.write = proc(tr: ^Transport, data: []u8) -> bool {
-		p := (^Pipe_Transport)(tr)
+		p    := (^Pipe_Transport)(tr)
 		rest := data
+
 		for len(rest) > 0 {
 			if p.closed.load(.Acquire) { return false }
 			put: win.DWORD
-			ov := win.OVERLAPPED{hEvent = p.write_ev}
+			ov := win.OVERLAPPED {hEvent = p.write_ev}
 			if win.WriteFile(p.h, raw_data(rest), win.DWORD(min(len(rest), 1 << 20)), &put, &ov) == win.FALSE {
 				if win.GetLastError() != ERROR_IO_PENDING { return false }
 				if GetOverlappedResult(p.h, &ov, &put, win.TRUE) == win.FALSE { return false }
@@ -159,6 +160,7 @@ pipe_transport :: proc(h: win.HANDLE) -> ^Transport {
 			if put == 0 { return false }
 			rest = rest[put:]
 		}
+
 		return true
 	}
 	t.close = proc(tr: ^Transport) {
@@ -210,7 +212,7 @@ normalize_npipe_path :: proc(raw: string, allocator: Allocator = context.temp_al
 }
 
 resolve_local_socket :: proc(explicit: string = "", allocator: Allocator = context.temp_allocator) -> (path: string, personal: bool) {
-	raw := explicit != "" ? explicit : os.get_env("REX_SERVER", context.temp_allocator)
+	raw := explicit != "" ?explicit: os.get_env("REX_SERVER", context.temp_allocator)
 	if raw != "" {
 		return normalize_npipe_path(raw, allocator), false
 	}
@@ -222,9 +224,9 @@ resolve_local_socket :: proc(explicit: string = "", allocator: Allocator = conte
 }
 
 @(private = "file")
-ERROR_PIPE_BUSY        :: win.DWORD(231)
+ERROR_PIPE_BUSY :: win.DWORD(231)
 @(private = "file")
-SECURITY_SQOS_PRESENT  :: win.DWORD(0x00100000)
+SECURITY_SQOS_PRESENT :: win.DWORD(0x00100000)
 @(private = "file")
 SECURITY_IMPERSONATION :: win.DWORD(0x00020000)
 
@@ -232,13 +234,15 @@ SECURITY_IMPERSONATION :: win.DWORD(0x00020000)
 open_named_pipe :: proc(path: string) -> (h: win.HANDLE, err_code: win.DWORD) {
 	wpath := utf8_to_wstring(path, context.temp_allocator)
 	flags := win.FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION
-	for attempt in 0 ..< 2 {
+
+	for attempt in 0..<2 {
 		h = win.CreateFileW(win.LPCWSTR(wpath), win.GENERIC_READ | win.GENERIC_WRITE, 0, nil, win.OPEN_EXISTING, flags, nil)
 		if h != win.INVALID_HANDLE_VALUE { return h, 0 }
 		err_code = win.GetLastError()
 		if err_code != ERROR_PIPE_BUSY || attempt > 0 { return win.INVALID_HANDLE_VALUE, err_code }
 		_ = WaitNamedPipeW(win.LPCWSTR(wpath), 1000)
 	}
+
 	return win.INVALID_HANDLE_VALUE, err_code
 }
 
@@ -250,7 +254,7 @@ pipe_send_zero_write :: proc(h: win.HANDLE) {
 	if ev == nil { return }
 	defer _ = win.CloseHandle(ev)
 	put: win.DWORD
-	ov := win.OVERLAPPED{hEvent = ev}
+	ov := win.OVERLAPPED {hEvent = ev}
 	if win.WriteFile(h, nil, 0, &put, &ov) == win.FALSE {
 		if win.GetLastError() == ERROR_IO_PENDING {
 			_ = GetOverlappedResult(h, &ov, &put, win.TRUE)
@@ -261,7 +265,7 @@ pipe_send_zero_write :: proc(h: win.HANDLE) {
 dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Transport, why: string) {
 	_ = autostart
 	path, personal := resolve_local_socket(endpoint, context.temp_allocator)
-	h, err_code := open_named_pipe(path)
+	h, err_code    := open_named_pipe(path)
 	if h == win.INVALID_HANDLE_VALUE && personal && path != `\\.\pipe\rex` {
 		// Fallback to legacy un-suffixed pipe name if a non-SID Rex server is listening.
 		h, _ = open_named_pipe(`\\.\pipe\rex`)
@@ -283,7 +287,7 @@ Tcp_Transport :: struct {
 @(private = "file")
 tcp_transport :: proc(s: uintptr) -> ^Transport {
 	t, _ := memory.new(Tcp_Transport, os.heap_allocator())
-	t.s = s
+	t.s   = s
 	t.read = proc(tr: ^Transport, buf: []u8) -> (int, bool) {
 		tc := (^Tcp_Transport)(tr)
 		if tc.closed.load(.Acquire) { return 0, false }
@@ -291,14 +295,16 @@ tcp_transport :: proc(s: uintptr) -> ^Transport {
 		return int(n), n > 0
 	}
 	t.write = proc(tr: ^Transport, data: []u8) -> bool {
-		tc := (^Tcp_Transport)(tr)
+		tc   := (^Tcp_Transport)(tr)
 		rest := data
+
 		for len(rest) > 0 {
 			if tc.closed.load(.Acquire) { return false }
 			n := win_send(tc.s, raw_data(rest), i32(min(len(rest), 1 << 20)), 0)
 			if n <= 0 { return false }
 			rest = rest[n:]
 		}
+
 		return true
 	}
 	t.close = proc(tr: ^Transport) {
@@ -308,7 +314,7 @@ tcp_transport :: proc(s: uintptr) -> ^Transport {
 	}
 	t.free = proc(tr: ^Transport) {
 		tc := (^Tcp_Transport)(tr)
-		_ = closesocket(tc.s)
+		_   = closesocket(tc.s)
 		memory.free(tc, os.heap_allocator())
 	}
 	return t
@@ -317,7 +323,7 @@ tcp_transport :: proc(s: uintptr) -> ^Transport {
 @(private = "file")
 format_win_sockaddr :: proc(sa: rawptr, addrlen: uint, allocator: Allocator) -> string {
 	if sa == nil || addrlen < 16 { return "" }
-	b := ([^]u8)(sa)
+	b      := ([^]u8)(sa)
 	family := i32(u16(b[0]) | u16(b[1]) << 8)
 	if family == AF_INET {
 		return fmt.to_string("{}.{}.{}.{}", int(b[4]), int(b[5]), int(b[6]), int(b[7]), allocator = allocator)
@@ -338,7 +344,7 @@ resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.tem
 	if !ensure_wsa() { return nil, "Winsock initialization failed" }
 	whost := utf8_to_wstring(host, context.temp_allocator)
 	wport := utf8_to_wstring(fmt.temp("{}", int(port)), context.temp_allocator)
-	hints := ADDRINFOW{ai_family = AF_UNSPEC, ai_socktype = SOCK_STREAM}
+	hints := ADDRINFOW {ai_family = AF_UNSPEC, ai_socktype = SOCK_STREAM}
 	res: ^ADDRINFOW
 	rc := GetAddrInfoW(win.LPCWSTR(whost), win.LPCWSTR(wport), &hints, &res)
 	if rc != 0 {
@@ -346,11 +352,13 @@ resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.tem
 	}
 	defer FreeAddrInfoW(res)
 	out := collections.array_make(string, 4, allocator)
+
 	for ai := res; ai != nil; ai = ai.ai_next {
 		if s := format_win_sockaddr(ai.ai_addr, ai.ai_addrlen, allocator); s != "" {
 			_ = collections.append(&out, s)
 		}
 	}
+
 	if out.count == 0 { return nil, fmt.temp("no addresses found for {}", host) }
 	return collections.to_slice(&out), ""
 }
@@ -360,7 +368,7 @@ resolve_canon_host :: proc(host: string, allocator: Allocator = context.temp_all
 	if host == "" || !ensure_wsa() { return "" }
 	whost := utf8_to_wstring(host, context.temp_allocator)
 	AI_CANONNAME :: i32(0x0002)
-	hints := ADDRINFOW{ai_flags = AI_CANONNAME, ai_family = AF_UNSPEC, ai_socktype = SOCK_STREAM}
+	hints := ADDRINFOW {ai_flags = AI_CANONNAME, ai_family = AF_UNSPEC, ai_socktype = SOCK_STREAM}
 	res: ^ADDRINFOW
 	if GetAddrInfoW(win.LPCWSTR(whost), nil, &hints, &res) != 0 || res == nil { return "" }
 	defer FreeAddrInfoW(res)
@@ -379,7 +387,7 @@ dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Seco
 	if !ensure_wsa() { return nil, "Winsock initialization failed" }
 	whost := utf8_to_wstring(host, context.temp_allocator)
 	wport := utf8_to_wstring(fmt.temp("{}", int(port)), context.temp_allocator)
-	hints := ADDRINFOW{ai_family = AF_UNSPEC, ai_socktype = SOCK_STREAM}
+	hints := ADDRINFOW {ai_family = AF_UNSPEC, ai_socktype = SOCK_STREAM}
 	res: ^ADDRINFOW
 	rc := GetAddrInfoW(win.LPCWSTR(whost), win.LPCWSTR(wport), &hints, &res)
 	if rc != 0 {
@@ -388,18 +396,19 @@ dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Seco
 	defer FreeAddrInfoW(res)
 
 	deadline := time.monotonic_advance(time.monotonic_now(), timeout)
+
 	for ai := res; ai != nil; ai = ai.ai_next {
 		s := win_socket(ai.ai_family, SOCK_STREAM, IPPROTO_TCP)
 		if s == INVALID_SOCKET { continue }
 		one_i: i32 = 1
-		_ = win_setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one_i, size_of(one_i))
+		_       = win_setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one_i, size_of(one_i))
 		nb: u32 = 1
-		_ = ioctlsocket(s, FIONBIO, &nb)
+		_       = ioctlsocket(s, FIONBIO, &nb)
 		connected := win_connect(s, ai.ai_addr, i32(ai.ai_addrlen)) == 0
 		if !connected && WSAGetLastError() == WSAEWOULDBLOCK {
 			left := int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), deadline)))
 			if left > 0 {
-				pfd := WSAPOLLFD{fd = s, events = POLLWRNORM}
+				pfd := WSAPOLLFD {fd = s, events = POLLWRNORM}
 				if WSAPoll(&pfd, 1, i32(left)) > 0 {
 					failure: i32
 					sz := i32(size_of(failure))
@@ -414,8 +423,9 @@ dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Seco
 			continue
 		}
 		nb = 0
-		_ = ioctlsocket(s, FIONBIO, &nb)
+		_  = ioctlsocket(s, FIONBIO, &nb)
 		return tcp_transport(s), ""
 	}
+
 	return nil, fmt.temp("cannot connect to {}:{}", host, int(port))
 }

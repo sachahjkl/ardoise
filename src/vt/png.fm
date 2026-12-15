@@ -17,12 +17,12 @@ png_decoder_install :: proc() {
 
 @(private = "file")
 png_decode :: proc "c" (userdata: rawptr, allocator: ^Allocator, data: [^]u8, data_len: uint, out: ^Sys_Image) -> bool {
-	_ = userdata
-	context = Context{allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
+	_       = userdata
+	context = Context {allocator = os.heap_allocator(), temp_allocator = os.heap_allocator()}
 	rgba, w, h, ok := png.decode(data[:data_len], context.allocator)
 	defer if rgba != nil { memory.free(rgba, context.allocator) }
 	if !ok || w <= 0 || h <= 0 { return false }
-	n := uint(w * h * 4)
+	n   := uint(w * h * 4)
 	buf := alloc(allocator, n)
 	if buf == nil { return false }
 	copy(buf[:n], rgba[:n])

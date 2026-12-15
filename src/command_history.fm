@@ -15,24 +15,26 @@ vt :: #import "vt"
 
 Command_Record :: struct {
 	text, folder: string,
-	started: time.Monotonic_Instant,
-	elapsed: time.Duration,
-	status: i32,
+	started:      time.Monotonic_Instant,
+	elapsed:      time.Duration,
+	status:       i32,
 	has_status, ended: bool,
 }
 
 Command_Log :: struct {
-	refs: Atomic(int),
-	lock: sync.Mutex,
-	entries: [128]Command_Record,
+	refs:        Atomic(int),
+	lock:        sync.Mutex,
+	entries:     [128]Command_Record,
 	next, count: int,
-	running: bool,
+	running:     bool,
 }
 
 history_release :: proc(log: ^Command_Log) {
 	if log == nil || log.refs.sub(1, .Acq_Rel) != 1 { return }
 	heap := os.heap_allocator()
+
 	for e in log.entries { memory.free(e.text, heap); memory.free(e.folder, heap) }
+
 	memory.free(log, heap)
 }
 
@@ -41,11 +43,11 @@ command_prompt :: proc(user: rawptr, event: ^vt.Terminal_Semantic_Prompt) {
 	pv := (^Pane_View)(user)
 	if !pv.loaded.load(.Acquire) || pv.gone.load(.Acquire) { return }
 	start := event.kind == vt.SEMANTIC_PROMPT_OUTPUT_START
-	end := event.kind == vt.SEMANTIC_PROMPT_COMMAND_END
+	end   := event.kind == vt.SEMANTIC_PROMPT_COMMAND_END
 	if !start && !end && event.kind != vt.SEMANTIC_PROMPT_PROMPT_START { return }
 	heap := os.heap_allocator()
 	text := vt.text(event.command)
-	b := strings.builder_make(0, heap)
+	b    := strings.builder_make(0, heap)
 	defer strings.destroy(&b)
 	if start && text == "" {
 		command_cells(pv, &b)
@@ -65,7 +67,7 @@ command_prompt :: proc(user: rawptr, event: ^vt.Terminal_Semantic_Prompt) {
 	defer sync.mutex_unlock(&log.lock)
 	if end && log.running {
 		e := &log.entries[(log.next + len(log.entries) - 1) % len(log.entries)]
-		e.elapsed, e.ended = time.monotonic_since(e.started), true
+		e.elapsed, e.ended     = time.monotonic_since(e.started), true
 		e.status, e.has_status = event.exit_code, event.has_exit_code
 	}
 	log.running = false
@@ -73,11 +75,11 @@ command_prompt :: proc(user: rawptr, event: ^vt.Terminal_Semantic_Prompt) {
 	e := &log.entries[log.next]
 	memory.free(e.text, heap)
 	memory.free(e.folder, heap)
-	e^ = {started = time.monotonic_now()}
+	e^        = {started = time.monotonic_now()}
 	e.text, _ = strings.clone(text, heap)
 	e.folder, _ = strings.clone(l.pwd, heap)
-	log.next = (log.next + 1) % len(log.entries)
-	log.count = min(log.count + 1, len(log.entries))
+	log.next    = (log.next + 1) % len(log.entries)
+	log.count   = min(log.count + 1, len(log.entries))
 	log.running = true
 }
 
@@ -86,9 +88,10 @@ command_cells :: proc(pv: ^Pane_View, b: ^strings.Builder) {
 	s := &pv.screen
 	cursor: u16
 	if vt.terminal_get(s.term, vt.TERMINAL_DATA_CURSOR_Y, &cursor) != vt.SUCCESS { return }
-	last := int(cursor)
-	point := vt.Point{tag = vt.POINT_TAG_ACTIVE}
+	last  := int(cursor)
+	point := vt.Point {tag = vt.POINT_TAG_ACTIVE}
 	ref: vt.Grid_Ref
+
 	for first := last; first >= max(0, last - 16); first -= 1 {
 		point.value.coordinate = {y = u32(first)}
 		if vt.terminal_grid_ref(s.term, point, &ref) != vt.SUCCESS { return }
@@ -96,8 +99,9 @@ command_cells :: proc(pv: ^Pane_View, b: ^strings.Builder) {
 		prompt: u8
 		if vt.grid_ref_row(&ref, &row) != vt.SUCCESS || vt.row_get(row, vt.ROW_DATA_SEMANTIC_PROMPT, &prompt) != vt.SUCCESS { return }
 		if prompt != vt.ROW_SEMANTIC_PROMPT { continue }
-		for y in first ..< last + 1 {
-			for x in 0 ..< s.cols {
+
+		for y in first..<last + 1 {
+			for x in 0..<s.cols {
 				point.value.coordinate = {x = u16(x), y = u32(y)}
 				cell: vt.Cell
 				kind: u8
@@ -106,9 +110,11 @@ command_cells :: proc(pv: ^Pane_View, b: ^strings.Builder) {
 				codes: [32]u32
 				n: uint
 				if vt.grid_ref_graphemes(&ref, &codes[0], len(codes), &n) != vt.SUCCESS { return }
-				for i in 0 ..< int(n) { if codes[i] != 0 { _ = strings.builder_write_rune(b, rune(codes[i])) } }
+
+				for i in 0..<int(n) { if codes[i] != 0 { _ = strings.builder_write_rune(b, rune(codes[i])) } }
 			}
 		}
+
 		return
 	}
 }
@@ -127,7 +133,7 @@ focused_history :: proc(app: ^App) -> ^Command_Log {
 }
 
 History_Job :: struct {
-	log: ^Command_Log,
+	log:      ^Command_Log,
 	question: ui.Palette_Question,
 }
 
@@ -139,7 +145,7 @@ history_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 		return
 	}
 	job, _ := memory.new(History_Job, os.heap_allocator())
-	job^ = {log, q}
+	job^    = {log, q}
 	if !tasks.add(&app.pool, history_answer, job) {
 		history_release(log)
 		memory.free(job, os.heap_allocator())
@@ -156,15 +162,17 @@ history_answer :: proc(data: rawptr) {
 	al := ui.palette_answer_allocator(&a)
 	sync.mutex_lock(&log.lock)
 	a.items, _ = memory.make_slice(ui.Palette_Item, log.count, al)
+
 	for &it, i in a.items {
-		e := log.entries[(log.next + len(log.entries) - 1 - i) % len(log.entries)]
+		e      := log.entries[(log.next + len(log.entries) - 1 - i) % len(log.entries)]
 		detail := e.folder
 		if e.ended {
-			detail = fmt.temp("{} ms{}{}", i64(e.elapsed / time.Millisecond), detail != "" ? " · " : "", detail)
+			detail = fmt.temp("{} ms{}{}", i64(e.elapsed / time.Millisecond), detail != "" ?" · ": "", detail)
 		}
 		if e.has_status { detail = fmt.to_string("exit {} · {}", e.status, detail, allocator = al) }
 		it = ui.palette_item_clone({id = fmt.temp("{}\x00{}", i, e.text), title = e.text, detail = detail, last = detail}, al)
 	}
+
 	sync.mutex_unlock(&log.lock)
 	ui.palette_answer(job.question, &a)
 }
@@ -178,7 +186,7 @@ copy_command :: proc(app: ^App) {
 	if log := focused_history(app); log != nil {
 		sync.mutex_lock(&log.lock)
 		if log.count > 0 {
-			e := &log.entries[(log.next + len(log.entries) - 1) % len(log.entries)]
+			e      := &log.entries[(log.next + len(log.entries) - 1) % len(log.entries)]
 			text, _ = strings.clone(e.text, context.temp_allocator)
 		}
 		sync.mutex_unlock(&log.lock)

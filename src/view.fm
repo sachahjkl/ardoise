@@ -23,15 +23,15 @@ prefs_page :: #import "trame:prefs_page"
 update :: #import "trame:update"
 termview :: #import "termview"
 
-TOOL_EM   :: 2.1
+TOOL_EM :: 2.1
 STATUS_EM :: 1.8
 TAB_BAR_EM :: 2.65
-PANE_PAD  :: 4
+PANE_PAD :: 4
 // How long the window waits before it says that it is still reaching the server (a start finds it in milliseconds).
 CONNECTING_SAY_MS :: 400.0
 
 view_build :: proc(h: ^host.Host, size: host.Vec2) {
-	app := (^App)(h.user)
+	app       := (^App)(h.user)
 	app.frame += 1
 	if app.tab_out.place.window == h.win && app.tab_out.place.bar == TITLE_BAR { app.tab_out.preview_drawn = false }
 	em := ui.font_size()
@@ -44,14 +44,15 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 		app.term_font = ui.text_face(.Mono)
 		if app.term_font == 0 { app.term_font, _ = font.load_embedded(&app.shared.fonts, font.FALLBACK_MONO_DATA) }
 		if app.term_font == 0 { app.term_font = ui.mono_font() }
-		app.term_bold = font.styled_face(&app.shared.fonts, app.term_font, true, false)
-		app.term_italic = font.styled_face(&app.shared.fonts, app.term_font, false, true)
+		app.term_bold        = font.styled_face(&app.shared.fonts, app.term_font, true, false)
+		app.term_italic      = font.styled_face(&app.shared.fonts, app.term_font, false, true)
 		app.term_bold_italic = font.styled_face(&app.shared.fonts, app.term_font, true, true)
 		// (Paper Mono's default features draw narrow spaces and duospace letters: a terminal is a grid, every glyph one
 		// cell, so its faces take the grid's set)
 		if font.family_of(&app.shared.fonts, app.term_font) == font.PAPER_MONO_FAMILY {
 			grid := font.PAPER_MONO_GRID_FEATURES[:]
-			for f in ([]^font.Font_Id{&app.term_font, &app.term_bold, &app.term_italic, &app.term_bold_italic}) {
+
+			for f in ([]^font.Font_Id { &app.term_font, &app.term_bold, &app.term_italic, &app.term_bold_italic }) {
 				if f^ != 0 { f^ = font.with_features(&app.shared.fonts, f^, grid) }
 			}
 		}
@@ -74,7 +75,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	side_width := f32(0)
 	if app.zooms_ready && app.settings.sidebar && !app.sidebar_auto_hidden && !app.settings_open {
 		sidebar_load(app)
-		w := app.sidebar_width_em > 0 ? clamp(app.sidebar_width_em, SIDEBAR_MIN_EM, SIDEBAR_MAX_EM) : SIDEBAR_EM
+		w         := app.sidebar_width_em > 0 ?clamp(app.sidebar_width_em, SIDEBAR_MIN_EM, SIDEBAR_MAX_EM): SIDEBAR_EM
 		side_width = math.round(em * w)
 	}
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
@@ -157,7 +158,7 @@ tab_program_icon :: proc(app: ^App, t: ^Tab_M, em: f32) {
 
 title_tab_content :: proc(app: ^App, t: ^Tab_M, on: bool, label: string) {
 	if on { ui.parent_box().ink = color_of(app.colors.foreground) }
-	te := ui.font_size()
+	te  := ui.font_size()
 	pad := math.round(te * 0.6)
 	ui.spacer(ui.px(pad))
 	tab_program_icon(app, t, te)
@@ -173,7 +174,7 @@ title_tab_content :: proc(app: ^App, t: ^Tab_M, on: bool, label: string) {
 
 @(private = "file")
 tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui.Rect, add: ^ui.Box, room: ^ui.Box) {
-	m := &app.tab_out
+	m   := &app.tab_out
 	win := app.main.win
 	if m.from.window == win || app.host == nil || app.tab_source.host != rex_id_u32(app.host.id) { return }
 	slot, ok := ui.tab_out_marker_rect(m, win, TITLE_BAR)
@@ -182,13 +183,13 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 	if source == nil { return }
 	// Keep every hit box at its original edge. Only the paint layer extends into free title space.
 	origin := ui.parent_box().rect.min
-	pos := rect.min - origin
+	pos    := rect.min - origin
 	height := rect.max.y - rect.min.y
-	add_x := max(rect.max.x + slot.max.x - slot.min.x, add.rect.min.x)
+	add_x  := max(rect.max.x + slot.max.x - slot.min.x, add.rect.min.x)
 	if add_x + add.size.x > room.rect.max.x { return }
 	ui.next({fixed_x = pos.x, fixed_y = pos.y, fixed_w = max(0, add_x - rect.min.x), fixed_h = height})
-	if ui.parent(ui.build_box({.Clip}, "###tab_return_layer")) {
-		if ui.tabs_over(.Folder, {ground = color_of(app.colors.background), flush = true}) {
+	if ui.parent(ui.build_box({ .Clip }, "###tab_return_layer")) {
+		if ui.tabs_over(.Folder, { ground = color_of(app.colors.background), flush = true }) {
 			for t, i in tabs {
 				shift := ui.tab_out_shift(m, win, TITLE_BAR, i)
 				if shift == 0 { continue }
@@ -197,14 +198,14 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 				x := b.rect.min.x - rect.min.x + shift
 				ui.next({fixed_x = x, fixed_y = 0, fixed_w = b.size.x, fixed_h = height})
 				copy := ui.build_box({.Clip}, fmt.temp("###tab_shift_{}", t.id))
-				on := t.id == shown_session(app).active
+				on   := t.id == shown_session(app).active
 				ui.tab_face(copy, on)
 				if ui.parent(copy) { if ui.tab_body() { title_tab_content(app, t, on, tab_label(t)) } }
 			}
 		}
 		accent := ui.theme_color("accent")
-		tint := draw.mix(color_of(app.colors.background), accent, 0.16)
-		if ui.tabs_over(.Folder, {ground = tint, flush = true}) {
+		tint   := draw.mix(color_of(app.colors.background), accent, 0.16)
+		if ui.tabs_over(.Folder, { ground = tint, flush = true }) {
 			ui.next({fixed_x = slot.min.x - rect.min.x, fixed_y = 0, fixed_w = slot.max.x - slot.min.x, fixed_h = height})
 			marker := ui.build_box({.Clip}, "###tab_out_marker")
 			ui.tab_face(marker, true)
@@ -215,7 +216,7 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 	if add_x > add.rect.min.x {
 		add.transparency = 1
 		ui.next({fixed_x = add_x - origin.x, fixed_y = add.rect.min.y - origin.y, fixed_w = add.size.x, fixed_h = add.size.y,
-			font = add.font, font_size = add.font_size, fg = add.target_text, text_pad = add.text_pad, text_align = .Center})
+				font = add.font, font_size = add.font_size, fg = add.target_text, text_pad = add.text_pad, text_align = .Center})
 		ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###tab_return_add", add.text))
 	}
 }
@@ -224,7 +225,7 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 tab_return_compact_picker :: proc(app: ^App, tabs: []^Tab_M, has_picker: bool) -> bool {
 	m := &app.tab_out
 	if !has_picker || m.phase != .Lifted || m.from.window == app.main.win || app.tab_source.tab == 0 ||
-		app.host == nil || app.tab_source.host != rex_id_u32(app.host.id) {
+	app.host == nil || app.tab_source.host != rex_id_u32(app.host.id) {
 		app.tab_return_strip_width = nil
 		return false
 	}
@@ -259,33 +260,35 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 		compact_picker := tab_return_compact_picker(app, tabs, side_width == 0 && s != nil && !app.settings_open)
 		if len(tabs) > 0 {
 			labels, _ := memory.make_slice(string, len(tabs), context.temp_allocator)
-			edges, _ = memory.make_slice(f32, len(tabs) + 1, context.temp_allocator)
-			selected := 0
+			edges, _   = memory.make_slice(f32, len(tabs) + 1, context.temp_allocator)
+			selected  := 0
+
 			for t, i in tabs {
 				labels[i] = fmt.temp("{}###tab{}", tab_label(t), t.id)
 				if t.id == s.active { selected = i }
 			}
+
 			boxes, _ = memory.make_slice(^ui.Box, len(tabs), context.temp_allocator)
 			Tab_Draw_Ctx :: struct { app: ^App, session: ^Session_M, tabs: []^Tab_M, edges: []f32, boxes: []^ui.Box, rename_tab: u32 }
-			tctx := Tab_Draw_Ctx{app = app, session = s, tabs = tabs, edges = edges, boxes = boxes}
+			tctx  := Tab_Draw_Ctx {app = app, session = s, tabs = tabs, edges = edges, boxes = boxes}
 			width := ui.children_sum(0)
 			if locked, ok := app.tab_return_strip_width.?; ok { width = ui.px(locked) }
 			ui.next({width = width, height = ui.pct(1)})
 			res: ui.Tabs_Result
-			if ui.tabs_over(.Folder, {ground = color_of(app.colors.background), flush = true}) {
-				res = ui.tabs_ex("###tabs", labels, nil, &selected, {style = .Folder, framed = true, content = proc(user: rawptr, it: ui.Tab_Content) {
-					ctx := (^Tab_Draw_Ctx)(user)
-					if it.index < 0 || it.index >= len(ctx.tabs) { return }
-					it.box.flags += {.Middle_Click}
-					t := ctx.tabs[it.index]
-					ctx.boxes[it.index] = it.box
-					ctx.edges[it.index], ctx.edges[it.index+1] = it.box.rect.min.x, it.box.rect.max.x
-					tab_signal(ctx.app, ctx.app.main.win, ctx.app.host, ctx.session, t, it.index, it.box)
-					if ctx.app.tab_out.phase == .Idle && ctx.app.tab_source.tab == 0 { tab_drag_row(ctx.app, ctx.app.host, ctx.session, t, it.box) }
-					tab_preview(ctx.app, ctx.app.host, ctx.session, t, it.box)
-					if ui.signal(it.box).double_clicked { ctx.rename_tab = t.id }
-					title_tab_content(ctx.app, t, it.on, it.label)
-				}, user = &tctx})
+			if ui.tabs_over(.Folder, { ground = color_of(app.colors.background), flush = true }) {
+				res = ui.tabs_ex("###tabs", labels, nil, &selected, { style = .Folder, framed = true, content = proc(user: rawptr, it: ui.Tab_Content) {
+							ctx := (^Tab_Draw_Ctx)(user)
+							if it.index < 0 || it.index >= len(ctx.tabs) { return }
+							it.box.flags += {.Middle_Click}
+							t := ctx.tabs[it.index]
+							ctx.boxes[it.index] = it.box
+							ctx.edges[it.index], ctx.edges[it.index + 1] = it.box.rect.min.x, it.box.rect.max.x
+							tab_signal(ctx.app, ctx.app.main.win, ctx.app.host, ctx.session, t, it.index, it.box)
+							if ctx.app.tab_out.phase == .Idle && ctx.app.tab_source.tab == 0 { tab_drag_row(ctx.app, ctx.app.host, ctx.session, t, it.box) }
+							tab_preview(ctx.app, ctx.app.host, ctx.session, t, it.box)
+							if ui.signal(it.box).double_clicked { ctx.rename_tab = t.id }
+							title_tab_content(ctx.app, t, it.on, it.label)
+						}, user = &tctx})
 			}
 			if res.changed { tab_select(app, tabs[selected].id) }
 			if tctx.rename_tab != 0 { tab_select(app, tctx.rename_tab); rename_ask(app, .Tab) }
@@ -294,7 +297,7 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 				app.menu_tab = tabs[res.menu].id
 				ui.menu_open(TAB_MENU, res.menu_at, from_keyboard = res.menu_keyboard)
 			}
-			bar = boxes[0].rect
+			bar       = boxes[0].rect
 			bar.max.x = edges[len(tabs)]
 		}
 		add: ^ui.Box
@@ -305,8 +308,8 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 		room := ui.build_box({}, "###title_room")
 		if add != nil {
 			if len(tabs) == 0 {
-				bar = {{add.rect.min.x, caption.rect.min.y}, {add.rect.min.x, caption.rect.max.y}}
-				edges = []f32{bar.min.x}
+				bar   = {{add.rect.min.x, caption.rect.min.y}, {add.rect.min.x, caption.rect.max.y}}
+				edges = []f32 {bar.min.x}
 			}
 			main_tab_bar(app, bar, edges, caption.rect, room.rect)
 			if app.tab_out.from.window == app.main.win {
@@ -316,8 +319,8 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 			tab_return_preview(app, tabs, boxes, bar, add, room)
 		}
 		if side_width == 0 {
-			name := s != nil ? s.name : APP_TITLE
-			tip := ui.command_tip(ACTIONS[.Sessions])
+			name := s != nil ?s.name: APP_TITLE
+			tip  := ui.command_tip(ACTIONS[.Sessions])
 			if ui.tags("button") {
 				ui.next({width = ui.children_sum(), height = ui.px(math.round(em * 2.25)), radius = em * 0.4, axis = .X, cross = .Center})
 				ui.a11y({role = .Button, name = name, description = tip})
@@ -349,7 +352,7 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 		}
 		if app.settings_open {
 			ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM), radius = em * 0.4})
-			if ui.button("back", icon = lucide.ARROW_LEFT, o = {tip = ui.key_tip(i18n.tr("Back to the shells"), {.Escape, {}}), icon_font = ui.lucide_icons()}).clicked { app.settings_open = false }
+			if ui.button("back", icon = lucide.ARROW_LEFT, o = { tip = ui.key_tip(i18n.tr("Back to the shells"), { .Escape, {} }), icon_font = ui.lucide_icons() }).clicked { app.settings_open = false }
 		} else {
 			if app.updates.updater != nil {
 				phase := update.status(app.updates.updater).phase
@@ -365,7 +368,7 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 				if abs(z - 1) > 0.01 {
 					pct := fmt.temp("{}%", int(math.round(z * 100)))
 					ui.next({width = ui.text_size(), height = ui.px(em * TOOL_EM), radius = em * 0.4, font_size = math.round(em * 0.85)})
-					if ui.button("###zoom_reset", text = pct, o = {face = .Ghost, tip = ui.key_tip(i18n.tr("Reset zoom"), {.N0, {.Ctrl}})}).clicked {
+					if ui.button("###zoom_reset", text = pct, o = { face = .Ghost, tip = ui.key_tip(i18n.tr("Reset zoom"), { .N0, { .Ctrl } }) }).clicked {
 						ui.zoom_zone_reset(&pv.view.zone)
 						host_settle(app)
 					}
@@ -394,29 +397,31 @@ tab_icon :: proc(t: ^Tab_M) -> string {
 	rank := 0
 	icon := lucide.TERMINAL
 	if p := tab_pane(t, t.active); p != nil { icon = program_icon(p.program) }
+
 	for &p in t.panes {
 		r, i := 0, ""
 		switch {
-		case p.status == "blocked":                 r, i = 6, lucide.MESSAGE_CIRCLE_QUESTION_MARK
+		case p.status == "blocked": r, i = 6, lucide.MESSAGE_CIRCLE_QUESTION_MARK
 		case p.status == "error" || p.progress_error: r, i = 5, lucide.CIRCLE_X
 		case p.status == "working" || p.progress != -1: r, i = 4, lucide.LOADER
-		case p.status == "done":                    r, i = 3, lucide.CHECK_CIRCLE
-		case p.bell:                                r, i = 2, lucide.BELL
-		case p.last_exit > 0:                       r, i = 1, lucide.ALERT_CIRCLE
+		case p.status == "done": r, i = 3, lucide.CHECK_CIRCLE
+		case p.bell: r, i = 2, lucide.BELL
+		case p.last_exit > 0: r, i = 1, lucide.ALERT_CIRCLE
 		}
 		if r > rank { rank, icon = r, i }
 	}
+
 	return icon
 }
 
 // The icon of a program in the foreground (its name as program_name gives it); a shell at its prompt has none.
 program_icon :: proc(program: string) -> string {
 	switch program {
-	case "":                                                                       return lucide.TERMINAL
-	case "claude", "pi", "opencode", "codex", "aider", "gemini", "goose", "amp":   return lucide.BOT
-	case "nvim", "vim", "vi", "hx", "helix", "nano", "emacs", "kak", "micro":      return lucide.PENCIL
-	case "ssh", "mosh":                                                            return lucide.SERVER
-	case "htop", "btop", "top", "atop":                                            return lucide.ACTIVITY
+	case "": return lucide.TERMINAL
+	case "claude", "pi", "opencode", "codex", "aider", "gemini", "goose", "amp": return lucide.BOT
+	case "nvim", "vim", "vi", "hx", "helix", "nano", "emacs", "kak", "micro": return lucide.PENCIL
+	case "ssh", "mosh": return lucide.SERVER
+	case "htop", "btop", "top", "atop": return lucide.ACTIVITY
 	}
 	return lucide.PLAY
 }
@@ -461,9 +466,9 @@ build_body :: proc(app: ^App, em: f32) {
 // to an unreachable remote computer, and offers a direct action.
 @(private = "file")
 build_empty_state :: proc(app: ^App, em: f32) {
-	h := app.host
-	c := app.conn
-	state := c != nil ? c.state.load(.Acquire) : Conn_State.Lost
+	h        := app.host
+	c        := app.conn
+	state    := c != nil ?c.state.load(.Acquire): Conn_State.Lost
 	is_local := h == nil || app.hosts == nil || h == app.hosts.local
 
 	// Brief startup grace period while the local server starts (milliseconds on Linux) so startup never flickers.
@@ -474,51 +479,51 @@ build_empty_state :: proc(app: ^App, em: f32) {
 		return
 	}
 
-	icon := lucide.SERVER
+	icon    := lucide.SERVER
 	heading := i18n.tr("No computer connected")
-	detail := i18n.tr("No local Rex server is running. Add a remote computer to open its sessions.")
+	detail  := i18n.tr("No local Rex server is running. Add a remote computer to open its sessions.")
 	show_new_session := false
-	show_add_host := true
+	show_add_host    := true
 
 	if !is_local && h != nil {
-		addr := len(h.endpoints) > 0 ? h.endpoints[0] : ""
+		addr := len(h.endpoints) > 0 ?h.endpoints[0]: ""
 		switch state {
 		case .Connecting:
-			icon = lucide.LOADER
+			icon    = lucide.LOADER
 			heading = fmt.temp(i18n.tr("Connecting to {}…"), h.label)
-			detail = addr
+			detail  = addr
 			show_add_host = false
 		case .Ready:
-			icon = lucide.TERMINAL
+			icon    = lucide.TERMINAL
 			heading = fmt.temp(i18n.tr("No sessions on {}"), h.label)
-			detail = addr
+			detail  = addr
 			show_new_session = true
-			show_add_host = false
+			show_add_host    = false
 		case .Refused:
-			icon = lucide.SERVER_CRASH
+			icon    = lucide.SERVER_CRASH
 			heading = fmt.temp(i18n.tr("Connection refused by {}"), h.label)
-			detail = conn_why(c, addr)
+			detail  = conn_why(c, addr)
 		case .Lost:
-			icon = lucide.SERVER_OFF
+			icon    = lucide.SERVER_OFF
 			heading = fmt.temp(i18n.tr("Cannot reach {}"), h.label)
-			detail = conn_why(c, addr)
+			detail  = conn_why(c, addr)
 		}
 	} else {
 		switch state {
 		case .Ready:
-			icon = lucide.TERMINAL
+			icon    = lucide.TERMINAL
 			heading = i18n.tr("No sessions")
-			detail = ""
+			detail  = ""
 			show_new_session = true
-			show_add_host = false
+			show_add_host    = false
 		case .Connecting:
-			icon = lucide.LOADER
+			icon    = lucide.LOADER
 			heading = i18n.tr("Reaching the local Rex server…")
-			detail = i18n.tr("If no local server is installed, add a remote computer.")
+			detail  = i18n.tr("If no local server is installed, add a remote computer.")
 		case .Refused:
-			icon = lucide.SERVER_CRASH
+			icon    = lucide.SERVER_CRASH
 			heading = i18n.tr("Local Rex server refused the connection")
-			detail = conn_why(c, "")
+			detail  = conn_why(c, "")
 		case .Lost:
 			detail = conn_why(c, detail)
 		}
@@ -569,21 +574,21 @@ node_build :: proc(app: ^App, n: ^Node_M, t: ^Tab_M, path: string) {
 	across := n.axis == .Right
 	// (the room the split had in the last frame; a split new in this frame has none yet: its parent's, which it fills)
 	up := ui.parent_box().rect
-	ui.next({width = ui.fill(), height = ui.fill(), axis = across ? .X : .Y})
+	ui.next({width = ui.fill(), height = ui.fill(), axis = across ? .X: .Y})
 	b := ui.build_box({}, fmt.temp("###split_{}_{}", t.id, path))
 	// (the parent's scope is the if's: the children are built inside it)
 	if ui.parent(b) {
-		r := b.rect.max.x - b.rect.min.x > 1 ? b.rect : up
-		room := across ? r.max.x - r.min.x : r.max.y - r.min.y
-		key := split_key(t.id, path)
+		r     := b.rect.max.x - b.rect.min.x > 1 ?b.rect: up
+		room  := across ?r.max.x - r.min.x: r.max.y - r.min.y
+		key   := split_key(t.id, path)
 		ratio := n.ratio
 		if held_r, held := collections.get(&app.ratios, key); held { ratio = held_r }
 		first := math.round(max(room, 1) * ratio)
-		if across { ui.next({width = ui.px(first), height = ui.fill()}) } else { ui.next({width = ui.fill(), height = ui.px(first)}) }
+		if across { ui.next({ width = ui.px(first), height = ui.fill() }) } else { ui.next({ width = ui.fill(), height = ui.px(first) }) }
 		a := ui.build_box({.Clip}, fmt.temp("###split_a_{}_{}", t.id, path))
 		if ui.parent(a) { node_build(app, n.a, t, fmt.temp("{}a", path)) }
 		size := ratio
-		res := ui.splitter(fmt.temp("###handle_{}_{}", t.id, path), across ? .X : .Y, &size, 0.1, 0.9, {unit = max(room, 1), default_size = 0.5, flush = true})
+		res  := ui.splitter(fmt.temp("###handle_{}_{}", t.id, path), across ? .X: .Y, &size, 0.1, 0.9, {unit = max(room, 1), default_size = 0.5, flush = true})
 		if res.changed { _ = collections.set(&app.ratios, key, size) }
 		if res.finished {
 			resize_divider(app, t, n, size)
@@ -598,7 +603,9 @@ node_build :: proc(app: ^App, n: ^Node_M, t: ^Tab_M, path: string) {
 @(private = "file")
 split_key :: proc(tab: u32, path: string) -> u32 {
 	h := tab * 2654435761
+
 	for ch in path { h = h * 31 + u32(ch) }
+
 	return h
 }
 
@@ -611,8 +618,8 @@ pane_build :: proc(app: ^App, id: u32) {
 		return
 	}
 	pv.view.fixed = {pv.size_cols.load(.Acquire), pv.size_rows.load(.Acquire)}
-	style := term_style(app)
-	if app.settings.dim && id != app.focus { style.dim = app.theme_shown.light ? 0.12 : 0.32 }
+	style        := term_style(app)
+	if app.settings.dim && id != app.focus { style.dim = app.theme_shown.light ?0.12: 0.32 }
 	take := id == app.focus && app.focus_built != id
 	pv.view.zone.memory = &app.zooms
 	b, _ := termview.build(&pv.view, style, take_focus = take, zoom_key = pv.rex_id)
@@ -629,7 +636,7 @@ pane_build :: proc(app: ^App, id: u32) {
 }
 
 term_style :: proc(app: ^App) -> termview.Style {
-	bg := color_of(app.colors.background)
+	bg     := color_of(app.colors.background)
 	accent := ui.theme_color("accent")
 	return {
 		fonts = &app.shared.fonts, font = app.term_font, font_bold = app.term_bold, font_italic = app.term_italic, font_bold_italic = app.term_bold_italic,
@@ -649,18 +656,21 @@ color_of :: proc(x: u32) -> draw.Color { return draw.hex(x << 8 | 0xff) }
 colors_follow :: proc(app: ^App) {
 	if app.theme_shown.key == app.colors_key && app.colors_key != 0 { return }
 	app.colors_key = app.theme_shown.key
-	app.colors = term_colors(&app.theme_shown)
+	app.colors     = term_colors(&app.theme_shown)
 	if app.hosts == nil { return }
+
 	for h in hosts_shown(app.hosts) {
 		c := h.conn
 		if c == nil { continue }
 		sync.mutex_lock(&c.lock)
+
 		for entry in c.panes.entries {
 			if entry.state != .Occupied { continue }
 			pv := entry.value
 			termview.screen_colors(&pv.screen, app.colors.background, app.colors.foreground, app.colors.cursor, &app.colors.palette)
 			termview.recolour(&pv.view)
 		}
+
 		for entry in c.panes.entries {
 			if entry.state != .Occupied { continue }
 			pv := entry.value
@@ -668,6 +678,7 @@ colors_follow :: proc(app: ^App) {
 				json_quoted(pv.session_rex_id), json_quoted(pv.rex_id), term_colors_rex_json(&app.colors))
 			conn_call(c, "com.superlogical.terminal.set_theme", payload)
 		}
+
 		sync.mutex_unlock(&c.lock)
 	}
 }
@@ -678,12 +689,13 @@ focus_follow :: proc(app: ^App) {
 	if app.focus_asked == 0 { return }
 	m := app.model
 	if m == nil { return }
+
 	for &s in m.sessions {
 		for &t in s.tabs {
 			if tab_pane(&t, app.focus_asked) == nil { continue }
-			app.session = s.id
-			s.active = t.id
-			app.focus = app.focus_asked
+			app.session     = s.id
+			s.active        = t.id
+			app.focus       = app.focus_asked
 			app.focus_built = 0
 			app.focus_asked = 0
 			return
@@ -699,6 +711,7 @@ taskbar_follow :: proc(app: ^App) {
 	if s == nil { return }
 	sum, count, waiting, failed := 0, 0, 0, false
 	indeterminate := false
+
 	for &t in s.tabs {
 		for &p in t.panes {
 			if p.status == "blocked" { waiting += 1 }
@@ -706,12 +719,13 @@ taskbar_follow :: proc(app: ^App) {
 			if p.progress >= 0 { sum += p.progress; count += 1 } else if p.progress == -2 { indeterminate = true }
 		}
 	}
+
 	w := app.main.win
 	switch {
-	case failed:        platform.taskbar_progress(w, .Error, count > 0 ? f32(sum) / f32(count * 100) : 1)
-	case count > 0:     platform.taskbar_progress(w, .Normal, f32(sum) / f32(count * 100))
+	case failed: platform.taskbar_progress(w, .Error, count > 0 ?f32(sum) / f32(count * 100): 1)
+	case count > 0: platform.taskbar_progress(w, .Normal, f32(sum) / f32(count * 100))
 	case indeterminate: platform.taskbar_progress(w, .Indeterminate)
-	case:               platform.taskbar_progress(w, .None)
+	case: platform.taskbar_progress(w, .None)
 	}
 	platform.taskbar_badge(w, waiting)
 	platform.taskbar_attention(w, waiting > 0 && !w.active)
@@ -721,7 +735,7 @@ taskbar_follow :: proc(app: ^App) {
 title_follow :: proc(app: ^App) {
 	title := APP_TITLE
 	if t := shown_tab(app); t != nil {
-		s := shown_session(app)
+		s    := shown_session(app)
 		title = fmt.temp("{} — {}", tab_label(t), s.name)
 	}
 	if title != app.title_said {
@@ -746,11 +760,11 @@ status_words :: proc(app: ^App) -> string {
 	c := app.conn
 	if c == nil { return "" }
 	switch c.state.load(.Acquire) {
-	case .Ready:      return ""
+	case .Ready: return ""
 	case .Connecting:
 		if ui.now_ms() < CONNECTING_SAY_MS { ui.wake_within(&app.main.state, int(CONNECTING_SAY_MS)); return "" }
 		return i18n.tr("Reaching the server of the sessions…")
-	case .Lost:       return i18n.tr("The server does not answer: trying again (the shells go on)")
+	case .Lost: return i18n.tr("The server does not answer: trying again (the shells go on)")
 	case .Refused:
 		sync.mutex_lock(&c.lock)
 		defer sync.mutex_unlock(&c.lock)
@@ -765,7 +779,7 @@ build_status :: proc(app: ^App, em: f32, msg: string) {
 	ui.a11y({role = .Status, live = .Polite})
 	if ui.row(.Center) {
 		ui.space(ui.SPACE_3)
-		if ui.style({font_size = em * 0.88}) {
+		if ui.style({ font_size = em * 0.88 }) {
 			if ui.tags("weak") {
 				ui.next({width = ui.fill(), flags = {.Selectable}})
 				ui.label(fmt.temp("{}###status", msg))
@@ -779,8 +793,8 @@ build_status :: proc(app: ^App, em: f32, msg: string) {
 // The pane's menu
 
 MENU_WIDTH_EM :: 15
-SESSION_MENU  :: "###session_menu"
-TAB_MENU      :: "###tab_menu"
+SESSION_MENU :: "###session_menu"
+TAB_MENU :: "###tab_menu"
 
 menus_build :: proc(app: ^App, em: f32) {
 	host_menu_build(app, em)
@@ -841,13 +855,14 @@ tab_menu_build :: proc(app: ^App, em: f32) {
 		if ui.menu_item(i18n.tr("Close the tab"), ui.command_shortcut(ACTIONS[.Close_Tab]), icon = ACTIONS[.Close_Tab].icon).clicked { tab_close_id(app, t.rex_id) }
 		if ui.menu_item(i18n.tr("Close the other tabs"), "", disabled = len(s.tabs) < 2, icon = lucide.X).clicked {
 			for &o in s.tabs { if o.id != t.id { tab_close_id(app, o.rex_id) } }
+
 			tab_select(app, t.id)
 		}
 	}
 }
 
 item :: proc(app: ^App, a: Action) {
-	c := ACTIONS[a]
+	c   := ACTIONS[a]
 	sig := ui.menu_item(i18n.tr(c.label), ui.command_shortcut(c), checked = c.toggle && action_on(app, a), disabled = !action_enabled(app, a), icon = c.icon)
 	ui.act_command(sig.box, c.id)
 	if sig.clicked { action_run(app, a) }

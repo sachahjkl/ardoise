@@ -24,8 +24,8 @@ sidebar_filter_keeps_shell_input_separate :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	testing.expect(t, !sidebar_filter_focused(app))
 	testing.expect_value(t, app.sidebar.rows.count, 1)
-	h := app.hosts.local
-	model := Model{sessions = []Session_M{{id = 1, rex_id = "a", name = "first"}, {id = 2, rex_id = "b", name = "second"}}}
+	h      := app.hosts.local
+	model  := Model {sessions = []Session_M {{id = 1, rex_id = "a", name = "first"}, {id = 2, rex_id = "b", name = "second"}}}
 	h.model = &model
 	defer { h.model = nil }
 	session.frames(s, 2)
@@ -34,7 +34,7 @@ sidebar_filter_keeps_shell_input_separate :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	testing.expect(t, app.sidebar.rows.data[1].pinned)
 	from := session.center(session.wait_box(s, fmt.temp("sess_{:x}_1", uintptr(h))))
-	to := session.center(session.wait_box(s, fmt.temp("sess_{:x}_2", uintptr(h))))
+	to   := session.center(session.wait_box(s, fmt.temp("sess_{:x}_2", uintptr(h))))
 	session.drag(s, from, to)
 	session.frames(s, 2)
 	testing.expect(t, app.sidebar.rows.data[2].pinned, "dropping into the pinned group adopts its pin")
@@ -48,23 +48,26 @@ sidebar_filter_keeps_shell_input_separate :: proc(t: ^testing.T) {
 sidebar_restores_order_and_folds :: proc(t: ^testing.T) {
 	path := fmt.to_string("{}/sidebar.txt", testkit.temp_folder(t, "ardoise-sidebar"), allocator = os.heap_allocator())
 	defer memory.free(path, os.heap_allocator())
-	for i in 0 ..< 2 {
+
+	for i in 0..<2 {
 		app := app_open({headless = true, size = {900, 600}, pref_args = test_prefs(nil), zoom_path = path})
 		if !testing.expect(t, app != nil) { return }
 		defer app_close(app)
-		side := &app.sidebar
+		side  := &app.sidebar
 		began := time.monotonic_now()
+
 		for !side.loaded && time.monotonic_since(began) < 5 * time.Second { host.host_frame(&app.main) }
+
 		if !testing.expect(t, side.loaded) { return }
-		m := Model{sessions = []Session_M{
-			{id = 1, rex_id = "session:a", name = "first"},
-			{id = 2, rex_id = "session:b", name = "other", tabs = []Tab_M{
-				{id = 3, title = "build", panes = []Pane_M{{pwd = "/home/Project"}}},
-			}},
-		}}
-		a := Host{label = "local"}
-		b := Host{id = "remote", label = "work", model = &m}
-		hosts := []^Host{&a, &b}
+		m := Model {sessions = []Session_M {
+				{id = 1, rex_id = "session:a", name = "first"},
+				{id = 2, rex_id = "session:b", name = "other", tabs = []Tab_M {
+						{id = 3, title = "build", panes = []Pane_M {{pwd = "/home/Project"}}},
+					}},
+			}}
+		a     := Host {label = "local"}
+		b     := Host {id = "remote", label = "work", model = &m}
+		hosts := []^Host {&a, &b}
 		sidebar_project(side, hosts)
 		if i == 0 {
 			sidebar_set(app, "width", "19.5")
@@ -88,25 +91,27 @@ sidebar_restores_order_and_folds :: proc(t: ^testing.T) {
 @(test)
 session_hover_keeps_the_row_corners :: proc(t: ^testing.T) {
 	s, app := start_ui(t)
-	h := app.hosts.local
-	model := Model{sessions = []Session_M{
-		{id = 1, rex_id = "a", name = "work", tabs = []Tab_M{{id = 11, title = "build"}}},
-		{id = 2, rex_id = "b", name = "notes", tabs = []Tab_M{{id = 12, title = "draft"}}},
-	}}
+	h      := app.hosts.local
+	model := Model {sessions = []Session_M {
+			{id = 1, rex_id = "a", name = "work", tabs = []Tab_M {{id = 11, title = "build"}}},
+			{id = 2, rex_id = "b", name = "notes", tabs = []Tab_M {{id = 12, title = "draft"}}},
+		}}
 	h.model, app.host, app.model, app.session = &model, h, &model, 1
 	defer { h.model, app.model = nil, nil }
 	session.frames(s, 3)
-	for id in ([]int{1, 2}) {
+
+	for id in ([]int { 1, 2 }) {
 		session.move(s, session.center(session.get(s, fmt.temp("sess_{:x}_{}", uintptr(h), id))))
 		session.frames(s, 4)
 		session.advance(s, 250)
 		row := session.get(s, fmt.temp("session_row_{:x}_{}", uintptr(h), id))
 		face, _, _, _, _ := ui.row_face_of(&app.main.state, row)
-		left := session.center(session.get(s, fmt.temp("sess_chev_{:x}_{}", uintptr(h), id))).x - face.min.x
+		left  := session.center(session.get(s, fmt.temp("sess_chev_{:x}_{}", uintptr(h), id))).x - face.min.x
 		right := face.max.x - session.center(session.get(s, fmt.temp("sess_add_{:x}_{}", uintptr(h), id))).x
 		testing.expect(t, abs(left - right) <= 1, "the disclosure and add icons have equal edge spacing")
 		base := session.capture(s)
-		for action in ([]string{"chev", "pin", "add"}) {
+
+		for action in ([]string { "chev", "pin", "add" }) {
 			button := session.get(s, fmt.temp("sess_{}_{:x}_{}", action, uintptr(h), id))
 			session.move(s, session.center(button))
 			session.frames(s, 4)
@@ -117,22 +122,27 @@ session_hover_keeps_the_row_corners :: proc(t: ^testing.T) {
 				y := int(face.min.y) + 1
 				testing.expect(t, session.near(session.pixel(base, x, y), session.pixel(hover, x, y), 1), "one continuous rim")
 			}
-			for x in ([]int{int(face.min.x), int(face.max.x) - 1}) {
-				for y in ([]int{int(face.min.y), int(face.max.y) - 1}) {
+
+			for x in ([]int { int(face.min.x), int(face.max.x) - 1 }) {
+				for y in ([]int { int(face.min.y), int(face.max.y) - 1 }) {
 					testing.expect(t, session.near(session.pixel(base, x, y), session.pixel(hover, x, y)))
 				}
 			}
+
 			x, y := int(session.center(button).x), int(face.min.y) + 4
 			testing.expect(t, !session.near(session.pixel(base, x, y), session.pixel(hover, x, y), 1))
 			first, last := x, x
-			for i in int(button.rect.min.x) ..< int(button.rect.max.x) {
+
+			for i in int(button.rect.min.x)..<int(button.rect.max.x) {
 				if session.near(session.pixel(base, i, y), session.pixel(hover, i, y), 1) { continue }
 				first, last = min(first, i), max(last, i)
 			}
+
 			testing.expectf(t, abs(f32(first + last + 1) - 2 * session.center(button).x) <= 2,
 				"{} hover spans {}..{} around {}", action, first, last, session.center(button).x)
 		}
 	}
+
 	arrow := session.get(s, fmt.temp("sess_chev_{:x}_1", uintptr(h)))
 	session.click_at(s, arrow.rect.min + {1, 1})
 	session.frames(s, 2)
@@ -142,10 +152,10 @@ session_hover_keeps_the_row_corners :: proc(t: ^testing.T) {
 @(test)
 sidebar_reveals_matching_terminals_only :: proc(t: ^testing.T) {
 	s, app := start_ui(t)
-	h := app.hosts.local
-	model := Model{sessions = []Session_M{{id = 1, rex_id = "a", name = "work", tabs = []Tab_M{
-		{id = 2, title = "build"}, {id = 3, title = "notes"},
-	}}}}
+	h      := app.hosts.local
+	model := Model {sessions = []Session_M {{id = 1, rex_id = "a", name = "work", tabs = []Tab_M {
+					{id = 2, title = "build"}, {id = 3, title = "notes"},
+				}}}}
 	h.model = &model
 	defer { h.model = nil }
 	session.move(s, {600, 300})
@@ -184,7 +194,7 @@ sidebar_reveals_matching_terminals_only :: proc(t: ^testing.T) {
 
 @(test)
 sidebar_move_uses_rex_neighbors :: proc(t: ^testing.T) {
-	m := Model{sessions = []Session_M{{id = 1, rex_id = "a"}, {id = 2, rex_id = "b"}, {id = 3, rex_id = "c"}}}
+	m := Model {sessions = []Session_M {{id = 1, rex_id = "a"}, {id = 2, rex_id = "b"}, {id = 3, rex_id = "c"}}}
 	testing.expect_value(t, sidebar_move_payload(&m, 1, 2, true), `{"session_id":"a","before_session_id":"c"}`)
 	testing.expect_value(t, sidebar_move_payload(&m, 2, 1, true), `{"session_id":"b","before_session_id":"c"}`)
 	testing.expect_value(t, sidebar_move_payload(&m, 2, 3, true), `{"session_id":"b"}`)

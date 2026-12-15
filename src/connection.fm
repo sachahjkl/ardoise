@@ -28,73 +28,73 @@ Out_Kind :: enum u8 { Request, Input, Size, Stop }
 
 @(private = "file")
 Out :: struct {
-	kind:           Out_Kind,
-	method:         string,
-	session_rex_id: string,   // owned
-	block_rex_id:   string,   // owned
-	data:           string,   // owned: JSON payload (Request) or bytes (Input)
-	size:           Pane_Size,
-	done:           rex.Reply_Proc,
-	user:           rawptr,
+	kind:   Out_Kind,
+	method: string,
+	session_rex_id: string, // owned
+	block_rex_id:   string, // owned
+	data: string, // owned: JSON payload (Request) or bytes (Input)
+	size: Pane_Size,
+	done: rex.Reply_Proc,
+	user: rawptr,
 }
 
 Conn :: struct {
-	endpoints:     []string,              // where the host's server is, tried in order (owned; {""}: the local default)
-	at:            Atomic(int),           // the endpoint that answered last
-	label:         string,                // the host's name, shown (owned)
-	local:         bool,                  // this computer's server: started when missing, a first session made when empty
+	endpoints: []string, // where the host's server is, tried in order (owned; {""}: the local default)
+	at:        Atomic(int), // the endpoint that answered last
+	label:     string, // the host's name, shown (owned)
+	local:     bool, // this computer's server: started when missing, a first session made when empty
 	ssh_transport: Atomic(rex.Ssh_Transport),
-	hosts:         ^Hosts,                // the local connection reads the host list into it
+	hosts:         ^Hosts, // the local connection reads the host list into it
 	state:         Atomic(Conn_State),
 	stopping:      Atomic(bool),
 	reconnect_now: Atomic(bool),
-	wake:          proc(user: rawptr),
-	wake_user:     rawptr,
-	wake_owed:     Atomic(bool),
+	wake:      proc(user: rawptr),
+	wake_user: rawptr,
+	wake_owed: Atomic(bool),
 
-	ctrl:          ^rex.Control,
-	worker:        ^thread.Thread,
-	sender:        ^thread.Thread,
-	out_lock:      sync.Mutex,
-	out_cond:      sync.Cond,
-	outbox:        collections.Array(Out),
+	ctrl:     ^rex.Control,
+	worker:   ^thread.Thread,
+	sender:   ^thread.Thread,
+	out_lock: sync.Mutex,
+	out_cond: sync.Cond,
+	outbox:   collections.Array(Out),
 
-	lock:          sync.Mutex,
-	dial_ep:       string,                // active dialable endpoint (e.g. local SSH tunnel socket; owned, guarded by lock)
-	ssh_sess:      ^rex.Ssh_Session,      // retained ref for multiplexed streams when connected via built-in SSH (guarded by lock)
-	why:           string,                // last error/refusal (owned)
-	model:         ^Model,                // latest parsed model (handed to interface via model_take)
-	serial:        u64,
-	events:        collections.Array(string), // JSON events for the interface (exit, bell, ...)
-	panes:         collections.Map(u32, ^Pane_View),
-	graveyard:     collections.Array(^Pane_View),
-	estimate:      Pane_Size,
+	lock:      sync.Mutex,
+	dial_ep:   string, // active dialable endpoint (e.g. local SSH tunnel socket; owned, guarded by lock)
+	ssh_sess:  ^rex.Ssh_Session, // retained ref for multiplexed streams when connected via built-in SSH (guarded by lock)
+	why:       string, // last error/refusal (owned)
+	model:     ^Model, // latest parsed model (handed to interface via model_take)
+	serial:    u64,
+	events:    collections.Array(string), // JSON events for the interface (exit, bell, ...)
+	panes:     collections.Map(u32, ^Pane_View),
+	graveyard: collections.Array(^Pane_View),
+	estimate:  Pane_Size,
 
 	// Rex state (guarded by lock)
 	sessions:      collections.Array(Rex_Session_Entry),
-	views:         collections.Map(string, string),  // session_id -> raw JSON view
-	revisions:     collections.Map(string, i64),     // session_id -> highest applied revision
-	attached_sids: collections.Map(string, bool),    // sessions attached on the current control connection
-	tickets:       collections.Map(string, string),  // block_id -> unused bootstrap ticket
+	views:         collections.Map(string, string), // session_id -> raw JSON view
+	revisions:     collections.Map(string, i64), // session_id -> highest applied revision
+	attached_sids: collections.Map(string, bool), // sessions attached on the current control connection
+	tickets:       collections.Map(string, string), // block_id -> unused bootstrap ticket
 	asked_session: bool,
-	reconnect_tok: string,                // latest control reconnect token
+	reconnect_tok: string, // latest control reconnect token
 
 	// What is typed, per pane: Rex runs terminal.write calls at the same time, so two in flight can swap their text.
 	// One write per pane is in flight; what comes meanwhile waits in its lane and goes as one write after the reply.
-	lanes_lock:    sync.Mutex,
-	lanes:         collections.Map(string, ^Write_Lane), // block_id -> lane (owned)
+	lanes_lock: sync.Mutex,
+	lanes:      collections.Map(string, ^Write_Lane), // block_id -> lane (owned)
 
-	live:          collections.Map(string, ^Pane_Live),  // block_id -> what its program says (guarded by lock)
+	live: collections.Map(string, ^Pane_Live), // block_id -> what its program says (guarded by lock)
 
 	// Calls that make something (a session, a tab, a split) asked while the host was away or lost on the way: sent
 	// again when it is back, with the same idempotency_key, so Rex makes each once (guarded by lock).
-	retries:       collections.Array(^Retry),
+	retries: collections.Array(^Retry),
 }
 
 Retry :: struct {
 	conn:     ^Conn,
-	method:   string,   // owned
-	payload:  string,   // owned, with its idempotency_key
+	method:   string, // owned
+	payload:  string, // owned, with its idempotency_key
 	done:     rex.Reply_Proc,
 	user:     rawptr,
 	attempts: int,
@@ -105,9 +105,9 @@ RETRY_ATTEMPTS :: 5
 
 @(private = "file")
 Write_Lane :: struct {
-	conn:           ^Conn,
-	session_rex_id: string,   // owned
-	block_rex_id:   string,   // owned
+	conn: ^Conn,
+	session_rex_id: string, // owned
+	block_rex_id:   string, // owned
 	in_flight:      bool,
 	pending:        collections.Array(u8),
 }
@@ -117,26 +117,28 @@ conn_start :: proc(endpoints: []string, label: string = "", local: bool = true, 
 	heap := os.heap_allocator()
 	c, _ := memory.new(Conn, heap)
 	c.endpoints, _ = memory.make_slice(string, max(len(endpoints), 1), heap)
+
 	for e, i in endpoints { c.endpoints[i], _ = strings.clone(e, heap) }
-	c.label, _ = strings.clone(label, heap)
-	c.local = local
+
+	c.label, _      = strings.clone(label, heap)
+	c.local         = local
 	c.asked_session = folder_requested
 	c.ssh_transport.store(ssh_transport, .Release)
-	c.outbox = collections.array_make(Out, 0, heap)
-	c.events = collections.array_make(string, 0, heap)
-	c.panes = collections.map_make(u32, ^Pane_View, 8, heap)
-	c.graveyard = collections.array_make(^Pane_View, 0, heap)
-	c.sessions = collections.array_make(Rex_Session_Entry, 0, heap)
-	c.views = collections.map_make(string, string, 8, heap)
-	c.revisions = collections.map_make(string, i64, 8, heap)
+	c.outbox        = collections.array_make(Out, 0, heap)
+	c.events        = collections.array_make(string, 0, heap)
+	c.panes         = collections.map_make(u32, ^Pane_View, 8, heap)
+	c.graveyard     = collections.array_make(^Pane_View, 0, heap)
+	c.sessions      = collections.array_make(Rex_Session_Entry, 0, heap)
+	c.views         = collections.map_make(string, string, 8, heap)
+	c.revisions     = collections.map_make(string, i64, 8, heap)
 	c.attached_sids = collections.map_make(string, bool, 8, heap)
-	c.tickets = collections.map_make(string, string, 8, heap)
-	c.lanes = collections.map_make(string, ^Write_Lane, 8, heap)
-	c.live = collections.map_make(string, ^Pane_Live, 8, heap)
-	c.retries = collections.array_make(^Retry, 0, heap)
+	c.tickets       = collections.map_make(string, string, 8, heap)
+	c.lanes         = collections.map_make(string, ^Write_Lane, 8, heap)
+	c.live     = collections.map_make(string, ^Pane_Live, 8, heap)
+	c.retries  = collections.array_make(^Retry, 0, heap)
 	c.estimate = {cols = 100, rows = 30}
-	c.worker = thread.create_and_start_with_poly_data(c, conn_run, context)
-	c.sender = thread.create_and_start_with_poly_data(c, conn_send, context)
+	c.worker   = thread.create_and_start_with_poly_data(c, conn_run, context)
+	c.sender   = thread.create_and_start_with_poly_data(c, conn_send, context)
 	trace_mark(.Server_Asked)
 	return c
 }
@@ -156,30 +158,35 @@ conn_stop :: proc(c: ^Conn) {
 	// A reader can still need the connection lock to finish a prompt callback.
 	sync.mutex_lock(&c.lock)
 	first_live := c.graveyard.count
+
 	for entry in c.panes.entries {
 		if entry.state != .Occupied { continue }
 		pv := entry.value
 		pv.gone.store(true, .Release)
 		_ = collections.append(&c.graveyard, pv)
 	}
+
 	collections.clear(&c.panes)
 	sync.mutex_unlock(&c.lock)
+
 	for pv in collections.to_slice(&c.graveyard)[first_live:] {
 		sync.mutex_lock(&pv.stream_lock)
-		st := pv.stream
+		st       := pv.stream
 		pv.stream = nil
 		sync.mutex_unlock(&pv.stream_lock)
 		if st != nil { rex.stream_close(st) }
 	}
+
 	sync.mutex_lock(&c.lock)
 	memory.free(c.dial_ep, heap)
-	c.dial_ep = ""
-	old_sess := c.ssh_sess
+	c.dial_ep  = ""
+	old_sess  := c.ssh_sess
 	c.ssh_sess = nil
 	sync.mutex_unlock(&c.lock)
 	rex.ssh_session_release(old_sess)
 	// Wait briefly for detached stream threads to drop holds
 	began := time.monotonic_now()
+
 	for c.graveyard.count > 0 && time.monotonic_since(began) < 2 * time.Second {
 		for i := c.graveyard.count - 1; i >= 0; i -= 1 {
 			if c.graveyard.data[i].holds.load(.Acquire) == 0 {
@@ -187,43 +194,61 @@ conn_stop :: proc(c: ^Conn) {
 				_ = collections.unordered_remove(&c.graveyard, i)
 			}
 		}
+
 		if c.graveyard.count > 0 { thread.sleep(2 * time.Millisecond) }
 	}
+
 	for pv in collections.to_slice(&c.graveyard) { pane_view_free(pv) }
+
 	collections.destroy(&c.graveyard)
 	collections.destroy(&c.panes)
 	model_free(c.model)
+
 	for e in collections.to_slice(&c.events) { memory.free(e, heap) }
+
 	collections.destroy(&c.events)
+
 	for o in collections.to_slice(&c.outbox) { out_free(o) }
+
 	collections.destroy(&c.outbox)
+
 	for s in collections.to_slice(&c.sessions) {
 		memory.free(s.rex_id, heap)
 		memory.free(s.label, heap)
 	}
+
 	collections.destroy(&c.sessions)
+
 	for entry in c.views.entries {
 		if entry.state != .Occupied { continue }
 		memory.free(entry.key, heap)
 		memory.free(entry.value, heap)
 	}
+
 	collections.destroy(&c.views)
+
 	for entry in c.revisions.entries {
 		if entry.state != .Occupied { continue }
 		memory.free(entry.key, heap)
 	}
+
 	collections.destroy(&c.revisions)
+
 	for entry in c.attached_sids.entries {
 		if entry.state != .Occupied { continue }
 		memory.free(entry.key, heap)
 	}
+
 	collections.destroy(&c.attached_sids)
+
 	for entry in c.tickets.entries {
 		if entry.state != .Occupied { continue }
 		memory.free(entry.key, heap)
 		memory.free(entry.value, heap)
 	}
+
 	collections.destroy(&c.tickets)
+
 	for entry in c.lanes.entries {
 		if entry.state != .Occupied { continue }
 		l := entry.value
@@ -232,12 +257,17 @@ conn_stop :: proc(c: ^Conn) {
 		collections.destroy(&l.pending)
 		memory.free(l, heap)
 	}
+
 	collections.destroy(&c.lanes)
 	pane_live_free(c)
+
 	for r in collections.to_slice(&c.retries) { retry_free(r) }
+
 	collections.destroy(&c.retries)
 	memory.free(c.why, heap)
+
 	for e in c.endpoints { memory.free(e, heap) }
+
 	memory.free(c.endpoints, heap)
 	memory.free(c.label, heap)
 	memory.free(c.reconnect_tok, heap)
@@ -257,11 +287,11 @@ conn_why :: proc(c: ^Conn, otherwise: string) -> string {
 	if c == nil { return otherwise }
 	sync.mutex_lock(&c.lock)
 	defer sync.mutex_unlock(&c.lock)
-	return c.why != "" ? fmt.temp("{}: {}", otherwise, c.why) : otherwise
+	return c.why != "" ?fmt.temp("{}: {}", otherwise, c.why): otherwise
 }
 
 // The actions this window performs for other clients (client.perform), declared after each connection.
-CLIENT_URL_OPEN     :: "client.url.open"
+CLIENT_URL_OPEN :: "client.url.open"
 CLIENT_ACTIONS_JSON :: `{"server_actions":"none","actions":[{"name":"client.url.open","kind":"client","title":"Open URL","description":"Opens a URL with the app this computer uses for it, such as the browser.","args":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}]}`
 
 // Updates the SSH transport mode for a remote connection and triggers a reconnect when changed.
@@ -282,9 +312,9 @@ conn_reconnect_now :: proc(c: ^Conn) {
 // Caller must release the returned `ssh_sess` with `rex.ssh_session_release`.
 conn_stream_target :: proc(c: ^Conn, allocator: Allocator = context.temp_allocator) -> (endpoint: string, ssh_sess: ^rex.Ssh_Session) {
 	sync.mutex_lock(&c.lock)
-	ep := c.dial_ep != "" ? c.dial_ep : c.endpoints[c.at.load(.Acquire)]
+	ep         := c.dial_ep != "" ?c.dial_ep: c.endpoints[c.at.load(.Acquire)]
 	endpoint, _ = strings.clone(ep, allocator)
-	ssh_sess = rex.ssh_session_retain(c.ssh_sess)
+	ssh_sess    = rex.ssh_session_retain(c.ssh_sess)
 	sync.mutex_unlock(&c.lock)
 	return
 }
@@ -292,7 +322,7 @@ conn_stream_target :: proc(c: ^Conn, allocator: Allocator = context.temp_allocat
 // The endpoint that answered (a stream opens on the same server).
 conn_endpoint :: proc(c: ^Conn, allocator: Allocator = context.temp_allocator) -> string {
 	sync.mutex_lock(&c.lock)
-	ep := c.dial_ep != "" ? c.dial_ep : c.endpoints[c.at.load(.Acquire)]
+	ep     := c.dial_ep != "" ?c.dial_ep: c.endpoints[c.at.load(.Acquire)]
 	res, _ := strings.clone(ep, allocator)
 	sync.mutex_unlock(&c.lock)
 	return res
@@ -318,46 +348,50 @@ conn_call :: proc(c: ^Conn, method: string, params: string = "", done: rex.Reply
 
 conn_input :: proc(c: ^Conn, session_rex_id, block_rex_id, bytes: string) {
 	if c == nil || session_rex_id == "" || block_rex_id == "" || bytes == "" { return }
-	heap := os.heap_allocator()
-	sid, _ := strings.clone(session_rex_id, heap)
-	bid, _ := strings.clone(block_rex_id, heap)
+	heap    := os.heap_allocator()
+	sid, _  := strings.clone(session_rex_id, heap)
+	bid, _  := strings.clone(block_rex_id, heap)
 	data, _ := strings.clone(bytes, heap)
 	conn_out(c, {
-		kind           = .Input,
-		session_rex_id = sid,
-		block_rex_id   = bid,
-		data           = data,
-	})
+			kind = .Input,
+			session_rex_id = sid,
+			block_rex_id   = bid,
+			data = data,
+		})
 }
 
 conn_size :: proc(c: ^Conn, session_rex_id, block_rex_id: string, size: Pane_Size) {
 	if c == nil || session_rex_id == "" || block_rex_id == "" { return }
-	heap := os.heap_allocator()
+	heap   := os.heap_allocator()
 	sid, _ := strings.clone(session_rex_id, heap)
 	bid, _ := strings.clone(block_rex_id, heap)
 	conn_out(c, {
-		kind           = .Size,
-		session_rex_id = sid,
-		block_rex_id   = bid,
-		size           = size,
-	})
+			kind = .Size,
+			session_rex_id = sid,
+			block_rex_id   = bid,
+			size = size,
+		})
 }
 
 @(private = "file")
 conn_send :: proc(c: ^Conn) {
-	heap := os.heap_allocator()
+	heap    := os.heap_allocator()
 	scratch := memory.growing_arena_make(heap)
 	defer memory.destroy(&scratch)
-	context = Context{allocator = heap, temp_allocator = memory.allocator(&scratch)}
-	batch := collections.array_make(Out, 0, heap)
+	context = Context {allocator = heap, temp_allocator = memory.allocator(&scratch)}
+	batch  := collections.array_make(Out, 0, heap)
 	defer collections.destroy(&batch)
+
 	for {
 		sync.mutex_lock(&c.out_lock)
+
 		for c.outbox.count == 0 { sync.cond_wait(&c.out_cond, &c.out_lock) }
+
 		collections.clear(&batch)
 		_ = collections.append_slice(&batch, collections.to_slice(&c.outbox))
 		collections.clear(&c.outbox)
 		sync.mutex_unlock(&c.out_lock)
+
 		for o in collections.to_slice(&batch) {
 			if o.kind == .Stop { out_free(o); return }
 			ctrl := c.ctrl
@@ -389,6 +423,7 @@ conn_send :: proc(c: ^Conn) {
 			}
 			out_free(o)
 		}
+
 		memory.clear(&scratch)
 	}
 }
@@ -402,12 +437,12 @@ conn_call_safe :: proc(c: ^Conn, method, payload: string, done: rex.Reply_Proc =
 	crypto.rand_bytes(key[:])
 	hex_buf: [32]u8
 	hex_out, _ := base.hex_encode_into(hex_buf[:], key[:])
-	body := strings.trim_left_space(payload)
+	body       := strings.trim_left_space(payload)
 	if !strings.has_prefix(body, "{") { return }
-	sep := strings.trim_space(body[1:]) == "}" ? "" : ","
-	r, _ := memory.new(Retry, heap)
+	sep       := strings.trim_space(body[1:]) == "}" ?"": ","
+	r, _      := memory.new(Retry, heap)
 	m_copy, _ := strings.clone(method, heap)
-	r^ = {conn = c, method = m_copy, done = done, user = user}
+	r^         = {conn = c, method = m_copy, done = done, user = user}
 	r.payload = fmt.to_string(`{{"idempotency_key":"{}"{}{}`,
 		string(hex_out), sep, body[1:], allocator = heap)
 	retry_send(r)
@@ -424,19 +459,19 @@ conn_retries_pending :: proc(c: ^Conn) -> int {
 retry_send :: proc(r: ^Retry) {
 	r.attempts += 1
 	conn_call(r.conn, r.method, r.payload, proc(user: rawptr, res, ec, em: string) {
-		r := (^Retry)(user)
-		c := r.conn
-		// (the reader may hold the control's lock on this path: no call from here, only the list)
-		lost := ec == "offline" || ec == "closed" || ec == "timeout"
-		if lost && r.attempts < RETRY_ATTEMPTS && !c.stopping.load(.Acquire) {
-			sync.mutex_lock(&c.lock)
-			_ = collections.append(&c.retries, r)
-			sync.mutex_unlock(&c.lock)
-			return
-		}
-		if r.done != nil { r.done(r.user, res, ec, em) }
-		retry_free(r)
-	}, r)
+			r := (^Retry)(user)
+			c := r.conn
+			// (the reader may hold the control's lock on this path: no call from here, only the list)
+			lost := ec == "offline" || ec == "closed" || ec == "timeout"
+			if lost && r.attempts < RETRY_ATTEMPTS && !c.stopping.load(.Acquire) {
+				sync.mutex_lock(&c.lock)
+				_ = collections.append(&c.retries, r)
+				sync.mutex_unlock(&c.lock)
+				return
+			}
+			if r.done != nil { r.done(r.user, res, ec, em) }
+			retry_free(r)
+		}, r)
 }
 
 // The connection is back: every kept call goes again, with its key.
@@ -446,6 +481,7 @@ retries_send :: proc(c: ^Conn) {
 	kept, _ := slice.clone(collections.to_slice(&c.retries), context.temp_allocator)
 	collections.clear(&c.retries)
 	sync.mutex_unlock(&c.lock)
+
 	for r in kept { retry_send(r) }
 }
 
@@ -464,18 +500,18 @@ lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string) {
 	sync.mutex_lock(&c.lanes_lock)
 	l, _ := collections.get(&c.lanes, block_rex_id)
 	if l == nil {
-		l, _ = memory.new(Write_Lane, heap)
+		l, _   = memory.new(Write_Lane, heap)
 		l.conn = c
 		l.session_rex_id, _ = strings.clone(session_rex_id, heap)
-		l.block_rex_id, _ = strings.clone(block_rex_id, heap)
+		l.block_rex_id, _   = strings.clone(block_rex_id, heap)
 		l.pending = collections.array_make(u8, 0, heap)
-		_ = collections.set(&c.lanes, l.block_rex_id, l)
+		_         = collections.set(&c.lanes, l.block_rex_id, l)
 	} else if l.session_rex_id != session_rex_id {
 		// Rex preserves the block ID when a tab moves between sessions.
 		memory.free(l.session_rex_id, heap)
 		l.session_rex_id, _ = strings.clone(session_rex_id, heap)
 	}
-	_ = collections.append_slice(&l.pending, transmute([]u8)data)
+	_     = collections.append_slice(&l.pending, transmute([]u8) data)
 	send := !l.in_flight
 	defer pane_live_typed(c, block_rex_id)
 	if send { l.in_flight = true }
@@ -504,49 +540,54 @@ lane_send :: proc(l: ^Write_Lane) {
 	sync.mutex_unlock(&c.lanes_lock)
 	defer memory.free(payload, heap)
 	rex.control_call(ctrl, "com.superlogical.terminal.write", payload, proc(user: rawptr, _res, ec, _em: string) {
-		l := (^Write_Lane)(user)
-		c := l.conn
-		if ec != "" {
-			// (the reader may hold the control's lock here: no call from this path)
-			sync.mutex_lock(&c.lanes_lock)
-			collections.clear(&l.pending)
-			l.in_flight = false
-			sync.mutex_unlock(&c.lanes_lock)
-			return
-		}
-		lane_send(l)
-	}, l)
+			l := (^Write_Lane)(user)
+			c := l.conn
+			if ec != "" {
+				// (the reader may hold the control's lock here: no call from this path)
+				sync.mutex_lock(&c.lanes_lock)
+				collections.clear(&l.pending)
+				l.in_flight = false
+				sync.mutex_unlock(&c.lanes_lock)
+				return
+			}
+			lane_send(l)
+		}, l)
 }
 
 @(private = "file")
 conn_run :: proc(c: ^Conn) {
-	heap := os.heap_allocator()
+	heap    := os.heap_allocator()
 	scratch := memory.growing_arena_make(heap)
 	defer memory.destroy(&scratch)
-	context = Context{allocator = heap, temp_allocator = memory.allocator(&scratch)}
-	tries := 0
+	context = Context {allocator = heap, temp_allocator = memory.allocator(&scratch)}
+	tries  := 0
+
 	for !c.stopping.load(.Acquire) {
 		// (each endpoint in turn, from the first: the list's order is the person's preference)
 		ctrl: ^rex.Control
 		why: string
+
 		for ep, i in c.endpoints {
 			ctrl, why = rex.control_connect(ep, APP_TITLE, APP_VERSION, conn_hooks(c), c.reconnect_tok, autostart = c.local && i == 0, ssh_transport = c.ssh_transport.load(.Acquire))
 			if ctrl != nil { c.at.store(i, .Release); break }
 			if c.stopping.load(.Acquire) { return }
 		}
+
 		if ctrl == nil {
 			sync.mutex_lock(&c.lock)
 			memory.free(c.why, heap)
 			c.why, _ = strings.clone(why, heap)
 			sync.mutex_unlock(&c.lock)
-			tries += 1
+			tries   += 1
 			refused := strings.contains(why, " 403 ") || strings.contains(why, "refused")
-			c.state.store(refused ? Conn_State.Refused : (tries == 1 ? Conn_State.Connecting : Conn_State.Lost), .Release)
+			c.state.store(refused ?Conn_State.Refused: (tries == 1 ?Conn_State.Connecting: Conn_State.Lost), .Release)
 			conn_wake(c)
+
 			for wait := min(50 << uint(min(tries, 6)), 3000); wait > 0 && !c.stopping.load(.Acquire); wait -= 10 {
 				if c.reconnect_now.exchange(false, .Acq_Rel) { tries = 0; break }
 				thread.sleep(10 * time.Millisecond)
 			}
+
 			memory.clear(&scratch)
 			continue
 		}
@@ -560,8 +601,8 @@ conn_run :: proc(c: ^Conn) {
 		sync.mutex_lock(&c.lock)
 		memory.free(c.dial_ep, heap)
 		c.dial_ep, _ = strings.clone(ctrl.endpoint, heap)
-		prev_sess := c.ssh_sess
-		c.ssh_sess = rex.ssh_session_retain(ctrl.ssh_sess)
+		prev_sess   := c.ssh_sess
+		c.ssh_sess   = rex.ssh_session_retain(ctrl.ssh_sess)
 		sync.mutex_unlock(&c.lock)
 		rex.ssh_session_release(prev_sess)
 		c.state.store(.Ready, .Release)
@@ -570,7 +611,9 @@ conn_run :: proc(c: ^Conn) {
 		conn_call(c, "client.keymap", CLIENT_ACTIONS_JSON)
 		if c.hosts != nil { hosts_refresh(c) }
 		conn_wake(c)
+
 		for c.state.load(.Acquire) == .Ready && !c.stopping.load(.Acquire) { thread.sleep(20 * time.Millisecond) }
+
 		if c.stopping.load(.Acquire) { return }
 		c.ctrl = nil
 		sync.mutex_lock(&c.lock)
@@ -585,7 +628,7 @@ conn_run :: proc(c: ^Conn) {
 
 @(private = "file")
 conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
-	req := `{"event_scope":"session","data_tickets":[{"creator_name":"com.superlogical.terminal","data_ref_id":"terminal","subprotocol":"rex.data.terminal.v1"}]}`
+	req        := `{"event_scope":"session","data_tickets":[{"creator_name":"com.superlogical.terminal","data_ref_id":"terminal","subprotocol":"rex.data.terminal.v1"}]}`
 	res, ec, _ := rex.control_call_wait(ctrl, "session.bootstrap", req, allocator = context.temp_allocator)
 	if ec != "" { return }
 	v, err := json.parse(res, allocator = context.temp_allocator)
@@ -593,17 +636,21 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 
 	heap := os.heap_allocator()
 	sync.mutex_lock(&c.lock)
+
 	// Reset connection-scoped attachment state
 	for entry in c.attached_sids.entries {
 		if entry.state != .Occupied { continue }
 		memory.free(entry.key, heap)
 	}
+
 	collections.clear(&c.attached_sids)
+
 	for entry in c.tickets.entries {
 		if entry.state != .Occupied { continue }
 		memory.free(entry.key, heap)
 		memory.free(entry.value, heap)
 	}
+
 	collections.clear(&c.tickets)
 
 	// 1. Pre-issued data tickets for every visible terminal block
@@ -612,9 +659,9 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 			bid := json_text(item, "block_id")
 			tok := json_text(item, "ticket")
 			if bid != "" && tok != "" {
-				k, _ := strings.clone(bid, heap)
+				k, _   := strings.clone(bid, heap)
 				val, _ := strings.clone(tok, heap)
-				_ = collections.set(&c.tickets, k, val)
+				_       = collections.set(&c.tickets, k, val)
 			}
 		}
 	}
@@ -643,26 +690,31 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 		}
 	}
 	empty := c.sessions.count == 0
-	ask := empty && !c.asked_session && c.local
+	ask   := empty && !c.asked_session && c.local
 	if ask { c.asked_session = true }
 	conn_rebuild_model_locked(c)
 	kept := collections.array_make(^Pane_View, c.panes.count, context.temp_allocator)
+
 	for entry in c.panes.entries {
 		if entry.state != .Occupied { continue }
 		_ = collections.append(&kept, entry.value)
 	}
+
 	other_sids := collections.array_make(string, c.sessions.count, context.temp_allocator)
+
 	for entry in collections.to_slice(&c.sessions) {
 		if entry.rex_id != "" && entry.rex_id != selected_sid {
 			sid_dup, _ := strings.clone(entry.rex_id, context.temp_allocator)
 			_ = collections.append(&other_sids, sid_dup)
 		}
 	}
+
 	sync.mutex_unlock(&c.lock)
 
 	// Non-blocking startup metadata sync: probe the selected session's blocks and fetch views for all other sessions
 	// so every sidebar session restores its tab tree, running program icons, titles, and status dots automatically.
 	if selected_sid != "" && var_sel_view != nil { conn_probe_view_blocks(c, selected_sid, var_sel_view) }
+
 	for sid in collections.to_slice(&other_sids) { conn_fetch_view(c, sid) }
 
 	// The panes shown before the control connection was lost read streams of that connection: open them again.
@@ -670,12 +722,12 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 
 	if ask {
 		rex.control_call(ctrl, "session.create", `{"initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`, proc(user: rawptr, res, ec, _em: string) {
-			if ec != "" { return }
-			c := (^Conn)(user)
-			v, err := json.parse(res, allocator = context.temp_allocator)
-			if err.kind != .None { return }
-			if sid := json_text(v, "session_id"); sid != "" { conn_attach_session(c, sid) }
-		}, c)
+				if ec != "" { return }
+				c      := (^Conn)(user)
+				v, err := json.parse(res, allocator = context.temp_allocator)
+				if err.kind != .None { return }
+				if sid := json_text(v, "session_id"); sid != "" { conn_attach_session(c, sid) }
+			}, c)
 	} else if !has_selected && c.sessions.count > 0 {
 		sync.mutex_lock(&c.lock)
 		first, _ := strings.clone(c.sessions.data[0].rex_id, context.temp_allocator)
@@ -690,27 +742,27 @@ conn_attach_session :: proc(c: ^Conn, sid: string) {
 	if c == nil || sid == "" { return }
 	payload := fmt.temp(`{{"session_id":{}}}`, json_quoted(sid))
 	conn_call(c, "session.attach", payload, proc(user: rawptr, res, ec, _em: string) {
-		if ec != "" { return }
-		c := (^Conn)(user)
-		v, err := json.parse(res, allocator = context.temp_allocator)
-		if err.kind != .None { return }
-		view_v := json_field(v, "view")
-		if view_v == nil { return }
-		sid := json_text(view_v, "session_id")
-		rev := json_int(view_v, "revision")
-		raw_view := extract_view_json(res)
-		if sid == "" || raw_view == "" { return }
-		sync.mutex_lock(&c.lock)
-		if !collections.has(&c.attached_sids, sid) {
-			sid_copy, _ := strings.clone(sid, os.heap_allocator())
-			_ = collections.set(&c.attached_sids, sid_copy, true)
-		}
-		conn_view_set_locked(c, sid, rev, raw_view)
-		conn_rebuild_model_locked(c)
-		sync.mutex_unlock(&c.lock)
-		conn_probe_view_blocks(c, sid, view_v)
-		conn_wake(c)
-	}, c)
+			if ec != "" { return }
+			c      := (^Conn)(user)
+			v, err := json.parse(res, allocator = context.temp_allocator)
+			if err.kind != .None { return }
+			view_v := json_field(v, "view")
+			if view_v == nil { return }
+			sid      := json_text(view_v, "session_id")
+			rev      := json_int(view_v, "revision")
+			raw_view := extract_view_json(res)
+			if sid == "" || raw_view == "" { return }
+			sync.mutex_lock(&c.lock)
+			if !collections.has(&c.attached_sids, sid) {
+				sid_copy, _ := strings.clone(sid, os.heap_allocator())
+				_ = collections.set(&c.attached_sids, sid_copy, true)
+			}
+			conn_view_set_locked(c, sid, rev, raw_view)
+			conn_rebuild_model_locked(c)
+			sync.mutex_unlock(&c.lock)
+			conn_probe_view_blocks(c, sid, view_v)
+			conn_wake(c)
+		}, c)
 }
 
 @(private = "file")
@@ -718,20 +770,20 @@ conn_fetch_view :: proc(c: ^Conn, sid: string) {
 	if sid == "" { return }
 	payload := fmt.temp(`{{"session_id":{}}}`, json_quoted(sid))
 	conn_call(c, "session.view", payload, proc(user: rawptr, res, ec, _em: string) {
-		if ec != "" { return }
-		c := (^Conn)(user)
-		v, err := json.parse(res, allocator = context.temp_allocator)
-		if err.kind != .None { return }
-		sid := json_text(v, "session_id")
-		rev := json_int(v, "revision")
-		if sid == "" { return }
-		sync.mutex_lock(&c.lock)
-		conn_view_set_locked(c, sid, rev, res)
-		conn_rebuild_model_locked(c)
-		sync.mutex_unlock(&c.lock)
-		conn_probe_view_blocks(c, sid, v)
-		conn_wake(c)
-	}, c)
+			if ec != "" { return }
+			c      := (^Conn)(user)
+			v, err := json.parse(res, allocator = context.temp_allocator)
+			if err.kind != .None { return }
+			sid := json_text(v, "session_id")
+			rev := json_int(v, "revision")
+			if sid == "" { return }
+			sync.mutex_lock(&c.lock)
+			conn_view_set_locked(c, sid, rev, res)
+			conn_rebuild_model_locked(c)
+			sync.mutex_unlock(&c.lock)
+			conn_probe_view_blocks(c, sid, v)
+			conn_wake(c)
+		}, c)
 }
 
 // Queues non-blocking title/process/status/pwd probes for every block in a session view so sidebar tab icons and
@@ -740,10 +792,13 @@ conn_fetch_view :: proc(c: ^Conn, sid: string) {
 conn_probe_view_blocks :: proc(c: ^Conn, sid: string, view_v: json.Value) {
 	if c == nil || sid == "" || view_v == nil { return }
 	win_slice, _ := json.as_array(json_field(view_v, "windows"))
+
 	for wv in win_slice {
 		layer_slice, _ := json.as_array(json_field(wv, "layers"))
+
 		for lv in layer_slice {
 			block_slice, _ := json.as_array(json_field(lv, "blocks"))
+
 			for bv in block_slice {
 				if bid := json_text(bv, "block_id"); bid != "" {
 					pane_live_probe(c, sid, bid)
@@ -756,16 +811,16 @@ conn_probe_view_blocks :: proc(c: ^Conn, sid: string, view_v: json.Value) {
 @(private = "file")
 conn_refresh_sessions :: proc(c: ^Conn) {
 	conn_call(c, "session.list", "", proc(user: rawptr, res, ec, _em: string) {
-		if ec != "" { return }
-		c := (^Conn)(user)
-		v, err := json.parse(res, allocator = context.temp_allocator)
-		if err.kind != .None { return }
-		sync.mutex_lock(&c.lock)
-		conn_sessions_replace_locked(c, json_field(v, "sessions"))
-		conn_rebuild_model_locked(c)
-		sync.mutex_unlock(&c.lock)
-		conn_wake(c)
-	}, c)
+			if ec != "" { return }
+			c      := (^Conn)(user)
+			v, err := json.parse(res, allocator = context.temp_allocator)
+			if err.kind != .None { return }
+			sync.mutex_lock(&c.lock)
+			conn_sessions_replace_locked(c, json_field(v, "sessions"))
+			conn_rebuild_model_locked(c)
+			sync.mutex_unlock(&c.lock)
+			conn_wake(c)
+		}, c)
 }
 
 @(private = "file")
@@ -776,7 +831,7 @@ conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 			c := (^Conn)(user)
 			switch name {
 			case "session_view_changed":
-				rev := json_int(pl, "revision")
+				rev  := json_int(pl, "revision")
 				need := false
 				sync.mutex_lock(&c.lock)
 				if cur, has := collections.get(&c.revisions, sid); !has || rev > cur { need = true }
@@ -793,10 +848,10 @@ conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 				// (an action asked of this window, such as rex open's client.url.open: the interface does it and replies)
 				sync.mutex_lock(&c.lock)
 				_ = collections.append(&c.events, fmt.to_string(
-					`{{"event":"perform","call_id":{},"action":{},"url":{}}}`,
-					json_quoted(json_text(pl, "call_id")),
-					json_quoted(json_text(pl, "action")),
-					json_quoted(json_text(json_field(pl, "args"), "url")), allocator = os.heap_allocator()))
+						`{{"event":"perform","call_id":{},"action":{},"url":{}}}`,
+						json_quoted(json_text(pl, "call_id")),
+						json_quoted(json_text(pl, "action")),
+						json_quoted(json_text(json_field(pl, "args"), "url")), allocator = os.heap_allocator()))
 				sync.mutex_unlock(&c.lock)
 				conn_wake(c)
 			case "hosts_changed":
@@ -814,20 +869,23 @@ conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 @(private = "file")
 conn_sessions_replace_locked :: proc(c: ^Conn, arr_val: json.Value) {
 	heap := os.heap_allocator()
+
 	for s in collections.to_slice(&c.sessions) {
 		memory.free(s.rex_id, heap)
 		memory.free(s.label, heap)
 	}
+
 	collections.clear(&c.sessions)
 	arr, ok := json.as_array(arr_val)
 	if !ok { return }
+
 	for sv in arr {
 		sid := json_text(sv, "session_id")
 		lbl := json_text(sv, "label")
 		if sid != "" {
 			sid_copy, _ := strings.clone(sid, heap)
 			lbl_copy, _ := strings.clone(lbl, heap)
-			_ = collections.append(&c.sessions, Rex_Session_Entry{sid_copy, lbl_copy})
+			_ = collections.append(&c.sessions, Rex_Session_Entry {sid_copy, lbl_copy})
 		}
 	}
 }
@@ -856,9 +914,9 @@ conn_rebuild_model_locked :: proc(c: ^Conn) {
 	m := model_from_rex(collections.to_slice(&c.sessions), &c.views, &c.live, c.label)
 	if m == nil { return }
 	c.serial += 1
-	m.serial = c.serial
-	old := c.model
-	c.model = m
+	m.serial  = c.serial
+	old      := c.model
+	c.model   = m
 	model_free(old)
 }
 
@@ -866,13 +924,16 @@ conn_rebuild_model_locked :: proc(c: ^Conn) {
 @(private = "file")
 extract_view_json :: proc(raw: string) -> string {
 	needle := `"view":`
-	idx := strings.index_string(raw, needle)
+	idx    := strings.index_string(raw, needle)
 	if idx < 0 { return "" }
 	i := idx + len(needle)
+
 	for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r') { i += 1 }
+
 	if i >= len(raw) || raw[i] != '{' { return "" }
 	start := i
 	d, in_str, esc := 0, false, false
+
 	for j := start; j < len(raw); j += 1 {
 		ch := raw[j]
 		if in_str {
@@ -881,9 +942,10 @@ extract_view_json :: proc(raw: string) -> string {
 		}
 		if ch == '"' { in_str = true } else if ch == '{' { d += 1 } else if ch == '}' {
 			d -= 1
-			if d == 0 { return raw[start : j + 1] }
+			if d == 0 { return raw[start:j + 1] }
 		}
 	}
+
 	return ""
 }
 
@@ -893,7 +955,9 @@ model_take :: proc(app: ^App) {
 	if app.hosts == nil { return }
 	hosts_follow(app)
 	list := hosts_shown(app.hosts)
+
 	for h in list { host_take(app, h) }
+
 	if app.local_folders.count > 0 {
 		open_local_folders(app)
 		return
@@ -913,9 +977,11 @@ model_take :: proc(app: ^App) {
 		}
 		if target != nil && target.model != nil {
 			found_id: u32 = 0
+
 			for &cand in target.model.sessions {
 				if cand.rex_id == app.restore_session { found_id = cand.id; break }
 			}
+
 			if found_id != 0 {
 				app.restore_pending = false
 				if app.host != target || app.session != found_id {
@@ -951,7 +1017,7 @@ host_take :: proc(app: ^App, h: ^Host) {
 	c.wake_owed.store(false, .Release)
 	sync.mutex_lock(&c.lock)
 	if c.model != nil && c.model.serial != h.model_serial {
-		old := h.model
+		old    := h.model
 		h.model = c.model
 		c.model = nil
 		h.model_serial = h.model.serial
@@ -961,7 +1027,7 @@ host_take :: proc(app: ^App, h: ^Host) {
 		sync.mutex_lock(&c.lock)
 	}
 	if h == app.host && h.model_serial != app.model_serial {
-		app.model = h.model
+		app.model        = h.model
 		app.model_serial = h.model_serial
 		sync.mutex_unlock(&c.lock)
 		model_reconcile(app)
@@ -972,6 +1038,7 @@ host_take :: proc(app: ^App, h: ^Host) {
 		events, _ = slice.clone(collections.to_slice(&c.events), context.temp_allocator)
 		collections.clear(&c.events)
 	}
+
 	// Reap detached panes whose stream threads have finished
 	for i := c.graveyard.count - 1; i >= 0; i -= 1 {
 		if c.graveyard.data[i].holds.load(.Acquire) == 0 {
@@ -979,8 +1046,10 @@ host_take :: proc(app: ^App, h: ^Host) {
 			_ = collections.unordered_remove(&c.graveyard, i)
 		}
 	}
+
 	sync.mutex_unlock(&c.lock)
 	heap := os.heap_allocator()
+
 	for e in events {
 		event_take(app, e, c)
 		memory.free(e, heap)
@@ -996,7 +1065,7 @@ model_reconcile :: proc(app: ^App) {
 		// If restoring a saved session on this host, select it directly on the first model frame without flashing sessions[0].
 		if app.restore_pending {
 			host_matches := (app.restore_host == "" && (app.hosts == nil || app.host == app.hosts.local)) ||
-				(app.host != nil && app.hosts != nil && app.host != app.hosts.local && ascii.equal_fold(app.host.label, app.restore_host))
+			(app.host != nil && app.hosts != nil && app.host != app.hosts.local && ascii.equal_fold(app.host.label, app.restore_host))
 			if host_matches {
 				for &cand in m.sessions {
 					if cand.rex_id == app.restore_session && tab_window(app, cand.id, 0) == nil {
@@ -1015,8 +1084,8 @@ model_reconcile :: proc(app: ^App) {
 				if len(cand.tabs) > 0 { s = &cand; break }
 			}
 		}
-		app.session = s != nil ? s.id : 0
-		app.focus = 0
+		app.session = s != nil ?s.id: 0
+		app.focus   = 0
 	}
 	if s != nil { last_session_note(app) }
 	if s != nil && len(s.tabs) == 0 {
@@ -1037,9 +1106,11 @@ model_reconcile :: proc(app: ^App) {
 		ids := collections.array_make(u32, 0, context.temp_allocator)
 		node_panes_m(t.layout, &ids)
 		wanted := collections.map_make(u32, bool, 8, context.temp_allocator)
+
 		for id in collections.to_slice(&ids) { _ = collections.set(&wanted, id, true) }
+
 		if !collections.has(&wanted, app.focus) {
-			app.focus = collections.has(&wanted, t.active) ? t.active : (ids.count > 0 ? ids.data[0] : 0)
+			app.focus       = collections.has(&wanted, t.active) ?t.active: (ids.count > 0 ?ids.data[0]: 0)
 			app.focus_built = 0
 		}
 	}
@@ -1052,6 +1123,7 @@ window_panes :: proc(app: ^App, h: ^Host, c: ^Conn, m: ^Model, s: ^Session_M) {
 	tabs := collections.array_make(^Tab_M, 8, context.temp_allocator)
 	if s != nil { for &tab in s.tabs { collections.append(&tabs, &tab) } }
 	windows := collections.to_slice(&app.tab_windows)
+
 	for w in windows {
 		if h == nil || w.address.host != rex_id_u32(h.id) { continue }
 		other := model_session(m, w.address.session)
@@ -1062,22 +1134,29 @@ window_panes :: proc(app: ^App, h: ^Host, c: ^Conn, m: ^Model, s: ^Session_M) {
 			if tab := session_tab(other, w.address.tab); tab != nil { collections.append(&tabs, tab) }
 		}
 	}
+
 	sync.mutex_lock(&c.lock)
+
 	for tab in collections.to_slice(&tabs) {
 		for &p in tab.panes {
-			_ = collections.set(&live, p.id, true)
-			sz := Pane_Size{cols = u16(max(p.cols, 2)), rows = u16(max(p.rows, 2))}
+			_   = collections.set(&live, p.id, true)
+			sz := Pane_Size {cols = u16(max(p.cols, 2)), rows = u16(max(p.rows, 2))}
 			pv, created := pane_view_attach(c, p.id, p.rex_id, p.session_id, sz)
 			if created {
 				termview.screen_colors(&pv.screen, app.colors.background, app.colors.foreground, app.colors.cursor, &app.colors.palette)
 			}
 		}
 	}
+
 	stale := collections.array_make(^Pane_View, 0, context.temp_allocator)
+
 	for entry in c.panes.entries {
 		if entry.state == .Occupied && !collections.has(&live, entry.key) { collections.append(&stale, entry.value) }
 	}
+
 	for pv in collections.to_slice(&stale) { pane_view_detach(c, pv) }
+
 	sync.mutex_unlock(&c.lock)
+
 	for tab in collections.to_slice(&tabs) { for &p in tab.panes { pane_live_probe(c, p.session_id, p.rex_id) } }
 }

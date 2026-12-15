@@ -28,19 +28,21 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			defer tab_leave(app, &w, old)
 			return terminal_input(h, events)
 		}
+
 		return events
 	}
 	return terminal_input(h, events)
 }
 
 terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
-	app := (^App)(h.user)
-	kept := collections.array_make(platform.Event, len(events), context.temp_allocator)
-	st := &h.state
+	app     := (^App)(h.user)
+	kept    := collections.array_make(platform.Event, len(events), context.temp_allocator)
+	st      := &h.state
 	covered := (h == &app.main && app.settings_open) || ui.palette_is_open(&app.palette) || st.modals_open.count > 0 || st.menus.count > 0
 	find_open_now := ui.find_is_open(st, 0)
 	find_has_keys := find_open_now && (st.find.in_bar || st.find.focus_field)
-	keyboard := (covered || find_has_keys || (h == &app.main && sidebar_filter_focused(app))) ? nil : focused_pane(app)
+	keyboard      := (covered || find_has_keys || (h == &app.main && sidebar_filter_focused(app))) ? nil: focused_pane(app)
+
 	for e in events {
 		if review_notification_event(app, e) { continue }
 		if quick_input(app, keyboard, e) { continue }
@@ -69,9 +71,9 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Ev
 		case .Key_Press:
 			if h == &app.main && action_key(e.key, e.mods, app) { break }
 			// (while the find bar is open, F3 / Shift+F3 step matches even when the terminal has focus)
-			if find_open_now && e.key == .F3 && (e.mods == {} || e.mods == {.Shift}) { break }
+			if find_open_now && e.key == .F3 && (e.mods == {} || e.mods == { .Shift }) { break }
 			// (the toolkit's debug window: its key is read at the end of the build, so a shell must not take it first)
-			if ui.DEBUG_WINDOW && e.key == .D && e.mods == {.Ctrl, .Alt, .Shift} { break }
+			if ui.DEBUG_WINDOW && e.key == .D && e.mods == { .Ctrl, .Alt, .Shift } { break }
 			pv = keyboard
 			if pv != nil { out = termview.event(&pv.view, e) }
 		case .Drop_Enter, .Drop_Over:
@@ -124,7 +126,7 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Ev
 			if pv == nil && !covered { pv = pane_at(app, e.pos) }
 			if pv == nil { break }
 			was := pv.view.press
-			out = termview.event(&pv.view, e)
+			out  = termview.event(&pv.view, e)
 			// (a selection made with the pointer: to the clipboard at once, when the settings say so)
 			if was == .Select && pv.view.press == .None && app.settings.copy_select {
 				if text := termview.selection_text(&pv.view, context.temp_allocator); text != "" { platform.set_clipboard(h.win, text) }
@@ -133,6 +135,7 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Ev
 		outcome(app, pv, out, e.pos)
 		if out == .Ignored { _ = collections.append(&kept, e) }
 	}
+
 	return collections.to_slice(&kept)
 }
 
@@ -141,9 +144,9 @@ outcome :: proc(app: ^App, pv: ^Pane_View, out: termview.Outcome, at: [2]f32) {
 	if pv == nil { return }
 	switch out {
 	case .Ignored, .Taken:
-	case .Copy:  copy_selection(app)
+	case .Copy: copy_selection(app)
 	case .Paste: paste_ask(app)
-	case .Menu:  app.menu_pane, app.menu_at = pv.id, at; ui.menu_open(PANE_MENU, at)
+	case .Menu: app.menu_pane, app.menu_at = pv.id, at; ui.menu_open(PANE_MENU, at)
 	case .Open_Link:
 		open_target(app, pv, pv.view.link_uri, pv.view.link_path)
 	}
@@ -160,10 +163,12 @@ pane_at :: proc(app: ^App, p: [2]f32) -> ^Pane_View {
 	if t == nil { return nil }
 	ids := collections.array_make(u32, 0, context.temp_allocator)
 	node_panes_m(t.layout, &ids)
+
 	for id in collections.to_slice(&ids) {
 		pv, _ := collections.get(&c.panes, id)
 		if pv != nil && termview.contains(&pv.view, p) { return pv }
 	}
+
 	return nil
 }
 
@@ -173,10 +178,12 @@ pane_pressed :: proc(app: ^App) -> ^Pane_View {
 	if c == nil { return nil }
 	sync.mutex_lock(&c.lock)
 	defer sync.mutex_unlock(&c.lock)
+
 	for entry in c.panes.entries {
 		if entry.state != .Occupied { continue }
 		if entry.value.view.press != .None && tab_pane(shown_tab(app), entry.key) != nil { return entry.value }
 	}
+
 	return nil
 }
 
@@ -243,33 +250,41 @@ PANE_MENU :: "###pane_menu"
 shell_quote_paths :: proc(paths: []string, allocator: Allocator = context.temp_allocator) -> string {
 	if len(paths) == 0 { return "" }
 	b := strings.builder_make(64, allocator)
+
 	for p, i in paths {
 		if p == "" { continue }
 		if i > 0 { _ = strings.builder_write_byte(&b, ' ') }
 		needs_quote := false
+
 		for ch in p {
 			if ch == ' ' || ch == '\t' || ch == '\'' || ch == '"' || ch == '\\' || ch == '$' || ch == '`' || ch == '(' || ch == ')' || ch == '&' || ch == ';' || ch == '|' || ch == '<' || ch == '>' || ch == '*' || ch == '?' || ch == '[' || ch == ']' || ch == '#' || ch == '!' {
 				needs_quote = true
 				break
 			}
 		}
+
 		if !needs_quote {
 			_, _ = strings.builder_write_string(&b, p)
 			continue
 		}
 		#if target.OS == .Windows {
 			_ = strings.builder_write_byte(&b, '"')
+
 			for ch in p {
 				if ch == '"' { _, _ = strings.builder_write_string(&b, `\"`) } else { _ = strings.builder_write_rune(&b, ch) }
 			}
+
 			_ = strings.builder_write_byte(&b, '"')
 		} else {
 			_ = strings.builder_write_byte(&b, '\'')
+
 			for ch in p {
 				if ch == '\'' { _, _ = strings.builder_write_string(&b, `'\''`) } else { _ = strings.builder_write_rune(&b, ch) }
 			}
+
 			_ = strings.builder_write_byte(&b, '\'')
 		}
 	}
+
 	return strings.to_string(&b)
 }

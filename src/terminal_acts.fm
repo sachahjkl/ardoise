@@ -41,37 +41,37 @@ pane_view_of :: proc(app: ^App, id: u32) -> ^Pane_View {
 focus_post :: proc(app: ^App, session_rex_id, block_rex_id: string, folder := false) {
 	Made :: struct { app: ^App, sid, bid: u32, folder: bool }
 	m, _ := memory.new(Made, os.heap_allocator())
-	m^ = {app, rex_id_u32(session_rex_id), rex_id_u32(block_rex_id), folder}
+	m^    = {app, rex_id_u32(session_rex_id), rex_id_u32(block_rex_id), folder}
 	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
-		m := (^Made)(data)
-		defer memory.free(m, os.heap_allocator())
-		if m.folder { folder_result(m.app, m.bid) }
-		if m.bid != 0 { m.app.focus_asked = m.bid }
-		if m.sid != 0 { m.app.session = m.sid }
-	}, m)
+			m := (^Made)(data)
+			defer memory.free(m, os.heap_allocator())
+			if m.folder { folder_result(m.app, m.bid) }
+			if m.bid != 0 { m.app.focus_asked = m.bid }
+			if m.sid != 0 { m.app.session = m.sid }
+		}, m)
 }
 
 // A call the person asked for that the server refused: its message in the status, on the interface's thread.
 refused_post :: proc(app: ^App, em: string) {
 	Refused :: struct { app: ^App, msg: string }
-	heap := os.heap_allocator()
-	r, _ := memory.new(Refused, heap)
+	heap   := os.heap_allocator()
+	r, _   := memory.new(Refused, heap)
 	msg, _ := strings.clone(em, heap)
-	r^ = {app, msg}
+	r^      = {app, msg}
 	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
-		r := (^Refused)(data)
-		defer {
-			h := os.heap_allocator()
-			memory.free(r.msg, h)
-			memory.free(r, h)
-		}
-		say(r.app, i18n.tr("The server refused: {}"), r.msg)
-	}, r)
+			r := (^Refused)(data)
+			defer {
+				h := os.heap_allocator()
+				memory.free(r.msg, h)
+				memory.free(r, h)
+			}
+			say(r.app, i18n.tr("The server refused: {}"), r.msg)
+		}, r)
 }
 
 // The reply of a call the person asked for: a refusal is said.
 refused_reply :: proc(user: rawptr, _res, ec, em: string) {
-	if ec != "" { refused_post((^App)(user), em != "" ? em : ec) }
+	if ec != "" { refused_post((^App)(user), em != "" ?em: ec) }
 }
 
 shell_created :: proc(user: rawptr, res, ec, em: string) {
@@ -85,14 +85,14 @@ folder_created :: proc(user: rawptr, res, ec, em: string) {
 shell_reply :: proc(app: ^App, res, ec, em: string, folder: bool) {
 	sid, bid := "", ""
 	defer focus_post(app, sid, bid, folder)
-	if ec != "" { refused_post(app, em != "" ? em : ec); return }
+	if ec != "" { refused_post(app, em != "" ?em: ec); return }
 	v, err := json.parse(res, allocator = context.temp_allocator)
 	if err.kind != .None { return }
 	window := v
 	if wins, ok := json.as_array(json_field(v, "initial_windows")); ok && len(wins) > 0 {
-		sid = json_text(v, "session_id")
+		sid    = json_text(v, "session_id")
 		window = wins[0]
-		if sid != "" { conn_attach_session(folder ? app.hosts.local.conn : app.conn, sid) }
+		if sid != "" { conn_attach_session(folder ?app.hosts.local.conn: app.conn, sid) }
 	}
 	if bids, ok := json.as_array(json_field(window, "block_ids")); ok && len(bids) > 0 {
 		if bs, sok := bids[0].(json.String); sok { bid = bs }
@@ -100,7 +100,7 @@ shell_reply :: proc(app: ^App, res, ec, em: string, folder: bool) {
 }
 
 session_new :: proc(app: ^App, name: string, dir: string = "", done: rex.Reply_Proc = shell_created) {
-	lbl := name != "" ? fmt.temp(`"label":{},`, json_quoted(name)) : ""
+	lbl := name != "" ?fmt.temp(`"label":{},`, json_quoted(name)): ""
 	payload := fmt.temp(
 		`{{{}"initial_windows":[{{"layout":{}}}]}}`, lbl, shell_layout(dir))
 	conn_call_safe(app.conn, "session.create", payload, done, app)
@@ -110,8 +110,8 @@ session_show :: proc(app: ^App, id: u32) {
 	s := model_session(app.model, id)
 	if s == nil { return }
 	app.restore_pending = false
-	app.session = id
-	app.focus = 0
+	app.session         = id
+	app.focus       = 0
 	app.focus_built = 0
 	app.pane_zoomed = 0
 	if len(s.tabs) == 0 {
@@ -126,7 +126,7 @@ session_kill :: proc(app: ^App) {
 	s := shown_session(app)
 	if s == nil { return }
 	conn_call(app.conn, "session.destroy", fmt.temp(
-		`{{"session_id":{}}}`, json_quoted(s.rex_id)), refused_reply, app)
+			`{{"session_id":{}}}`, json_quoted(s.rex_id)), refused_reply, app)
 }
 
 tab_new :: proc(app: ^App) {
@@ -143,11 +143,11 @@ duplicate_layout :: proc(t: ^Tab_M, n: ^Node_M) -> string {
 	if n.a == nil {
 		p := tab_pane(t, n.pane)
 		if p == nil { return "" }
-		return shell_layout(p.pwd != "" ? p.pwd : p.dir)
+		return shell_layout(p.pwd != "" ?p.pwd: p.dir)
 	}
 	a, b := duplicate_layout(t, n.a), duplicate_layout(t, n.b)
 	if a == "" || b == "" { return "" }
-	dir := n.axis == .Right ? "horizontal" : "vertical"
+	dir := n.axis == .Right ?"horizontal": "vertical"
 	return fmt.temp(`{{"split":{{"direction":{},"ratio":{:.4f},"before":{},"after":{}}}}}`, json_quoted(dir), n.ratio, a, b)
 }
 
@@ -169,19 +169,19 @@ tab_close :: proc(app: ^App) {
 
 reopen_last :: proc(app: ^App) {
 	conn_call(app.conn, "client.undo_close", "{}", proc(user: rawptr, res, ec, em: string) {
-		app := (^App)(user)
-		if ec == "not_found" { refused_post(app, i18n.tr("No recent close to undo")); return }
-		if ec != "" { refused_reply(user, res, ec, em); return }
-		v, err := json.parse(res, allocator = context.temp_allocator)
-		if err.kind == .None { focus_post(app, json_text(v, "session_id"), json_text(v, "block_id")) }
-	}, app)
+			app := (^App)(user)
+			if ec == "not_found" { refused_post(app, i18n.tr("No recent close to undo")); return }
+			if ec != "" { refused_reply(user, res, ec, em); return }
+			v, err := json.parse(res, allocator = context.temp_allocator)
+			if err.kind == .None { focus_post(app, json_text(v, "session_id"), json_text(v, "block_id")) }
+		}, app)
 }
 
 tab_close_id :: proc(app: ^App, tab_rex_id: string) {
 	s := shown_session(app)
 	if s == nil || tab_rex_id == "" { return }
 	conn_call(app.conn, "session.close_window", fmt.temp(
-		`{{"session_id":{},"window_id":{},"undoable":true}}`, json_quoted(s.rex_id), json_quoted(tab_rex_id)), refused_reply, app)
+			`{{"session_id":{},"window_id":{},"undoable":true}}`, json_quoted(s.rex_id), json_quoted(tab_rex_id)), refused_reply, app)
 }
 
 tab_select :: proc(app: ^App, tab: u32) {
@@ -193,14 +193,14 @@ tab_select :: proc(app: ^App, tab: u32) {
 	}
 	t := session_tab(s, tab)
 	if t == nil { return }
-	s.active = tab
-	app.focus = t.active
+	s.active        = tab
+	app.focus       = t.active
 	app.focus_built = 0
 	app.pane_zoomed = 0
 	model_reconcile(app)
 	host_settle(app)
 	conn_call(app.conn, "session.focus_window", fmt.temp(
-		`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
+			`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
 }
 
 tab_step :: proc(app: ^App, by: int) {
@@ -209,7 +209,9 @@ tab_step :: proc(app: ^App, by: int) {
 	tabs := main_tabs(app, s)
 	if len(tabs) < 2 { return }
 	at := 0
+
 	for t, i in tabs { if t.id == s.active { at = i } }
+
 	tab_select(app, tabs[((at + by) % len(tabs) + len(tabs)) % len(tabs)].id)
 }
 
@@ -219,7 +221,7 @@ tab_select_index :: proc(app: ^App, idx: int) {
 	if s == nil || idx < 0 { return }
 	tabs := main_tabs(app, s)
 	if len(tabs) == 0 { return }
-	target := idx == 8 ? len(tabs) - 1 : idx
+	target := idx == 8 ?len(tabs) - 1: idx
 	if target >= len(tabs) { return }
 	tab_select(app, tabs[target].id)
 }
@@ -261,72 +263,74 @@ copy_last_output :: proc(app: ^App) {
 }
 
 pane_split :: proc(app: ^App, axis: string) {
-	s := shown_session(app)
+	s  := shown_session(app)
 	pv := focused_pane(app)
 	if s == nil || pv == nil { return }
-	dir := axis == "down" ? "vertical" : "horizontal"
+	dir := axis == "down" ?"vertical": "horizontal"
 	payload := fmt.temp(
 		`{{"session_id":{},"anchor_id":{},"direction":{},"side":"after","focus":true,"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}`,
 		json_quoted(s.rex_id), json_quoted(pv.rex_id), json_quoted(dir),
 	)
 	conn_call_safe(app.conn, "session.new_split", payload, proc(user: rawptr, res, ec, em: string) {
-		app := (^App)(user)
-		if ec != "" { refused_post(app, em != "" ? em : ec); return }
-		v, err := json.parse(res, allocator = context.temp_allocator)
-		if err.kind != .None { return }
-		if bids, ok := json.as_array(json_field(v, "block_ids")); ok && len(bids) > 0 {
-			if bs, sok := bids[0].(json.String); sok { focus_post(app, "", bs) }
-		}
-	}, app)
+			app := (^App)(user)
+			if ec != "" { refused_post(app, em != "" ?em: ec); return }
+			v, err := json.parse(res, allocator = context.temp_allocator)
+			if err.kind != .None { return }
+			if bids, ok := json.as_array(json_field(v, "block_ids")); ok && len(bids) > 0 {
+				if bs, sok := bids[0].(json.String); sok { focus_post(app, "", bs) }
+			}
+		}, app)
 }
 
 pane_close :: proc(app: ^App) {
-	s := shown_session(app)
+	s  := shown_session(app)
 	pv := focused_pane(app)
 	if s == nil || pv == nil { return }
 	conn_call(app.conn, "block.close", fmt.temp(
-		`{{"session_id":{},"block_id":{},"undoable":true}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
+			`{{"session_id":{},"block_id":{},"undoable":true}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
 }
 
 pane_clear :: proc(app: ^App) {
-	s := shown_session(app)
+	s  := shown_session(app)
 	pv := focused_pane(app)
 	if s == nil || pv == nil { return }
 	conn_call(app.conn, "com.superlogical.terminal.clear", fmt.temp(
-		`{{"session_id":{},"block_id":{}}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
+			`{{"session_id":{},"block_id":{}}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
 }
 
 pane_focus :: proc(app: ^App, id: u32) {
 	if app.focus == id { return }
 	app.focus = id
-	s := shown_session(app)
-	pv := pane_view_of(app, id)
+	s        := shown_session(app)
+	pv       := pane_view_of(app, id)
 	if s == nil || pv == nil { return }
 	conn_call(app.conn, "session.focus_block", fmt.temp(
-		`{{"session_id":{},"block_id":{}}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
+			`{{"session_id":{},"block_id":{}}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
 }
 
 focus_move :: proc(app: ^App, dir: [2]int) {
 	from := focused_pane(app)
-	t := shown_tab(app)
+	t    := shown_tab(app)
 	if from == nil || t == nil { return }
-	a := from.view.rect
+	a  := from.view.rect
 	ca := (a.min + a.max) * 0.5
 	best: u32
 	best_d := f32(1e9)
-	ids := collections.array_make(u32, 0, context.temp_allocator)
+	ids    := collections.array_make(u32, 0, context.temp_allocator)
 	node_panes_m(t.layout, &ids)
+
 	for id in collections.to_slice(&ids) {
 		pv := pane_view_of(app, id)
 		if pv == nil || pv == from { continue }
-		b := pv.view.rect
-		cb := (b.min + b.max) * 0.5
-		d := cb - ca
-		ahead := dir.x != 0 ? d.x * f32(dir.x) > 1 : d.y * f32(dir.y) > 1
+		b     := pv.view.rect
+		cb    := (b.min + b.max) * 0.5
+		d     := cb - ca
+		ahead := dir.x != 0 ?d.x * f32(dir.x) > 1: d.y * f32(dir.y) > 1
 		if !ahead { continue }
 		dist := abs(d.x) + abs(d.y)
 		if dist < best_d { best, best_d = id, dist }
 	}
+
 	if best != 0 { pane_focus(app, best) }
 }
 
@@ -367,7 +371,7 @@ mark_mode_toggle :: proc(app: ^App) {
 paste_ask :: proc(app: ^App) {
 	pv := focused_pane(app)
 	if pv == nil { return }
-	app.clip_pane = pv.id
+	app.clip_pane   = pv.id
 	app.clip_target = pv
 	win := app.main.win
 	if w := window_owner(app, app.host, app.session, app.drawing_tab); w != nil && w.win != nil { win = w.win }
@@ -379,21 +383,21 @@ select_all_of :: proc(pv: ^Pane_View) { termview.select_all(&pv.view) }
 Rename_What :: enum u8 { Session, Tab }
 
 RENAME_PROMPT :: "ardoise_rename"
-LINK_CONFIRM  :: "ardoise_link"
+LINK_CONFIRM :: "ardoise_link"
 HOST_ADD_VIEW :: "ardoise_host_add"
-HOST_REMOVE   :: "ardoise_host_remove"
+HOST_REMOVE :: "ardoise_host_remove"
 
 host_add_register :: proc(app: ^App) {
 	ui.view_register(&app.views, HOST_ADD_VIEW, host_add_view, {title = i18n.later("Add a computer"), icon = lucide.SERVER,
-		panel = {size_em = {28, 0}},
-		dialog = {width_em = 28, quick = true}})
+			panel = {size_em = {28, 0}},
+			dialog = {width_em = 28, quick = true}})
 }
 
 @(private = "file")
 host_add_set_error :: proc(app: ^App, msg: string) {
 	heap := os.heap_allocator()
 	memory.free(app.host_add_error, heap)
-	app.host_add_error = msg != "" ? fmt_heap("{}", msg) : ""
+	app.host_add_error = msg != "" ?fmt_heap("{}", msg): ""
 }
 
 // "Add a computer": Host (required), Name (optional), and per-host SSH client selector, with inline validation.
@@ -442,7 +446,7 @@ host_add_submit :: proc(app: ^App, v: ^ui.View) {
 
 @(private = "file")
 host_add_view :: proc(v: ^ui.View, app: ^App) {
-	em := ui.font_size()
+	em     := ui.font_size()
 	submit := false
 	cancel := false
 	if ui.dialog_body("host_add_body") {
@@ -475,15 +479,16 @@ host_add_view :: proc(v: ^ui.View, app: ^App) {
 		ui.space(ui.SPACE_1)
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.1))})
 		if ui.row(.Center) {
-			modes := [3]struct{ mode: Ssh_Mode, label: string, id: string }{
-				{.Default,  i18n.tr("Default"),  "###host_ssh_default"},
+			modes := [3]struct { mode: Ssh_Mode, label: string, id: string } {
+				{.Default, i18n.tr("Default"), "###host_ssh_default"},
 				{.Internal, i18n.tr("Built-in"), "###host_ssh_internal"},
-				{.System,   i18n.tr("System"),   "###host_ssh_system"},
+				{.System, i18n.tr("System"), "###host_ssh_system"},
 			}
+
 			for m, i in modes {
 				if i > 0 { ui.space(ui.SPACE_1) }
 				sel := app.host_ssh_mode == m.mode
-				if ui.button(m.id, m.label, o = {face = sel ? ui.Button_Face.Toggled : ui.Button_Face.Ghost, width = ui.fill(), selected = sel}).clicked {
+				if ui.button(m.id, m.label, o = { face = sel ?ui.Button_Face.Toggled: ui.Button_Face.Ghost, width = ui.fill(), selected = sel }).clicked {
 					app.host_ssh_mode = m.mode
 				}
 			}
@@ -498,11 +503,11 @@ host_add_view :: proc(v: ^ui.View, app: ^App) {
 		}
 	}
 	if ui.dialog_buttons("host_add_buttons") {
-		if ui.button("host_add_cancel", i18n.tr("Cancel"), lucide.X, {icon_font = ui.lucide_icons()}).clicked {
+		if ui.button("host_add_cancel", i18n.tr("Cancel"), lucide.X, { icon_font = ui.lucide_icons() }).clicked {
 			cancel = true
 		}
-		ok_label := app.host_edit_target != nil ? i18n.tr("Save") : i18n.tr("Add")
-		if ui.button("host_add_ok", ok_label, lucide.CHECK, {icon_font = ui.lucide_icons(), intent = .Primary}).clicked {
+		ok_label := app.host_edit_target != nil ?i18n.tr("Save"): i18n.tr("Add")
+		if ui.button("host_add_ok", ok_label, lucide.CHECK, { icon_font = ui.lucide_icons(), intent = .Primary }).clicked {
 			submit = true
 		}
 	}
@@ -523,8 +528,8 @@ host_remove_ask :: proc(app: ^App, h: ^Host) {
 
 rename_ask :: proc(app: ^App, what: Rename_What) {
 	app.rename = what
-	current := ""
-	title := i18n.tr("Rename the session")
+	current   := ""
+	title     := i18n.tr("Rename the session")
 	switch what {
 	case .Session: if s := shown_session(app); s != nil { current = s.name }
 	case .Tab:
@@ -533,24 +538,24 @@ rename_ask :: proc(app: ^App, what: Rename_What) {
 	}
 	ui.line_edit_set(&app.rename_field, current)
 	ui.line_edit_select_all(&app.rename_field)
-	ui.prompt_open(RENAME_PROMPT, &app.rename_field, {title = title, note = what == .Tab ? i18n.tr("Empty: the name of what runs in it.") : "", act = i18n.tr("Rename")})
+	ui.prompt_open(RENAME_PROMPT, &app.rename_field, {title = title, note = what == .Tab ?i18n.tr("Empty: the name of what runs in it."): "", act = i18n.tr("Rename")})
 }
 
 dialogs_follow :: proc(app: ^App) {
 	if ui.prompt_answer(RENAME_PROMPT) == .Confirmed {
 		name := strings.trim_space(ui.line_edit_string(&app.rename_field))
-		s := shown_session(app)
+		s    := shown_session(app)
 		switch app.rename {
 		case .Session:
 			if s != nil {
 				conn_call(app.conn, "session.set_label", fmt.temp(
-					`{{"session_id":{},"label":{}}}`, json_quoted(s.rex_id), json_quoted(name)), refused_reply, app)
+						`{{"session_id":{},"label":{}}}`, json_quoted(s.rex_id), json_quoted(name)), refused_reply, app)
 			}
 		case .Tab:
 			if s != nil {
 				if t := shown_tab(app); t != nil {
 					conn_call(app.conn, "session.set_window_label", fmt.temp(
-						`{{"session_id":{},"window_id":{},"label":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id), json_quoted(name)), refused_reply, app)
+							`{{"session_id":{},"window_id":{},"label":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id), json_quoted(name)), refused_reply, app)
 				}
 			}
 		}
@@ -559,6 +564,7 @@ dialogs_follow :: proc(app: ^App) {
 	if ui.confirm_answer(HOST_REMOVE) == .Confirmed {
 		// (still in the list: a host that went meanwhile is not removed twice)
 		for h in hosts_shown(app.hosts) { if h == app.host_asked { host_remove(app, h) } }
+
 		app.host_asked = nil
 	}
 }

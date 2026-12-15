@@ -10,7 +10,7 @@ session :: #import "trame:testkit/session"
 
 @(test)
 search_blob_boundary :: proc(t: ^testing.T) {
-	pg := Search_Page{query = "café"}
+	pg := Search_Page {query = "café"}
 	defer memory.free(pg.excerpt, os.heap_allocator())
 	testing.expect(t, search_scan(&pg, `{"content":"été\nonce CAF","id":9}`))
 	testing.expect_value(t, pg.offset, i64(len("été\nonce CAF")))
@@ -25,16 +25,16 @@ history_shell_marks :: proc(t: ^testing.T) {
 	c: Conn
 	c.live = collections.map_make(string, ^Pane_Live, 8, os.heap_allocator())
 	defer pane_live_free(&c)
-	pv := Pane_View{rex_id = "block:test", conn = &c}
+	pv := Pane_View {rex_id = "block:test", conn = &c}
 	termview.screen_init(&pv.screen, 80, 10)
 	defer termview.screen_destroy(&pv.screen)
 	termview.screen_effects(&pv.screen, {user = &pv, semantic_prompt = command_prompt})
 	pv.loaded.store(true, .Release)
-	l := live_of_locked(&c, pv.rex_id)
+	l    := live_of_locked(&c, pv.rex_id)
 	l.pwd = "/test"
 	defer { l.pwd = "" }
 	data := "not a command\r\n\x1b]133;A\a$ \x1b]133;B\aecho hello\r\n\x1b]133;C\ahello\r\n\x1b]133;D;7\a"
-	termview.screen_feed(&pv.screen, transmute([]u8)data)
+	termview.screen_feed(&pv.screen, transmute([]u8) data)
 	if !testing.expect(t, l.history != nil, "command observed") { return }
 	testing.expect_value(t, l.history.count, 1)
 	e := l.history.entries[0]
@@ -67,14 +67,15 @@ search_inactive_remote_pane :: proc(t: ^testing.T) {
 	c.outbox.allocator = heap
 	defer {
 		for o in collections.to_slice(&c.outbox) { memory.free(o.data, heap) }
+
 		collections.destroy(&c.outbox)
 	}
-	m := Model{sessions = []Session_M{
-		{rex_id = "session:a", tabs = []Tab_M{{panes = []Pane_M{{rex_id = "block:a"}}}}},
-		{rex_id = "session:b", tabs = []Tab_M{{panes = []Pane_M{{rex_id = "block:b"}}}}},
-	}}
-	h := Host{label = "studio", conn = &c, model = &m}
-	_ = collections.append(&app.hosts.list, &h)
+	m := Model {sessions = []Session_M {
+			{rex_id = "session:a", tabs = []Tab_M {{panes = []Pane_M {{rex_id = "block:a"}}}}},
+			{rex_id = "session:b", tabs = []Tab_M {{panes = []Pane_M {{rex_id = "block:b"}}}}},
+		}}
+	h := Host {label = "studio", conn = &c, model = &m}
+	_  = collections.append(&app.hosts.list, &h)
 	defer { app.hosts.list.count -= 1 }
 	defer search_destroy(app)
 	// Keep the window from automatically attaching the only connected host.
@@ -87,13 +88,15 @@ search_inactive_remote_pane :: proc(t: ^testing.T) {
 	stale := c.outbox.data[0]
 	stale.done(stale.user, `{"content":"old result"}`, "", "")
 	search_build(app)
-	for response, i in ([]string{`{"content":"other"}`, `{"content":"a Needle here"}`}) {
+
+	for response, i in ([]string { `{"content":"other"}`, `{"content":"a Needle here"}` }) {
 		if !testing.expect(t, c.outbox.count == i + 2, "one request per pane") { return }
 		o := c.outbox.data[i + 1]
 		testing.expect_value(t, o.method, "com.superlogical.terminal.format")
 		o.done(o.user, response, "", "")
 		search_build(app)
 	}
+
 	for st in collections.to_slice(&app.palette.states) {
 		if st.snap == nil || st.snap.source != &app.palette_state.sources.search.output { continue }
 		if !testing.expect(t, len(st.snap.items) == 1, "only matching panes") { return }
@@ -101,5 +104,6 @@ search_inactive_remote_pane :: proc(t: ^testing.T) {
 		testing.expect_value(t, st.snap.items[0].title, "a Needle here")
 		return
 	}
+
 	testing.expect(t, false, "the palette received the remote result")
 }

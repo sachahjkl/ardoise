@@ -15,7 +15,7 @@ ui :: #import "trame:ui"
 // it anyway). Its id is "###term_box". The box is the zoom zone `v.zone`, showing `zoom_key`.
 build :: proc(v: ^View, style: Style, take_focus: bool = false, zoom_key: string = "") -> (b: ^ui.Box, sig: ui.Signal) {
 	v.style = style
-	_ = ui.zoom_zone(&v.zone, zoom_key)
+	_       = ui.zoom_zone(&v.zone, zoom_key)
 	zoom_follow(v)
 	s := ui.current_state()
 	// (the grid takes its new size once the zoom rests: a frame then, with no input to wake it)
@@ -23,22 +23,22 @@ build :: proc(v: ^View, style: Style, take_focus: bool = false, zoom_key: string
 		if left := ZOOM_REST_MS - (ui.now_ms() - v.zoom_ms); left > 0 { ui.wake_within(s, int(math.ceiling(left)) + 1) }
 	}
 	hand := (v.hover_link != 0 && v.hover_ctrl) || draw.rect_contains(v.bottom_rect, ui.mouse_pos())
-	ui.next({width = ui.fill(), height = ui.fill(), cursor = hand ? .Hand : .Text})
-	box_id := zoom_key != "" ? fmt.temp("###term_box_{}", zoom_key) : fmt.temp("###term_box_{:x}", uintptr(v))
-	b = ui.build_box({.Clickable, .Focusable, .Clip, .View_Scroll_Y, .View_Clamp_Y}, box_id)
-	sig = ui.signal(b)
+	ui.next({width = ui.fill(), height = ui.fill(), cursor = hand ? .Hand: .Text})
+	box_id := zoom_key != "" ?fmt.temp("###term_box_{}", zoom_key): fmt.temp("###term_box_{:x}", uintptr(v))
+	b       = ui.build_box({.Clickable, .Focusable, .Clip, .View_Scroll_Y, .View_Clamp_Y}, box_id)
+	sig     = ui.signal(b)
 	if sig.pressed || take_focus { ui.set_focus(b.key) }
 	// (a box new in this frame has no layout yet: a size read from it would be none, and a program told a grid of two
 	// columns redraws for it. The grid keeps its size until its box was laid out once. A box with the same key can be new:
 	// a build without the grid (a settings page) freed the old one)
 	fresh := b.key != v.box || (s != nil && b.first_build == s.build_index)
-	laid := !fresh
+	laid  := !fresh
 	if fresh {
 		v.bar_set = false
 		if s != nil { ui.wake_within(s, 0) }
 	}
 	v.box, v.rect = b.key, b.rect
-	focused := ui.focus_key() == b.key
+	focused      := ui.focus_key() == b.key
 	if focused != v.focused { v.blink_ms = ui.now_ms() }
 	v.focused = focused
 	focus_tell(v)
@@ -69,17 +69,17 @@ build :: proc(v: ^View, style: Style, take_focus: bool = false, zoom_key: string
 @(private)
 metrics_set :: proc(v: ^View) {
 	st := &v.style
-	m := &v.metrics
+	m  := &v.metrics
 	m.font_size = math.round(st.font_size * v.zoom)
 	if st.fonts == nil { return }
-	advance := font.text_width(st.fonts, st.font, m.font_size, "M")
-	m.cell_w = math.ceiling(advance)
-	m.spacing = m.cell_w - advance
+	advance       := font.text_width(st.fonts, st.font, m.font_size, "M")
+	m.cell_w       = math.ceiling(advance)
+	m.spacing      = m.cell_w - advance
 	m.spacing_bold = m.cell_w - font.text_width(st.fonts, st.font_bold, m.font_size, "M")
-	fm := font.metrics(st.fonts, st.font, m.font_size)
-	lh := st.line_height > 0 ? st.line_height : 1
-	m.cell_h = math.ceiling(fm.line_height * lh)
-	m.ascent = fm.ascent + math.floor((m.cell_h - fm.line_height) * 0.5)
+	fm         := font.metrics(st.fonts, st.font, m.font_size)
+	lh         := st.line_height > 0 ?st.line_height: 1
+	m.cell_h    = math.ceiling(fm.line_height * lh)
+	m.ascent    = fm.ascent + math.floor((m.cell_h - fm.line_height) * 0.5)
 	m.thickness = max(1, math.round(m.font_size / 14))
 	m.underline_at = m.ascent + max(1, math.round(m.font_size / 9))
 }
@@ -89,14 +89,14 @@ metrics_set :: proc(v: ^View) {
 fit :: proc(v: ^View, r: draw.Rect) {
 	m := &v.metrics
 	if m.cell_w <= 0 || r.max.x - r.min.x < 1 || r.max.y - r.min.y < 1 { return }
-	v.zoom_ms = 0
+	v.zoom_ms   = 0
 	cols, rows := fits(v, r)
 	size_set(v, cols, rows, {int(m.cell_w), int(m.cell_h)})
 }
 
 // How many cells the box holds.
 fits :: proc(v: ^View, r: draw.Rect) -> (cols, rows: int) {
-	m := &v.metrics
+	m   := &v.metrics
 	pad := v.style.pad
 	cols = int(clamp((r.max.x - r.min.x - 2 * pad) / max(m.cell_w, 1), 2, 1000))
 	rows = int(clamp((r.max.y - r.min.y - 2 * pad) / max(m.cell_h, 1), 2, 1000))
@@ -105,10 +105,10 @@ fits :: proc(v: ^View, r: draw.Rect) -> (cols, rows: int) {
 
 // Where the cells start in `r`: the grid centered in it. Whole pixels: a cell's edges stay on the pixel grid.
 grid_origin :: proc(v: ^View, r: draw.Rect) -> [2]f32 {
-	m := &v.metrics
+	m    := &v.metrics
 	w, h := f32(v.cols) * m.cell_w, f32(v.rows) * m.cell_h
-	x := max(math.floor((r.max.x - r.min.x - w) * 0.5), v.style.pad)
-	y := max(math.floor((r.max.y - r.min.y - h) * 0.5), v.style.pad)
+	x    := max(math.floor((r.max.x - r.min.x - w) * 0.5), v.style.pad)
+	y    := max(math.floor((r.max.y - r.min.y - h) * 0.5), v.style.pad)
 	if w + 2 * v.style.pad > r.max.x - r.min.x { x = v.style.pad }
 	if h + 2 * v.style.pad > r.max.y - r.min.y { y = v.style.pad }
 	// (a grid smaller than its box because another client's is smaller: at the top left, the rest the background)
@@ -128,9 +128,11 @@ size_set :: proc(v: ^View, cols, rows: int, cell: [2]int) {
 @(private)
 scroll_height :: proc(v: ^View, b: ^ui.Box) -> f32 {
 	h := b.size.y
+
 	for p := b.parent; h < 1 && p != nil; p = p.parent { h = p.size.y }
+
 	if h < 1 { h = v.rect.max.y - v.rect.min.y }
-	h = max(h, 1)
+	h        = max(h, 1)
 	bar, ok := scrollbar(v)
 	if !ok || bar.total <= bar.len || bar.len == 0 { return h }
 	return h * f32(bar.total) / f32(bar.len)
@@ -150,7 +152,7 @@ scroll_sync :: proc(v: ^View, b: ^ui.Box, laid: bool) {
 	if laid && v.bar_set && abs(limit - v.bar_limit) <= 0.5 && abs(b.view_target.y - v.bar_at) > 0.5 {
 		want := int(math.round(clamp(b.view_target.y / limit, 0, 1) * room))
 		scroll(v, want - bar.offset)
-		v.fine = 0
+		v.fine   = 0
 		v.bar_at = b.view_target.y
 		return
 	}
@@ -169,7 +171,7 @@ blinks :: proc(v: ^View) -> bool {
 
 @(private)
 draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	v := (^View)(user)
+	v  := (^View)(user)
 	st := &v.style
 	draw.rect(dc, b.rect, st.background)
 	bw, bh := b.rect.max.x - b.rect.min.x, b.rect.max.y - b.rect.min.y
@@ -182,23 +184,24 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	// Snap a newly laid-out or resized box's scroll offset before draw_box paints its scrollbar, so switching sessions
 	// never flashes the thumb at the top and resizing never detaches the thumb from the terminal's current row.
 	if !v.bar_set || abs(ui.view_limit(b) - v.bar_limit) > 0.5 { scroll_sync(v, b, laid = false) }
-	origin := grid_origin(v, b.rect)   // (this frame's rect: the build's may be a layout old)
+	origin  := grid_origin(v, b.rect) // (this frame's rect: the build's may be a layout old)
 	v.origin = origin
 	v.draws += 1
-	m := &v.metrics
+	m       := &v.metrics
 	// (the fine scroll moves every row down by v.fine pixels; snapped to whole pixels so cell fills and block
 	// elements land on exact integer pixel boundaries with zero SDF edge seams between rows or columns)
 	top := math.round(origin.y + v.fine) - f32(v.picture.above) * m.cell_h
 	// (a row recorded within one pixel and replayed moved by whole pixels: its glyphs land on the sub-pixel positions a
 	// direct draw gives them)
-	whole := [2]f32{math.floor(origin.x), math.floor(top)}
-	frac := [2]f32{origin.x, top} - whole
-	look := row_look(v, frac)
-	clip := draw.Rect{{b.rect.min.x, origin.y}, {b.rect.max.x, min(b.rect.max.y, origin.y + f32(v.rows) * m.cell_h)}}
+	whole := [2]f32 {math.floor(origin.x), math.floor(top)}
+	frac  := [2]f32 {origin.x, top} - whole
+	look  := row_look(v, frac)
+	clip  := draw.Rect {{b.rect.min.x, origin.y}, {b.rect.max.x, min(b.rect.max.y, origin.y + f32(v.rows) * m.cell_h)}}
 	draw.push_clip(dc, clip)
 	images_upload(v, dc)
 	images_draw(v, dc, {origin.x, origin.y + v.fine}, {.Below_Background, .Below_Text})
-	for y in 0 ..< v.lines.count {
+
+	for y in 0..<v.lines.count {
 		r := &v.lines.data[y]
 		if r.runs.count == 0 && r.fills.count == 0 && r.marks.count == 0 { continue }
 		row_top := whole.y + f32(y) * m.cell_h
@@ -207,15 +210,16 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			row_paint(v, dc, r, {origin.x, top + f32(y) * m.cell_h})
 			continue
 		}
-		at := draw.affine_translate({whole.x, row_top})
+		at  := draw.affine_translate({whole.x, row_top})
 		pic := row_picture(v, dc, r, sum_mix(look, r.sum), frac)
 		// (an atlas page reused under it: recorded again, once; still stale, it is drawn under a scale, as a dialog grows
 		// in: drawn directly rather than recorded at every frame of the animation)
 		if draw.replay(dc, pic, at) == .Stale {
 			row_record(v, dc, pic, r, frac)
-			if draw.replay(dc, pic, at) == .Stale { row_paint(v, dc, r, {origin.x, top + f32(y) * m.cell_h}) }
+			if draw.replay(dc, pic, at) == .Stale { row_paint(v, dc, r, { origin.x, top + f32(y) * m.cell_h }) }
 		}
 	}
+
 	find_draw(v, dc, origin.x, top)
 	link_draw(v, dc, origin.x, top)
 	images_draw(v, dc, {origin.x, origin.y + v.fine}, {.Above_Text})
@@ -223,14 +227,16 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	draw.pop_clip(dc)
 	// (what no row showed goes: rows scrolled away, rows written over)
 	gone := collections.array_make(u64, 16, context.temp_allocator)
+
 	for entry in v.pictures.entries {
 		if entry.state != .Occupied { continue }
 		if entry.value.used != v.draws { _ = collections.append(&gone, entry.key) }
 	}
+
 	for key in collections.to_slice(&gone) {
 		kept, _ := collections.get(&v.pictures, key)
-		pic := kept.pic
-		_ = collections.remove(&v.pictures, key)
+		pic     := kept.pic
+		_        = collections.remove(&v.pictures, key)
 		if v.spare.count < v.lines.count {
 			draw.picture_release(pic)
 			_ = collections.append(&v.spare, pic)
@@ -238,10 +244,11 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			picture_free(v, pic)
 		}
 	}
+
 	draw_cursor(v, dc, {origin.x, origin.y + v.fine})
 	draw_targets(v, dc)
 	// (toward the page's own colour: dark on a dark page, pale on a light one)
-	if st.dim > 0 { draw.rect(dc, b.rect, {st.background.r, st.background.g, st.background.b, st.dim}) }
+	if st.dim > 0 { draw.rect(dc, b.rect, { st.background.r, st.background.g, st.background.b, st.dim }) }
 }
 
 // The hyperlink under the pointer, underlined in every row it is in: drawn over the rows, never recorded in them (a
@@ -250,8 +257,10 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 link_draw :: proc(v: ^View, dc: ^draw.Context, left, top: f32) {
 	if v.hover_link == 0 { return }
 	m := &v.metrics
-	for y in 0 ..< v.lines.count {
+
+	for y in 0..<v.lines.count {
 		r := &v.lines.data[y]
+
 		for l in collections.to_slice(&r.links) {
 			if l.id != v.hover_link { continue }
 			lo := top + f32(y) * m.cell_h + m.underline_at
@@ -262,8 +271,8 @@ link_draw :: proc(v: ^View, dc: ^draw.Context, left, top: f32) {
 
 // A row's picture kept between draws.
 Row_Picture :: struct {
-	pic:  ^draw.Picture,   // (on the heap: a context keeps its address while it holds its ranges)
-	used: u64,             // View.draws when a row last showed it
+	pic:  ^draw.Picture, // (on the heap: a context keeps its address while it holds its ranges)
+	used: u64, // View.draws when a row last showed it
 }
 
 // The picture of a row of this content under this look: the one a row of the same cells had (the rows moved up a line,
@@ -281,7 +290,7 @@ row_picture :: proc(v: ^View, dc: ^draw.Context, r: ^Row, key: u64, frac: [2]f32
 		pic, _ = memory.new(draw.Picture, v.lines.allocator)
 	}
 	row_record(v, dc, pic, r, frac)
-	_ = collections.set(&v.pictures, key, Row_Picture{pic, v.draws})
+	_ = collections.set(&v.pictures, key, Row_Picture {pic, v.draws})
 	return pic
 }
 
@@ -291,13 +300,15 @@ row_picture :: proc(v: ^View, dc: ^draw.Context, r: ^Row, key: u64, frac: [2]f32
 row_look :: proc(v: ^View, frac: [2]f32) -> u64 {
 	m, st := &v.metrics, &v.style
 	h: u64 = 0xcbf29ce484222325
-	vals := [14]f32{
+	vals := [14]f32 {
 		m.font_size, m.cell_w, m.cell_h, m.ascent, m.spacing, m.spacing_bold, m.thickness, m.underline_at, frac.x, frac.y,
 		st.selection.r, st.selection.g, st.selection.b, st.selection.a,
 	}
+
 	for x in vals {
-		h = sum_mix(h, u64(transmute(u32)x))
+		h = sum_mix(h, u64(transmute(u32) x))
 	}
+
 	h = sum_mix(h, u64(uintptr(st.fonts)))
 	h = sum_mix(h, u64(st.font_italic) | u64(st.font_bold_italic) << 32)
 	return sum_mix(h, u64(st.font) | u64(st.font_bold) << 32)
@@ -316,8 +327,8 @@ row_record :: proc(v: ^View, dc: ^draw.Context, pic: ^draw.Picture, r: ^Row, fra
 face_of :: proc(st: ^Style, bold, italic: bool) -> font.Font_Id {
 	switch {
 	case bold && italic && st.font_bold_italic != 0: return st.font_bold_italic
-	case italic && st.font_italic != 0:              return st.font_italic
-	case bold:                                       return st.font_bold
+	case italic && st.font_italic != 0: return st.font_italic
+	case bold: return st.font_bold
 	}
 	return st.font
 }
@@ -328,45 +339,52 @@ row_paint :: proc(v: ^View, dc: ^draw.Context, r: ^Row, pos: [2]f32) {
 	st, m := &v.style, &v.metrics
 	at :: proc(origin: f32, col: u16, w: f32) -> f32 { return origin + f32(col) * w }
 	top := pos.y
+
 	for f in collections.to_slice(&r.fills) {
 		// Snap cell fill bounds to exact integer pixels so adjacent rows and columns meet with 100% coverage.
 		x0, x1 := math.floor(at(pos.x, f.from, m.cell_w)), math.floor(at(pos.x, f.to, m.cell_w))
 		y0, y1 := math.floor(top), math.floor(top + m.cell_h)
-		draw.rect(dc, {{x0, y0}, {x1, y1}}, f.selected ? st.selection : f.color, soft = 0)
+		draw.rect(dc, {{x0, y0}, {x1, y1}}, f.selected ?st.selection: f.color, soft = 0)
 	}
+
 	t := m.thickness
+
 	for k in collections.to_slice(&r.marks) {
 		x0, x1 := at(pos.x, k.from, m.cell_w), at(pos.x, k.to, m.cell_w)
-		lo := top + m.underline_at
+		lo     := top + m.underline_at
 		switch k.kind {
-		case .Single:   draw.rect(dc, {{x0, lo}, {x1, lo + t}}, k.color)
+		case .Single: draw.rect(dc, {{x0, lo}, {x1, lo + t}}, k.color)
 		case .Double:
 			draw.rect(dc, {{x0, lo - t}, {x1, lo}}, k.color)
 			draw.rect(dc, {{x0, lo + t}, {x1, lo + 2 * t}}, k.color)
 		case .Dotted:
-			for x := x0; x < x1; x += 2 * t { draw.rect(dc, {{x, lo}, {min(x + t, x1), lo + t}}, k.color) }
+			for x := x0; x < x1; x += 2 * t { draw.rect(dc, { { x, lo }, { min(x + t, x1), lo + t } }, k.color) }
 		case .Dashed:
 			dash := max(3 * t, math.floor(m.cell_w * 0.4))
-			for x := x0; x < x1; x += 2 * dash { draw.rect(dc, {{x, lo}, {min(x + dash, x1), lo + t}}, k.color) }
+
+			for x := x0; x < x1; x += 2 * dash { draw.rect(dc, { { x, lo }, { min(x + dash, x1), lo + t } }, k.color) }
 		case .Curly:
 			// (a wave of one period per cell, its height the underline's room)
-			amp := max(t, math.floor((m.cell_h - m.underline_at) * 0.35))
+			amp    := max(t, math.floor((m.cell_h - m.underline_at) * 0.35))
 			points := collections.array_make([2]f32, max(int(x1 - x0) / 2 + 2, 4), context.temp_allocator)
+
 			for x := x0; x <= x1; x += max(1, m.cell_w / 8) {
-				_ = collections.append(&points, [2]f32{x, lo + amp * 0.5 + amp * 0.5 * math.sin(f32(2 * math.PI) * (x - x0) / m.cell_w)})
+				_ = collections.append(&points, [2]f32 {x, lo + amp * 0.5 + amp * 0.5 * math.sin(f32(2 * math.PI) * (x - x0) / m.cell_w)})
 			}
+
 			draw.polyline(dc, collections.to_slice(&points), t, k.color)
-		case .Strike:   y := top + m.cell_h * 0.55; draw.rect(dc, {{x0, y}, {x1, y + t}}, k.color)
+		case .Strike: y := top + m.cell_h * 0.55; draw.rect(dc, {{x0, y}, {x1, y + t}}, k.color)
 		case .Overline: draw.rect(dc, {{x0, top}, {x1, top + t}}, k.color)
 		}
 	}
+
 	// (each letter a cell wide: at the face's own advance a run fell behind the grid, and the next run, at its cell,
 	// left a gap after every change of colour)
 	for run in collections.to_slice(&r.runs) {
 		text := string(r.text.data[run.from:run.to])
 		face := face_of(st, run.bold, run.italic)
 		if !run.wide && has_block_elements(text) {
-			paint_run_blocks(dc, face, m, pos.x, top, run.col, run.color, text, run.bold ? m.spacing_bold : m.spacing)
+			paint_run_blocks(dc, face, m, pos.x, top, run.col, run.color, text, run.bold ?m.spacing_bold: m.spacing)
 			continue
 		}
 		x := at(pos.x, run.col, m.cell_w)
@@ -375,7 +393,7 @@ row_paint :: proc(v: ^View, dc: ^draw.Context, r: ^Row, pos: [2]f32) {
 			w := font.text_width(st.fonts, face, m.font_size, text)
 			x += math.floor(max(0, 2 * m.cell_w - w) * 0.5)
 		}
-		draw.text_ex(dc, face, m.font_size, {x, top + m.ascent}, run.color, text, {letter_spacing = run.bold ? m.spacing_bold : m.spacing})
+		draw.text_ex(dc, face, m.font_size, {x, top + m.ascent}, run.color, text, {letter_spacing = run.bold ?m.spacing_bold: m.spacing})
 	}
 }
 
@@ -383,11 +401,13 @@ row_paint :: proc(v: ^View, dc: ^draw.Context, r: ^Row, pos: [2]f32) {
 @(private = "file")
 has_block_elements :: proc(text: string) -> bool {
 	n := len(text)
+
 	for i := 0; i + 2 < n; i += 1 {
 		if text[i] == 0xE2 && text[i + 1] == 0x96 && text[i + 2] >= 0x80 && text[i + 2] <= 0x9F {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -395,11 +415,12 @@ has_block_elements :: proc(text: string) -> bool {
 // geometry with soft = 0 so adjacent rows (fastfetch logos, TUI bars, charts) have no faint horizontal seams.
 @(private = "file")
 paint_run_blocks :: proc(dc: ^draw.Context, face: font.Font_Id, m: ^Metrics, origin_x, top: f32, start_col: u16, color: Color, text: string, spacing: f32) {
-	n := len(text)
-	col := start_col
+	n         := len(text)
+	col       := start_col
 	seg_start := 0
-	seg_col := start_col
-	i := 0
+	seg_col   := start_col
+	i         := 0
+
 	for i < n {
 		if i + 2 < n && text[i] == 0xE2 && text[i + 1] == 0x96 && text[i + 2] >= 0x80 && text[i + 2] <= 0x9F {
 			if i > seg_start {
@@ -409,33 +430,35 @@ paint_run_blocks :: proc(dc: ^draw.Context, face: font.Font_Id, m: ^Metrics, ori
 			cp := u32(0x2580) + u32(text[i + 2] - 0x80)
 			// Merge consecutive identical full-width block elements into one rect so adjacent cells never form vertical seams.
 			run_cols := u16(1)
-			i += 3
+			i        += 3
 			if block_merges_horizontally(cp) {
 				b2 := u8(cp - 0x2580) + 0x80
+
 				for i + 2 < n && text[i] == 0xE2 && text[i + 1] == 0x96 && text[i + 2] == b2 {
 					run_cols += 1
-					i += 3
+					i        += 3
 				}
 			}
 			draw_block_element(dc, origin_x + f32(col) * m.cell_w, top, f32(run_cols) * m.cell_w, m.cell_h, cp, color)
-			col += run_cols
+			col      += run_cols
 			seg_start = i
-			seg_col = col
+			seg_col   = col
 			continue
 		}
 		// Advance one UTF-8 code point (single-width cell in a non-wide run).
-		b := text[i]
+		b    := text[i]
 		step := 1
 		switch {
 		case b < 0x80: step = 1
 		case b < 0xE0: step = 2
 		case b < 0xF0: step = 3
-		case:          step = 4
+		case: step = 4
 		}
 		if i + step > n { step = n - i }
-		i += step
+		i   += step
 		col += 1
 	}
+
 	if seg_start < n {
 		sx := origin_x + f32(seg_col) * m.cell_w
 		draw.text_ex(dc, face, m.font_size, {sx, top + m.ascent}, color, text[seg_start:n], {letter_spacing = spacing})
@@ -453,36 +476,36 @@ block_merges_horizontally :: proc(cp: u32) -> bool {
 draw_block_element :: proc(dc: ^draw.Context, x, y, w, h: f32, cp: u32, color: Color) {
 	x0, y0 := math.floor(x), math.floor(y)
 	x1, y1 := math.floor(x + w), math.floor(y + h)
-	xm := math.round(x0 + (x1 - x0) * 0.5)
-	ym := math.round(y0 + (y1 - y0) * 0.5)
+	xm     := math.round(x0 + (x1 - x0) * 0.5)
+	ym     := math.round(y0 + (y1 - y0) * 0.5)
 	switch cp {
 	case 0x2580: // ▀ upper half
 		draw.rect(dc, {{x0, y0}, {x1, ym}}, color, soft = 0)
-	case 0x2581 ..= 0x2587: // ▁..▇ lower 1/8..7/8
+	case 0x2581..=0x2587: // ▁..▇ lower 1/8..7/8
 		k := f32(cp - 0x2580)
 		draw.rect(dc, {{x0, math.round(y1 - h * k / 8)}, {x1, y1}}, color, soft = 0)
 	case 0x2588: // █ full block
 		draw.rect(dc, {{x0, y0}, {x1, y1}}, color, soft = 0)
-	case 0x2589 ..= 0x258F: // ▉..▏ left 7/8..1/8
+	case 0x2589..=0x258F: // ▉..▏ left 7/8..1/8
 		k := f32(8 - (cp - 0x2588))
 		draw.rect(dc, {{x0, y0}, {math.round(x0 + w * k / 8), y1}}, color, soft = 0)
 	case 0x2590: // ▐ right half
 		draw.rect(dc, {{xm, y0}, {x1, y1}}, color, soft = 0)
-	case 0x2591 ..= 0x2593: // ░ ▒ ▓ shades
-		c := color
+	case 0x2591..=0x2593: // ░ ▒ ▓ shades
+		c   := color
 		c.a *= f32(cp - 0x2590) * 0.25
 		draw.rect(dc, {{x0, y0}, {x1, y1}}, c, soft = 0)
 	case 0x2594: // ▔ upper 1/8
 		draw.rect(dc, {{x0, y0}, {x1, math.round(y0 + h / 8)}}, color, soft = 0)
 	case 0x2595: // ▕ right 1/8
 		draw.rect(dc, {{math.round(x1 - w / 8), y0}, {x1, y1}}, color, soft = 0)
-	case 0x2596 ..= 0x259F: // ▖..▟ quadrants (bit 1=UL, 2=UR, 4=LL, 8=LR)
-		quads := [10]u8{4, 8, 1, 13, 9, 7, 11, 2, 6, 14}
-		mask := quads[cp - 0x2596]
-		if (mask & 1) != 0 { draw.rect(dc, {{x0, y0}, {xm, ym}}, color, soft = 0) }
-		if (mask & 2) != 0 { draw.rect(dc, {{xm, y0}, {x1, ym}}, color, soft = 0) }
-		if (mask & 4) != 0 { draw.rect(dc, {{x0, ym}, {xm, y1}}, color, soft = 0) }
-		if (mask & 8) != 0 { draw.rect(dc, {{xm, ym}, {x1, y1}}, color, soft = 0) }
+	case 0x2596..=0x259F: // ▖..▟ quadrants (bit 1=UL, 2=UR, 4=LL, 8=LR)
+		quads := [10]u8 {4, 8, 1, 13, 9, 7, 11, 2, 6, 14}
+		mask  := quads[cp - 0x2596]
+		if (mask & 1) != 0 { draw.rect(dc, { { x0, y0 }, { xm, ym } }, color, soft = 0) }
+		if (mask & 2) != 0 { draw.rect(dc, { { xm, y0 }, { x1, ym } }, color, soft = 0) }
+		if (mask & 4) != 0 { draw.rect(dc, { { x0, ym }, { xm, y1 } }, color, soft = 0) }
+		if (mask & 8) != 0 { draw.rect(dc, { { xm, ym }, { x1, y1 } }, color, soft = 0) }
 	}
 }
 
@@ -501,21 +524,21 @@ draw_cursor :: proc(v: ^View, dc: ^draw.Context, origin: [2]f32) {
 	}
 	c := v.picture.cursor
 	if !c.shown { return }
-	if c.x != v.blink_at.x || c.y != v.blink_at.y { v.blink_at, v.blink_ms = {c.x, c.y}, ui.now_ms() }   // (it moved: shown at once)
+	if c.x != v.blink_at.x || c.y != v.blink_at.y { v.blink_at, v.blink_ms = { c.x, c.y }, ui.now_ms() } // (it moved: shown at once)
 	if blinks(v) && math.mod(ui.now_ms() - v.blink_ms, 2 * BLINK_MS) >= BLINK_MS { return }
-	m := &v.metrics
+	m         := &v.metrics
 	left, top := origin.x + f32(c.x) * m.cell_w, origin.y + f32(c.y) * m.cell_h
-	w := c.wide ? 2 * m.cell_w : m.cell_w
-	r := draw.Rect{{left, top}, {left + w, top + m.cell_h}}
-	color := c.color
-	t1 := max(1, math.round(ui.scale()))   // (a device pixel)
+	w         := c.wide ?2 * m.cell_w: m.cell_w
+	r         := draw.Rect {{left, top}, {left + w, top + m.cell_h}}
+	color     := c.color
+	t1        := max(1, math.round(ui.scale())) // (a device pixel)
 	switch {
 	case !v.focused || c.shape == .Hollow:
 		draw.rect(dc, {r.min, {r.max.x, r.min.y + t1}}, color)
 		draw.rect(dc, {{r.min.x, r.max.y - t1}, r.max}, color)
 		draw.rect(dc, {r.min, {r.min.x + t1, r.max.y}}, color)
 		draw.rect(dc, {{r.max.x - t1, r.min.y}, r.max}, color)
-	case c.shape == .Bar:       draw.rect(dc, {r.min, {r.min.x + 2 * t1, r.max.y}}, color)
+	case c.shape == .Bar: draw.rect(dc, {r.min, {r.min.x + 2 * t1, r.max.y}}, color)
 	case c.shape == .Underline: draw.rect(dc, {{r.min.x, r.max.y - 2 * t1}, r.max}, color)
 	case:
 		color.a *= v.style.cursor_alpha

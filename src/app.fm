@@ -28,21 +28,21 @@ tasks :: #import "trame:tasks"
 #import "trame:ui"
 update :: #import "trame:update"
 
-PROGRAM_CATALOGUES := [1]i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
+PROGRAM_CATALOGUES := [1]i18n.Catalog {{"fr", #load("../i18n/fr.txt", string)}}
 CHANGELOG :: #load("../CHANGELOG.md", string)
 
 App :: struct {
-	review:        Review_State,
-	shared:        host.Shared,
-	main:          host.Host,
-	headless:      bool,
-	frame:         u64,
-	quit:          bool,
-	launch_after:  string,
-	exe:           string,
-	pool:          tasks.Pool,
-	install:       prefs_page.Install,
-	opened:        collections.Array(string), // headless: what a launch would have started (owned)
+	review:       Review_State,
+	shared:       host.Shared,
+	main:         host.Host,
+	headless:     bool,
+	frame:        u64,
+	quit:         bool,
+	launch_after: string,
+	exe:     string,
+	pool:    tasks.Pool,
+	install: prefs_page.Install,
+	opened:  collections.Array(string), // headless: what a launch would have started (owned)
 
 	prefs:         config.Prefs,
 	prefs_writer:  config.User_Writer,
@@ -72,106 +72,108 @@ App :: struct {
 	status_until:  f64,
 
 	// the terminal
-	hosts:         ^Hosts,                    // every host, this computer first
-	host:          ^Host,                     // the host whose session is shown
-	conn:          ^Conn,                     // its connection
-	model:         ^Model,                    // its model, the one the frame reads (model_take)
-	model_serial:  u64,
-	session:       u32,                       // the session shown
-	focus:         u32,                       // the pane with the keyboard
+	hosts:        ^Hosts, // every host, this computer first
+	host:         ^Host, // the host whose session is shown
+	conn:         ^Conn, // its connection
+	model:        ^Model, // its model, the one the frame reads (model_take)
+	model_serial: u64,
+	session:      u32, // the session shown
+	focus:        u32, // the pane with the keyboard
 	current_pane, previous_pane: Pane_Address,
-	tab_drag: Tab_Drag,
-	tab_out: ui.Tab_Out,
+	tab_drag:   Tab_Drag,
+	tab_out:    ui.Tab_Out,
 	tab_source: Tab_Address,
 	tab_return_strip_width: Maybe(f32),
 	tab_windows: collections.Array(Tab_Window),
 	drawing_tab: u32,
-	pane_drag: Pane_Drag,
-	focus_asked:   u32,                       // a pane the server is making (a new tab, a split): it takes the keyboard when it comes
-	focus_built:   u32,                       // the pane the last build gave the keyboard to (another: given again)
-	pane_zoomed:   u32,                       // pane temporarily maximized to fill its tab (0: normal split layout)
-	title_said:    string,                    // the window's title as last set (owned)
-	colors:        Term_Colors,
-	colors_key:    u64,                       // the theme they were made for
+	pane_drag:   Pane_Drag,
+	focus_asked: u32, // a pane the server is making (a new tab, a split): it takes the keyboard when it comes
+	focus_built: u32, // the pane the last build gave the keyboard to (another: given again)
+	pane_zoomed: u32, // pane temporarily maximized to fill its tab (0: normal split layout)
+	title_said:  string, // the window's title as last set (owned)
+	colors:      Term_Colors,
+	colors_key:  u64, // the theme they were made for
 	term_font, term_bold, term_italic, term_bold_italic: font.Font_Id,
 	term_font_serial: u64,
-	zooms:         ui.Zoom_Memory,
-	zoom_store:    store.Store,
-	zoom_path:     string,
-	zooms_ready:   bool,
-	ratios:              collections.Map(u32, f32),  // a split's share while its handle is dragged, by its first pane
-	sidebar:             Sidebar,
-	sidebar_width_em:    f32,                        // user-resized sidebar width in em (0: default SIDEBAR_EM)
-	sidebar_dragging:    bool,                       // true while dragging the sidebar resize handle
-	sidebar_auto_hidden: bool,                       // true when a narrow window auto-collapsed an open sidebar
-	clip_id:       u64,                       // the clipboard read asked (a paste), and for which pane
+	zooms:       ui.Zoom_Memory,
+	zoom_store:  store.Store,
+	zoom_path:   string,
+	zooms_ready: bool,
+	ratios:      collections.Map(u32, f32), // a split's share while its handle is dragged, by its first pane
+	sidebar:     Sidebar,
+	sidebar_width_em:    f32, // user-resized sidebar width in em (0: default SIDEBAR_EM)
+	sidebar_dragging:    bool, // true while dragging the sidebar resize handle
+	sidebar_auto_hidden: bool, // true when a narrow window auto-collapsed an open sidebar
+	clip_id:       u64, // the clipboard read asked (a paste), and for which pane
 	clip_pane:     u32,
 	clip_target:   ^Pane_View,
 	paste_preview: Paste_Preview,
 	quick_key:     platform.Key,
-	glyphs_seen:   bool,                      // (the start's trace: a frame drew a pane's text)
-	menu_host:     ^Host,                     // the host a right click opened the menu of
-	menu_tab:      u32,                       // the tab a right click opened the menu of
-	menu_pane:     u32,                       // the pane a right click opened the menu of, and where
+	glyphs_seen:   bool, // (the start's trace: a frame drew a pane's text)
+	menu_host:     ^Host, // the host a right click opened the menu of
+	menu_tab:      u32, // the tab a right click opened the menu of
+	menu_pane:     u32, // the pane a right click opened the menu of, and where
 	menu_at:       [2]f32,
-	link_asked:    string,                    // a link that is not a web page, asked before it opens (owned)
-	rename:           Rename_What,               // the rename prompt: of the session or of the tab
-	rename_field:     ui.Line_Edit,
-	host_addr_field:  ui.Line_Edit,              // "Add a computer": Host (required)
-	host_name_field:  ui.Line_Edit,              // "Add a computer": Name (optional)
-	host_ssh_mode:    Ssh_Mode,                  // "Add / Edit computer": per-host SSH client override
-	host_edit_target: ^Host,                     // non-nil when editing an existing saved computer
-	host_add_error:   string,                    // inline validation error inside the dialog (owned)
-	host_add_focus:   bool,                      // focus the Host field on the first frame after opening
-	host_asked:       ^Host,                     // the host whose removal is asked
+	link_asked:    string, // a link that is not a web page, asked before it opens (owned)
+	rename:        Rename_What, // the rename prompt: of the session or of the tab
+	rename_field:  ui.Line_Edit,
+	host_addr_field:  ui.Line_Edit, // "Add a computer": Host (required)
+	host_name_field:  ui.Line_Edit, // "Add a computer": Name (optional)
+	host_ssh_mode:    Ssh_Mode, // "Add / Edit computer": per-host SSH client override
+	host_edit_target: ^Host, // non-nil when editing an existing saved computer
+	host_add_error:   string, // inline validation error inside the dialog (owned)
+	host_add_focus:   bool, // focus the Host field on the first frame after opening
+	host_asked:       ^Host, // the host whose removal is asked
 
 	// last focused host/session restored across restarts
-	last_session_path:  string,   // owned; "": do not read or write disk
-	restore_host:       string,   // owned; "": local host
-	restore_session:    string,   // owned; Rex session_id
+	last_session_path:  string, // owned; "": do not read or write disk
+	restore_host:       string, // owned; "": local host
+	restore_session:    string, // owned; Rex session_id
 	restore_pending:    bool,
 	local_folders:      collections.Array(Folder_Launch),
 	opening_folder:     bool,
 	activation:         Folder_Activation,
-	last_saved_host:    string,   // owned
-	last_saved_session: string,   // owned
+	last_saved_host:    string, // owned
+	last_saved_session: string, // owned
 }
 
 App_Options :: struct {
-	conn:              ^Conn,
-	headless:          bool,
-	headless_gpu:      bool,
-	size:              [2]int,
-	pref_args:         []string,
-	last_crash:        string,
-	hosts_path:        string,   // override path for saved remote computers (non-headless defaults to hosts_file())
-	last_session_path: string,   // override path for last focused session (non-headless defaults to last_session_path())
-	zoom_path:         string,   // tests use a private state folder
+	conn:         ^Conn,
+	headless:     bool,
+	headless_gpu: bool,
+	size:         [2]int,
+	pref_args:    []string,
+	last_crash:   string,
+	hosts_path:   string, // override path for saved remote computers (non-headless defaults to hosts_file())
+	last_session_path: string, // override path for last focused session (non-headless defaults to last_session_path())
+	zoom_path:         string, // tests use a private state folder
 }
 
 app_open :: proc(o: App_Options) -> ^App {
 	heap := os.heap_allocator()
-	ctx := context
+	ctx  := context
 	ctx.allocator = heap
-	context = ctx
-	app, _ := memory.new(App, heap)
-	app.headless = o.headless
-	app.opened = collections.array_make(string, 0, heap)
-	hpath := o.hosts_path != "" ? o.hosts_path : (!o.headless ? hosts_file(context.temp_allocator) : "")
-	app.hosts = hosts_make(o.conn, hpath)
-	lpath := o.last_session_path != "" ? o.last_session_path : (!o.headless ? last_session_path(context.temp_allocator) : "")
+	context       = ctx
+	app, _       := memory.new(App, heap)
+	app.headless  = o.headless
+	app.opened    = collections.array_make(string, 0, heap)
+	hpath        := o.hosts_path != "" ?o.hosts_path: (!o.headless ?hosts_file(context.temp_allocator): "")
+	app.hosts     = hosts_make(o.conn, hpath)
+	lpath        := o.last_session_path != "" ?o.last_session_path: (!o.headless ?last_session_path(context.temp_allocator): "")
 	if lpath != "" {
 		app.last_session_path, _ = strings.clone(lpath, heap)
 		last_session_load(app)
 	}
-	app.host = app.hosts.local
-	app.conn = o.conn
+	app.host   = app.hosts.local
+	app.conn   = o.conn
 	app.exe, _ = strings.clone(process.executable_path(), heap)
 	crash_bar.init(&app.crash_bar, o.last_crash)
 	rest, problems := prefs_open(&app.prefs, o.pref_args, read_file = !o.headless)
+
 	for p in collections.to_slice(&problems) {
 		log.warnf("ardoise: {}", p)
 	}
+
 	collections.destroy(&rest)
 	collections.destroy(&problems)
 	app.settings = prefs_read(&app.prefs)
@@ -180,12 +182,12 @@ app_open :: proc(o: App_Options) -> ^App {
 		app.prefs_path = prefs_file(heap)
 		config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
 	}
-	prefs_page.themes_file_init(&app.themes_file, o.headless ? "" : themes_file(), themes())
+	prefs_page.themes_file_init(&app.themes_file, o.headless ?"": themes_file(), themes())
 	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
 	if !o.headless { platform.set_app_id(APP_NAME) }
-	size := o.size != {} ? o.size : app.settings.size
-	if !host.host_open(&app.main, &app.shared, {title = APP_TITLE, size = size, integrated_title = !o.headless && !app.settings.system_title, headless = o.headless, headless_gpu = o.headless_gpu}, view_build, app) {
-		app.hosts.local.conn = nil   // (the caller stops it)
+	size := o.size != {}?o.size: app.settings.size
+	if !host.host_open(&app.main, &app.shared, { title = APP_TITLE, size = size, integrated_title = !o.headless && !app.settings.system_title, headless = o.headless, headless_gpu = o.headless_gpu }, view_build, app) {
+		app.hosts.local.conn = nil // (the caller stops it)
 		app_free(app)
 		return nil
 	}
@@ -201,11 +203,11 @@ app_open :: proc(o: App_Options) -> ^App {
 	prefs_page.install_vendor_mark(&app.install, &app.shared.r, VENDOR_MARK_PNG)
 	tasks.start(&app.pool, {threads = 1, grow = 2})
 	app.zoom_path, _ = strings.clone(o.zoom_path, heap)
-	app.zooms_ready = o.headless && o.zoom_path == ""
+	app.zooms_ready  = o.headless && o.zoom_path == ""
 	if !app.zooms_ready {
 		if !tasks.add(&app.pool, load_window_state, app) { app.zooms_ready = true }
 	}
-	if !o.headless { ui.views_init(&app.views, {path = views_path()}) } else { ui.views_init(&app.views, {}) }
+	if !o.headless { ui.views_init(&app.views, { path = views_path() }) } else { ui.views_init(&app.views, {}) }
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
 	tab_windows_init(app)
@@ -215,22 +217,22 @@ app_open :: proc(o: App_Options) -> ^App {
 	prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &h.partial_redraw, pacer = &h.pacer, keymap = &app.keymap})
 	h.state.icon_font = ui.lucide_icons()
 	// (the program's logo, drawn by the toolkit: the About box shows it)
-	ui.set_logo(&h.state, [][]u8{ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png})
-	h.params = app_params
-	h.input = app_input
+	ui.set_logo(&h.state, [][]u8 {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png})
+	h.params      = app_params
+	h.input       = app_input
 	h.close_asked = proc(h: ^host.Host) { (^App)(h.user).quit = true }
 	licence_init(app)
 	if !o.headless {
-		app.devtools = devtools.start_from_env(h.win, APP_NAME)
+		app.devtools   = devtools.start_from_env(h.win, APP_NAME)
 		h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
 		prefs_page.placement_restore(&app.placement, &app.prefs, h.win)
 		updates_init(app)
 		app.changelog.english = CHANGELOG
 		prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &app.announcer, proc(user: rawptr) {
-			app := (^App)(user)
-			app.settings_open = true
-			prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
-		}, app)
+				app := (^App)(user)
+				app.settings_open = true
+				prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
+			}, app)
 	}
 	palette_init(app)
 	debug_panel_register(app)
@@ -240,29 +242,29 @@ app_open :: proc(o: App_Options) -> ^App {
 	hosts_set_ssh_transport(app.hosts, app.settings.ssh_transport)
 	hosts_load_saved(app.hosts)
 	hosts_set_wake(app.hosts, proc(user: rawptr) {
-		app := (^App)(user)
-		// (every host's connection wakes the window this way; model_take answers each)
-		ui.post(&app.main.state, proc(data: rawptr, _: u64) {
-			app := (^App)(data)
-			host.host_settle(&app.main)
+			app := (^App)(user)
+			// (every host's connection wakes the window this way; model_take answers each)
+			ui.post(&app.main.state, proc(data: rawptr, _: u64) {
+					app := (^App)(data)
+					host.host_settle(&app.main)
+				}, app)
 		}, app)
-	}, app)
 	return app
 }
 
 // Publish the loaded memory before the first pane uses it, so a late read cannot overwrite a zoom change.
 load_window_state :: proc(data: rawptr) {
-	app := (^App)(data)
+	app  := (^App)(data)
 	path := app.zoom_path
 	if path == "" { path = fmt.temp("{}/zooms.txt", platform.user_dir(.State, APP_FOLDER, context.temp_allocator)) }
 	store.open(&app.zoom_store, path)
 	sidebar_open(&app.sidebar, fmt.temp("{}.sidebar", path))
 	ui.zoom_memory_load(&app.zooms, &app.zoom_store)
 	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
-		app := (^App)(data)
-		app.zooms_ready = true
-		host.host_settle(&app.main)
-	}, app)
+			app := (^App)(data)
+			app.zooms_ready = true
+			host.host_settle(&app.main)
+		}, app)
 }
 
 // One turn of the program's loop after the wait.
@@ -279,13 +281,15 @@ app_step :: proc(app: ^App) {
 
 app_close :: proc(app: ^App) {
 	heap := os.heap_allocator()
-	ctx := context
+	ctx  := context
 	ctx.allocator = heap
-	context = ctx
+	context       = ctx
 	if !app.headless && app.main.win != nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 	ui.post_close(&app.main.state)
 	ui.tab_out_destroy(&app.tab_out)
+
 	for w in collections.to_slice(&app.tab_windows) { memory.free(w.paste.text, heap) }
+
 	collections.destroy(&app.tab_windows)
 	// (the window closed: its panes are let go; the servers keep them)
 	hosts_free(app.hosts)
@@ -322,10 +326,12 @@ app_free :: proc(app: ^App) {
 	memory.free(app.title_said, heap)
 	memory.free(app.host_add_error, heap)
 	memory.free(app.last_session_path, heap)
+
 	for launch in collections.to_slice(&app.local_folders) {
 		memory.free(launch.dir, heap)
 		memory.free(launch.token, heap)
 	}
+
 	memory.free(app.activation.token, heap)
 	collections.destroy(&app.local_folders)
 	memory.free(app.restore_host, heap)
@@ -335,7 +341,9 @@ app_free :: proc(app: ^App) {
 	ui.line_edit_destroy(&app.rename_field)
 	ui.line_edit_destroy(&app.host_addr_field)
 	ui.line_edit_destroy(&app.host_name_field)
+
 	for o in collections.to_slice(&app.opened) { memory.free(o, heap) }
+
 	collections.destroy(&app.opened)
 	collections.destroy(&app.ratios)
 	sidebar_destroy(&app.sidebar)
@@ -362,22 +370,22 @@ app_free :: proc(app: ^App) {
 
 @(private = "file")
 app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
-	app := (^App)(h.user)
+	app    := (^App)(h.user)
 	choice := prefs_page.appearance_choice(app.settings.look)
 	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !app.theme_shown.light)
 		h.background = ui.theme_lookup(&app.shared.theme, nil, "background")
 	}
-	bp.base = ui.Style{pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = app.settings.look.font_size, text_pad = 6, cursor = .Arrow}
+	bp.base = ui.Style {pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = app.settings.look.font_size, text_pad = 6, cursor = .Arrow}
 }
 
-announce_mode :: proc(app: ^App) -> ui.Announce_Mode { return app.headless ? .Window : app.settings.messages }
+announce_mode :: proc(app: ^App) -> ui.Announce_Mode { return app.headless ? .Window: app.settings.messages }
 
 app_title_follow :: proc(app: ^App) { platform.set_integrated_title(app.main.win, !app.settings.system_title) }
 
 say :: proc(app: ^App, format: string, args: ..any) {
 	memory.free(app.status, os.heap_allocator())
-	app.status = fmt_heap(format, ..args)
+	app.status       = fmt_heap(format, ..args)
 	app.status_until = ui.now_ms() + STATUS_SHOWN_MS
 	ui.wake_within(&app.main.state, STATUS_SHOWN_MS + 1)
 }
@@ -395,11 +403,11 @@ last_session_load :: proc(app: ^App) {
 	sid := strings.trim_space(json.text(v, "session"))
 	if sid == "" { return }
 	host_lbl := strings.trim_space(json.text(v, "host"))
-	heap := os.heap_allocator()
-	app.restore_host, _ = strings.clone(host_lbl, heap)
-	app.restore_session, _ = strings.clone(sid, heap)
-	app.restore_pending = true
-	app.last_saved_host, _ = strings.clone(host_lbl, heap)
+	heap     := os.heap_allocator()
+	app.restore_host, _       = strings.clone(host_lbl, heap)
+	app.restore_session, _    = strings.clone(sid, heap)
+	app.restore_pending       = true
+	app.last_saved_host, _    = strings.clone(host_lbl, heap)
 	app.last_saved_session, _ = strings.clone(sid, heap)
 }
 
@@ -408,29 +416,29 @@ last_session_note :: proc(app: ^App) {
 	if app == nil || app.last_session_path == "" || app.restore_pending { return }
 	s := shown_session(app)
 	if s == nil || s.rex_id == "" { return }
-	host_lbl := (app.host == nil || app.hosts == nil || app.host == app.hosts.local) ? "" : app.host.label
+	host_lbl := (app.host == nil || app.hosts == nil || app.host == app.hosts.local) ?"": app.host.label
 	if host_lbl == app.last_saved_host && s.rex_id == app.last_saved_session { return }
 	heap := os.heap_allocator()
 	memory.free(app.last_saved_host, heap)
 	memory.free(app.last_saved_session, heap)
-	app.last_saved_host, _ = strings.clone(host_lbl, heap)
+	app.last_saved_host, _    = strings.clone(host_lbl, heap)
 	app.last_saved_session, _ = strings.clone(s.rex_id, heap)
 
 	Save_Job :: struct { path, body: string }
-	job, _ := memory.new(Save_Job, heap)
+	job, _     := memory.new(Save_Job, heap)
 	job.path, _ = strings.clone(app.last_session_path, heap)
-	job.body = fmt.to_string(`{{"host":{},"session":{}}}` + "\n", json_quoted(host_lbl), json_quoted(s.rex_id), allocator = heap)
+	job.body    = fmt.to_string(`{{"host":{},"session":{}}}` + "\n", json_quoted(host_lbl), json_quoted(s.rex_id), allocator = heap)
 	tasks.add(&app.pool, proc(data: rawptr) {
-		j := (^Save_Job)(data)
-		h := os.heap_allocator()
-		defer {
-			memory.free(j.path, h)
-			memory.free(j.body, h)
-			memory.free(j, h)
-		}
-		if slash := strings.last_index_any(j.path, "/\\"); slash > 0 {
-			_ = os.make_directory_all(j.path[:slash])
-		}
-		_ = os.write_entire_file(j.path, transmute([]u8)j.body)
-	}, job)
+			j := (^Save_Job)(data)
+			h := os.heap_allocator()
+			defer {
+				memory.free(j.path, h)
+				memory.free(j.body, h)
+				memory.free(j, h)
+			}
+			if slash := strings.last_index_any(j.path, "/\\"); slash > 0 {
+				_ = os.make_directory_all(j.path[:slash])
+			}
+			_ = os.write_entire_file(j.path, transmute([]u8) j.body)
+		}, job)
 }

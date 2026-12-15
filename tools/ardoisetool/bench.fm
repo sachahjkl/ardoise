@@ -14,51 +14,57 @@ toolbox :: #import "trame:toolbox"
 Bench :: struct { name, define, pkg: string }
 
 @(private = "file")
-BENCHES := [6]Bench{
-	{"start",   "ARDOISE_START_TIMING",  "src"},
-	{"drain",   "PTY_DRAIN_TIMING",      "src/pty"},
-	{"latency", "ARDOISE_LATENCY",       "src"},
-	{"flood",   "ARDOISE_FLOOD_TIMING",  "src"},
-	{"scroll",  "ARDOISE_SCROLL_TIMING", "src"},
-	{"resize",  "ARDOISE_RESIZE_TIMING", "src"},
+BENCHES := [6]Bench {
+	{"start", "ARDOISE_START_TIMING", "src"},
+	{"drain", "PTY_DRAIN_TIMING", "src/pty"},
+	{"latency", "ARDOISE_LATENCY", "src"},
+	{"flood", "ARDOISE_FLOOD_TIMING", "src"},
+	{"scroll", "ARDOISE_SCROLL_TIMING", "src"},
+	{"resize", "ARDOISE_RESIZE_TIMING", "src"},
 }
 
 run_bench :: proc(args: []string) -> cli.Exit {
 	if len(args) == 0 { fmt.eprintln("bench: start|drain|latency|flood|scroll|resize|all"); return .Usage }
 	chosen := collections.array_make(Bench, 8, context.temp_allocator)
+
 	for a in args {
 		found := false
+
 		for b in BENCHES {
 			if a == "all" || a == b.name { _ = collections.append(&chosen, b); found = true }
 		}
+
 		if !found { fmt.eprintln("bench: what is {}?", a); return .Usage }
 	}
+
 	o := build_options()
 	if !toolbox.build_native(o.project, release = true) { return .Failed }
 	cols := toolbox.project_collections(o.project)
-	gt := toolbox.toolkit_dir(o.project)
+	gt   := toolbox.toolkit_dir(o.project)
+
 	for b in collections.to_slice(&chosen) {
 		fmt.println("bench {}", b.name)
-		exe := fmt.temp("build/bench_{}{}", b.name, toolbox.EXE_SUFFIX)
+		exe  := fmt.temp("build/bench_{}{}", b.name, toolbox.EXE_SUFFIX)
 		defs := collections.array_make(string, 8, context.temp_allocator)
-		_ = collections.append_slice(&defs, toolbox.project_defines(o.project, target.OS, linked = false))
-		_ = collections.append(&defs, fmt.temp("{}=true", b.define))
-		opts := toolbox.Formula_Build_Options{
-			pkg             = b.pkg,
-			out             = exe,
-			root            = gt,
-			collections     = cols,
-			defines         = collections.to_slice(&defs),
-			release         = true,
-			test            = true,
-			link_native     = true,
-			link_vt         = .Vt in o.features,
+		_     = collections.append_slice(&defs, toolbox.project_defines(o.project, target.OS, linked = false))
+		_     = collections.append(&defs, fmt.temp("{}=true", b.define))
+		opts := toolbox.Formula_Build_Options {
+			pkg         = b.pkg,
+			out         = exe,
+			root        = gt,
+			collections = cols,
+			defines     = collections.to_slice(&defs),
+			release     = true,
+			test        = true,
+			link_native = true,
+			link_vt     = .Vt in o.features,
 			link_fontconfig = target.OS == .Linux,
 		}
-		if !toolbox.formula_build_exe(opts, {echo = true}) || !toolbox.run({exe}, {echo = true}) {
+		if !toolbox.formula_build_exe(opts, { echo = true }) || !toolbox.run({ exe }, { echo = true }) {
 			fmt.eprintln("bench {}: failed", b.name)
 			return .Failed
 		}
 	}
+
 	return .Done
 }

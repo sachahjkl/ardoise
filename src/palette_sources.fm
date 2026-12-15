@@ -14,9 +14,9 @@ lucide :: #import "trame:lucide"
 #import "trame:ui"
 
 Palette_Sources :: struct {
-	search: Search_State,
+	search:       Search_State,
 	sessions:     ui.Palette_Source,
-	sessions_for: u64,   // the model the source last answered for
+	sessions_for: u64, // the model the source last answered for
 }
 
 palette_sources_add :: proc(app: ^App) {
@@ -39,42 +39,45 @@ NEW_SESSION_ID :: "new:"
 sessions_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
-	al := ui.palette_answer_allocator(&a)
+	al    := ui.palette_answer_allocator(&a)
 	items := collections.array_make(ui.Palette_Item, 0, al)
 	query := strings.trim_space(q.query)
 	exact := false
+
 	for h in hosts_shown(app.hosts) {
 		m := h.model
 		if m == nil { continue }
+
 		for &s in m.sessions {
 			if ascii.equal_fold(s.name, query) { exact = true }
 			tabs := len(s.tabs)
 			detail: string
 			switch {
-			case tabs == 0:                detail = i18n.tr("Rex session")
+			case tabs == 0: detail = i18n.tr("Rex session")
 			case tabs == 1 && s.dir != "": detail = fmt.temp(i18n.tr("1 tab · {}"), s.dir)
-			case tabs == 1:                detail = i18n.tr("1 tab")
-			case s.dir != "":              detail = fmt.temp(i18n.tr("{} tabs · {}"), tabs, s.dir)
-			case:                          detail = fmt.temp(i18n.tr("{} tabs"), tabs)
+			case tabs == 1: detail = i18n.tr("1 tab")
+			case s.dir != "": detail = fmt.temp(i18n.tr("{} tabs · {}"), tabs, s.dir)
+			case: detail = fmt.temp(i18n.tr("{} tabs"), tabs)
 			}
 			// (another program's session, Tower's: its name says whose)
 			if s.group != "" { detail = fmt.temp("{} · {}", s.group, detail) }
 			if h != app.hosts.local { detail = fmt.temp("{} · {}", h.label, detail) }
 			_ = collections.append(&items, ui.palette_item_clone({
-				id = fmt.temp("{}", s.id),
-				title = s.name, detail = detail, icon = lucide.LAYERS_2,
-				act = fmt.temp("session:{}", s.id),
-			}, al))
+						id = fmt.temp("{}", s.id),
+						title = s.name, detail = detail, icon = lucide.LAYERS_2,
+						act = fmt.temp("session:{}", s.id),
+					}, al))
 		}
 	}
+
 	// (a name typed that no session has: its session, made by Enter)
 	if query != "" && !exact {
-		new_id, _ := strings.concatenate([]string{NEW_SESSION_ID, query}, context.temp_allocator)
+		new_id, _ := strings.concatenate([]string {NEW_SESSION_ID, query}, context.temp_allocator)
 		_ = collections.append(&items, ui.palette_item_clone({
-			id = new_id,
-			title = fmt.temp(i18n.tr("New session “{}”"), query),
-			icon = lucide.FOLDER_PLUS,
-		}, al))
+					id    = new_id,
+					title = fmt.temp(i18n.tr("New session “{}”"), query),
+					icon  = lucide.FOLDER_PLUS,
+				}, al))
 	}
 	a.items = collections.to_slice(&items)
 	ui.palette_answer(q, &a)
@@ -89,13 +92,15 @@ sessions_mark :: proc(src: ^ui.Palette_Source, id: string) -> bool {
 @(private = "file")
 sessions_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 	app := (^App)(src.user)
-	ps := &app.palette_state.sources
+	ps  := &app.palette_state.sources
 	// (any host's newer model, or a host that came or went)
 	sum := app.hosts.serial
+
 	for h in hosts_shown(app.hosts) { sum += h.model_serial }
+
 	if sum != ps.sessions_for {
 		ps.sessions_for = sum
-		src.version += 1
+		src.version    += 1
 	}
 }
 
@@ -107,6 +112,8 @@ sessions_act :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Pale
 		return
 	}
 	n: u32
+
 	for ch in c.id { n = n * 10 + u32(ch - '0') }
+
 	host_show(app, host_of_session(app, n), n)
 }

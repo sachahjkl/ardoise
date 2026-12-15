@@ -17,11 +17,11 @@ ui :: #import "trame:ui"
 
 // What became of an event.
 Outcome :: enum u8 {
-	Ignored,   // the interface sees it too (a press: the box takes the focus; a release, a move: whatever else they end)
-	Taken,     // the grid's alone
-	Copy,      // a copy key, with a selection: selection_text goes to the clipboard
-	Paste,     // a paste key: the clipboard's text goes to paste
-	Menu,      // a right click: the program's menu, at the event's position
+	Ignored, // the interface sees it too (a press: the box takes the focus; a release, a move: whatever else they end)
+	Taken, // the grid's alone
+	Copy, // a copy key, with a selection: selection_text goes to the clipboard
+	Paste, // a paste key: the clipboard's text goes to paste
+	Menu, // a right click: the program's menu, at the event's position
 	Open_Link, // Ctrl and a click on a hyperlink: View.link_uri says where it goes (the program asks before a non-web one)
 }
 
@@ -37,7 +37,7 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 		if !typed(v) { return .Ignored }
 		// (the kitty keyboard protocol reports a key let go, when the program asked: its encoder says nothing else)
 		if v.source.encode_key != nil && !modifier_key(e.key) {
-			if s := encode_key(v, {key = e.key, mods = e.mods, release = true}); s != "" { write(v, s) }
+			if s := encode_key(v, { key = e.key, mods = e.mods, release = true }); s != "" { write(v, s) }
 		}
 		return .Taken
 	case .Text:
@@ -49,7 +49,7 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 			// (the character goes through the source's encoder with the key that typed it: under the kitty protocol a
 			// program may ask every key as an escape code, text included)
 			if v.source.encode_key != nil && v.last_key != .None {
-				if s := encode_key(v, {key = v.last_key, mods = v.last_mods, text = text}, any_key = true); s != "" { send_typed(v, s) }
+				if s := encode_key(v, { key = v.last_key, mods = v.last_mods, text = text }, any_key = true); s != "" { send_typed(v, s) }
 			} else {
 				send_typed(v, text)
 			}
@@ -59,12 +59,12 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 		// (Ctrl+wheel zooms: the interface's, which routes it to the grid's zone under the pointer)
 		if .Ctrl in e.mods { return .Ignored }
 		if tracks_mouse(v) {
-			button := e.delta.y > 0 ? Mouse_Button.Wheel_Down : Mouse_Button.Wheel_Up
+			button := e.delta.y > 0 ?Mouse_Button.Wheel_Down: Mouse_Button.Wheel_Up
 			mouse_send(v, .Press, button, e.pos, e.mods, false)
 			mouse_send(v, .Release, button, e.pos, e.mods, false)
 			return .Taken
 		}
-		n := platform.wheel_lines()   // (the lines the system says; where it says a page, a page less a line)
+		n := platform.wheel_lines() // (the lines the system says; where it says a page, a page less a line)
 		if n <= 0 { n = f32(max(v.rows - 1, 1)) }
 		scroll_pixels(v, e.delta.y * n * max(v.metrics.cell_h, 1))
 		return .Taken
@@ -81,25 +81,25 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 			mouse_send(v, .Press, mouse_button_of(e.button), e.pos, e.mods, true)
 			if v.press == .None { v.press, v.press_button, v.press_pos = .Program, e.button, e.pos }
 		case e.button == .Left && .Ctrl in e.mods && link_under(v, e.pos) != 0:
-			c := cell_at(v, e.pos)
-			v.link_uri = v.source.link_at != nil ? v.source.link_at(v.source.data, c, context.temp_allocator) : ""
+			c         := cell_at(v, e.pos)
+			v.link_uri = v.source.link_at != nil ?v.source.link_at(v.source.data, c, context.temp_allocator): ""
 			v.link_path = false
 			if v.link_uri == "" {
-				v.link_uri = plain_link_at(v, c, context.temp_allocator)
+				v.link_uri  = plain_link_at(v, c, context.temp_allocator)
 				v.link_path = !strings.contains(v.link_uri, "://")
 			}
 			if v.link_uri != "" { return .Open_Link }
 		case e.button == .Left && v.press == .None:
 			if v.mark.active { mark_exit(v, true) }
-			cell := cell_at(v, e.pos)
-			now := ui.now_ms()
-			v.clicks = cell == v.press_cell && now - v.click_ms < CLICK_MS ? v.clicks % 3 + 1 : 1
+			cell      := cell_at(v, e.pos)
+			now       := ui.now_ms()
+			v.clicks   = cell == v.press_cell && now - v.click_ms < CLICK_MS ?v.clicks % 3 + 1: 1
 			v.click_ms = now
 			v.press, v.press_button, v.press_pos = .Select, e.button, e.pos
 			switch v.clicks {
-			case 2:  v.press_cell = cell; if v.source.select != nil { _ = v.source.select(v.source.data, .Word, cell_clamp(v, cell)) }
-			case 3:  v.press_cell = cell; if v.source.select != nil { _ = v.source.select(v.source.data, .Line, cell_clamp(v, cell)) }
-			case:    select_begin(v, cell)
+			case 2: v.press_cell = cell; if v.source.select != nil { _ = v.source.select(v.source.data, .Word, cell_clamp(v, cell)) }
+			case 3: v.press_cell = cell; if v.source.select != nil { _ = v.source.select(v.source.data, .Line, cell_clamp(v, cell)) }
+			case: select_begin(v, cell)
 			}
 		}
 	case .Mouse_Release:
@@ -128,7 +128,7 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 @(private)
 typed :: proc(v: ^View) -> bool { return !v.read_only && v.source.write != nil }
 
-CLICK_MS :: 400.0   // two presses on one cell within this: a double click
+CLICK_MS :: 400.0 // two presses on one cell within this: a double click
 
 // The keys that only modify others.
 modifier_key :: proc(k: platform.Key) -> bool { return k == .Shift || k == .Ctrl || k == .Alt }
@@ -142,8 +142,8 @@ key_event :: proc(v: ^View, e: platform.Event) -> Outcome {
 	switch {
 	// (Ctrl+C alone is the program's: an interrupt. Ctrl+Insert: the terminals' other copy.)
 	case (e.key == .C && (e.mods == {.Ctrl, .Shift} || (v.read_only && e.mods == {.Ctrl}))) || (e.key == .Insert && e.mods == {.Ctrl}):
-		return has_selection(v) ? .Copy : .Taken
-	// (Shift+Insert: the terminals' other paste)
+		return has_selection(v) ? .Copy: .Taken
+		// (Shift+Insert: the terminals' other paste)
 	case ((e.key == .V && e.mods == {.Ctrl, .Shift}) || (e.key == .Insert && e.mods == {.Shift})) && typed(v):
 		return .Paste
 	case e.key == .Page_Up && e.mods == {.Shift}:
@@ -158,7 +158,7 @@ key_event :: proc(v: ^View, e: platform.Event) -> Outcome {
 		return .Ignored
 	case modifier_key(e.key):
 	case:
-		if s := encode_key(v, {key = e.key, mods = e.mods, repeat = e.repeat}); s != "" { send_typed(v, s) }
+		if s := encode_key(v, { key = e.key, mods = e.mods, repeat = e.repeat }); s != "" { send_typed(v, s) }
 	}
 	return .Taken
 }
@@ -177,12 +177,12 @@ write :: proc(v: ^View, s: string) {
 	v.source.write(v.source.data, s)
 }
 
-modes :: proc(v: ^View) -> Modes { return v.source.modes != nil ? v.source.modes(v.source.data) : {} }
+modes :: proc(v: ^View) -> Modes { return v.source.modes != nil ?v.source.modes(v.source.data): {} }
 
 // The keys whose character comes as a Text event, with the keyboard's layout.
 key_printable :: proc(k: platform.Key) -> bool {
 	#partial switch k {
-	case .A ..= .Z, .N0 ..= .N9, .Space, .Comma, .Period, .Slash, .Minus, .Equal, .Num_Add, .Num_Subtract: return true
+	case .A..=.Z, .N0..=.N9, .Space, .Comma, .Period, .Slash, .Minus, .Equal, .Num_Add, .Num_Subtract: return true
 	}
 	return false
 }
@@ -190,9 +190,9 @@ key_printable :: proc(k: platform.Key) -> bool {
 // What the program gets for a key, in the temporary allocator ("": nothing). A printable key alone gives nothing: its Text
 // event says the character. Ctrl and Alt together are AltGr on many keyboards: a character too.
 encode_key :: proc(v: ^View, k: Key_Input, any_key: bool = false) -> string {
-	if !any_key && !k.release && key_printable(k.key) && (k.mods & {.Ctrl, .Alt} == {} || k.mods & {.Ctrl, .Alt} == {.Ctrl, .Alt}) { return "" }
+	if !any_key && !k.release && key_printable(k.key) && (k.mods & { .Ctrl, .Alt } == {} || k.mods & { .Ctrl, .Alt } == { .Ctrl, .Alt }) { return "" }
 	buf, _ := memory.make_slice(u8, KEY_BYTES, context.temp_allocator)
-	n := 0
+	n      := 0
 	if v.source.encode_key != nil {
 		n = v.source.encode_key(v.source.data, k, buf)
 	} else {
@@ -206,62 +206,63 @@ encode_key :: proc(v: ^View, k: Key_Input, any_key: bool = false) -> string {
 // The keys as xterm says them, without any of its later protocols: what a source without an encoder of its own sends.
 // `app_cursor`: the arrows, Home and End say ESC O (DECCKM). Returns the bytes written in `buf`.
 xterm_key :: proc(k: Key_Input, app_cursor: bool, buf: []u8) -> string {
-	m := 1   // (xterm's modifier parameter: 1 + Shift 1, Alt 2, Ctrl 4)
+	m := 1 // (xterm's modifier parameter: 1 + Shift 1, Alt 2, Ctrl 4)
 	if .Shift in k.mods { m += 1 }
 	if .Alt in k.mods { m += 2 }
 	if .Ctrl in k.mods { m += 4 }
-	alt := .Alt in k.mods ? "\x1b" : ""
+	alt := .Alt in k.mods ?"\x1b": ""
 	letter :: proc(final: u8, m: int, app_cursor: bool, buf: []u8) -> string {
-		ch := [1]u8{final}
+		ch := [1]u8 {final}
 		if m > 1 { s, _ := fmt.to_buffer(buf, "\x1b[1;{}{}", m, string(ch[:])); return s }
-		s, _ := fmt.to_buffer(buf, "{}{}", app_cursor ? "\x1bO" : "\x1b[", string(ch[:]))
+		s, _ := fmt.to_buffer(buf, "{}{}", app_cursor ?"\x1bO": "\x1b[", string(ch[:]))
 		return s
 	}
+
 	tilde :: proc(n, m: int, buf: []u8) -> string {
 		if m > 1 { s, _ := fmt.to_buffer(buf, "\x1b[{};{}~", n, m); return s }
 		s, _ := fmt.to_buffer(buf, "\x1b[{}~", n)
 		return s
 	}
 	#partial switch k.key {
-	case .Return:    s, _ := fmt.to_buffer(buf, "{}\r", alt); return s
-	case .Backspace: s, _ := fmt.to_buffer(buf, "{}{}", alt, .Ctrl in k.mods ? "\x08" : "\x7f"); return s
+	case .Return: s, _ := fmt.to_buffer(buf, "{}\r", alt); return s
+	case .Backspace: s, _ := fmt.to_buffer(buf, "{}{}", alt, .Ctrl in k.mods ?"\x08": "\x7f"); return s
 	case .Tab:
 		if .Shift in k.mods { s, _ := fmt.to_buffer(buf, "\x1b[Z"); return s }
 		s, _ := fmt.to_buffer(buf, "{}\t", alt); return s
-	case .Escape:    s, _ := fmt.to_buffer(buf, "{}\x1b", alt); return s
-	case .Up:        return letter('A', m, app_cursor, buf)
-	case .Down:      return letter('B', m, app_cursor, buf)
-	case .Right:     return letter('C', m, app_cursor, buf)
-	case .Left:      return letter('D', m, app_cursor, buf)
-	case .Home:      return letter('H', m, app_cursor, buf)
-	case .End:       return letter('F', m, app_cursor, buf)
-	case .F1 ..= .F4:
-		ch := [1]u8{u8('P' + int(k.key) - int(platform.Key.F1))}
+	case .Escape: s, _ := fmt.to_buffer(buf, "{}\x1b", alt); return s
+	case .Up: return letter('A', m, app_cursor, buf)
+	case .Down: return letter('B', m, app_cursor, buf)
+	case .Right: return letter('C', m, app_cursor, buf)
+	case .Left: return letter('D', m, app_cursor, buf)
+	case .Home: return letter('H', m, app_cursor, buf)
+	case .End: return letter('F', m, app_cursor, buf)
+	case .F1..=.F4:
+		ch := [1]u8 {u8('P' + int(k.key) - int(platform.Key.F1))}
 		if m > 1 { s, _ := fmt.to_buffer(buf, "\x1b[1;{}{}", m, string(ch[:])); return s }
 		s, _ := fmt.to_buffer(buf, "\x1bO{}", string(ch[:])); return s
-	case .F5 ..= .F12:
-		NUMBERS := [8]int{15, 17, 18, 19, 20, 21, 23, 24}
+	case .F5..=.F12:
+		NUMBERS := [8]int {15, 17, 18, 19, 20, 21, 23, 24}
 		return tilde(NUMBERS[int(k.key) - int(platform.Key.F5)], m, buf)
-	case .Insert:    return tilde(2, m, buf)
-	case .Delete:    return tilde(3, m, buf)
-	case .Page_Up:   return tilde(5, m, buf)
+	case .Insert: return tilde(2, m, buf)
+	case .Delete: return tilde(3, m, buf)
+	case .Page_Up: return tilde(5, m, buf)
 	case .Page_Down: return tilde(6, m, buf)
-	case .A ..= .Z:
+	case .A..=.Z:
 		c := u8('a' + int(k.key) - int(platform.Key.A))
 		if .Ctrl in k.mods {
-			ch := [1]u8{c - 'a' + 1}
+			ch := [1]u8 {c - 'a' + 1}
 			s, _ := fmt.to_buffer(buf, "{}{}", alt, string(ch[:])); return s
 		}
 		if .Shift in k.mods { c -= 'a' - 'A' }
-		ch := [1]u8{c}
+		ch := [1]u8 {c}
 		s, _ := fmt.to_buffer(buf, "{}{}", alt, string(ch[:])); return s
-	case .N0 ..= .N9:
+	case .N0..=.N9:
 		if .Ctrl in k.mods { return "" }
-		ch := [1]u8{u8('0' + int(k.key) - int(platform.Key.N0))}
+		ch := [1]u8 {u8('0' + int(k.key) - int(platform.Key.N0))}
 		s, _ := fmt.to_buffer(buf, "{}{}", alt, string(ch[:])); return s
 	case .Space:
 		if .Ctrl in k.mods {
-			ch := [1]u8{0}
+			ch := [1]u8 {0}
 			s, _ := fmt.to_buffer(buf, "{}{}", alt, string(ch[:])); return s
 		}
 		s, _ := fmt.to_buffer(buf, "{} ", alt); return s
@@ -274,7 +275,7 @@ xterm_key :: proc(k: Key_Input, app_cursor: bool, buf: []u8) -> string {
 paste_text :: proc(v: ^View, s: string, allocator: Allocator = context.temp_allocator) -> string {
 	if .Bracketed_Paste in modes(v) { return fmt.to_string("\x1b[200~{}\x1b[201~", s, allocator = allocator) }
 	flat, _ := strings.replace_all(s, "\r\n", "\r", allocator)
-	flat, _ = strings.replace_all(flat, "\n", "\r", allocator)
+	flat, _  = strings.replace_all(flat, "\n", "\r", allocator)
 	return flat
 }
 
@@ -311,17 +312,17 @@ scroll_bottom :: proc(v: ^View) {
 // The rows move by `px` pixels (up: below 0), in pixels and not in rows: what a row cannot hold moves the source's rows,
 // the rest is the fine scroll. At the top of the scrollback and at its bottom, the fine scroll is none.
 scroll_pixels :: proc(v: ^View, px: f32) {
-	h := max(v.metrics.cell_h, 1)
+	h    := max(v.metrics.cell_h, 1)
 	fine := v.fine - px
-	rows := int(math.floor(fine / h))   // (above 0: the source's rows go up; below 0: down)
+	rows := int(math.floor(fine / h)) // (above 0: the source's rows go up; below 0: down)
 	fine -= f32(rows) * h
 	before, had := scrollbar(v)
 	if rows != 0 { scroll(v, -rows) }
 	bar, ok := scrollbar(v)
 	switch {
-	case !ok || !had || bar.total <= bar.len:            fine = 0
-	case bar.offset == 0:                                fine = 0   // (the top: no row above to show)
-	case rows < 0 && bar.offset - before.offset < -rows: fine = 0   // (the bottom, reached: no row below)
+	case !ok || !had || bar.total <= bar.len: fine = 0
+	case bar.offset == 0: fine = 0 // (the top: no row above to show)
+	case rows < 0 && bar.offset - before.offset < -rows: fine = 0 // (the bottom, reached: no row below)
 	}
 	v.fine = fine
 }
@@ -377,7 +378,7 @@ select_to :: proc(v: ^View, cell: [2]int) {
 // What the button held on the grid stops, wherever it was let go or whatever took it away: the selection is what it is
 // by now, and a program told of a press is told of its release.
 press_end :: proc(v: ^View) {
-	press := v.press
+	press  := v.press
 	v.press = .None
 	switch press {
 	case .None:
@@ -401,15 +402,17 @@ link_under :: proc(v: ^View, p: [2]f32) -> u32 {
 	c := cell_at(v, p)
 	r := row_shown(v, c.y)
 	if r == nil { return 0 }
+
 	for l in collections.to_slice(&r.links) { if c.x >= int(l.from) && c.x < int(l.to) { return l.id } }
+
 	return 0
 }
 
 // The grid got or lost the keyboard: told to a program that asked (mode 1004), once per change.
 focus_tell :: proc(v: ^View) {
-	now := v.focused ? 2 : 1
+	now := v.focused ?2: 1
 	if now == v.focus_told { return }
-	first := v.focus_told == 0
+	first       := v.focus_told == 0
 	v.focus_told = now
 	if first && !v.focused { return }
 	if v.source.encode_focus == nil || .Focus_Events not_in modes(v) { return }
@@ -434,8 +437,8 @@ tracks_mouse :: proc(v: ^View) -> bool {
 @(private)
 mouse_button_of :: proc(b: platform.Mouse_Button) -> Mouse_Button {
 	#partial switch b {
-	case .Left:   return .Left
-	case .Right:  return .Right
+	case .Left: return .Left
+	case .Right: return .Right
 	case .Middle: return .Middle
 	}
 	return .None
@@ -446,8 +449,8 @@ mouse_send :: proc(v: ^View, action: Mouse_Action, button: Mouse_Button, at: [2]
 	if v.source.encode_mouse == nil { return }
 	r := v.rect
 	// (a position outside the grid is not one an encoder can say: the nearest in it)
-	pos := [2]f32{clamp(at.x, r.min.x, r.max.x - 1), clamp(at.y, r.min.y, r.max.y - 1)}
-	m := Mouse_Input{
+	pos := [2]f32 {clamp(at.x, r.min.x, r.max.x - 1), clamp(at.y, r.min.y, r.max.y - 1)}
+	m := Mouse_Input {
 		action = action, button = button, mods = mods, held = held,
 		pos = pos - r.min, size = r.max - r.min, cell = {v.metrics.cell_w, v.metrics.cell_h},
 		pad_lo = v.origin - r.min, pad_hi = r.max - v.origin - {f32(v.cols) * v.metrics.cell_w, f32(v.rows) * v.metrics.cell_h},
@@ -484,6 +487,6 @@ zoom_set :: proc(v: ^View, zoom: f32) {
 zoom_follow :: proc(v: ^View) {
 	z := ui.zoom_zone_value(&v.zone)
 	if z == v.zoom { return }
-	v.zoom = z
+	v.zoom    = z
 	v.zoom_ms = ui.now_ms()
 }

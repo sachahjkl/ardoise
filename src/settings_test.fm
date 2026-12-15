@@ -10,6 +10,7 @@ rex :: #import "rex"
 @(test)
 every_preference_is_documented :: proc(t: ^testing.T) {
 	doc :: #load("../docs/configuration.md", string)
+
 	for d in PREF_DEFS {
 		testing.expectf(t, strings.contains(doc, fmt.temp("| `{}` |", d.name)),
 			"docs/configuration.md has no line for {}", d.name)
@@ -20,6 +21,7 @@ every_preference_is_documented :: proc(t: ^testing.T) {
 @(test)
 every_action_is_defined :: proc(t: ^testing.T) {
 	actions_init()
+
 	for a in Action {
 		testing.expectf(t, ACTIONS[a].id != "", "ACTIONS[{}] has no id", int(a))
 	}
@@ -45,7 +47,7 @@ ssh_mode_resolution_and_hosts_json_persistence :: proc(t: ^testing.T) {
 	tmp := fmt.temp("{}/ardoise-hosts-ssh-test.json", dir)
 	defer _ = os.remove(tmp)
 	payload := `{"hosts":[{"id":"local:workhorse","label":"workhorse","endpoints":["ssh://workhorse"]}],"ssh_modes":{"workhorse":"system"}}`
-	_ = os.write_entire_file(tmp, transmute([]u8)payload)
+	_        = os.write_entire_file(tmp, transmute([]u8) payload)
 
 	hs := hosts_make(nil, tmp)
 	defer hosts_free(hs)
@@ -64,8 +66,8 @@ ssh_mode_resolution_and_hosts_json_persistence :: proc(t: ^testing.T) {
 
 @(test)
 shell_quote_and_new_shortcuts_work :: proc(t: ^testing.T) {
-	testing.expect_value(t, shell_quote_paths([]string{"/tmp/foo.txt"}), "/tmp/foo.txt")
-	quoted := shell_quote_paths([]string{"/tmp/my file.txt", "/tmp/a'b"})
+	testing.expect_value(t, shell_quote_paths([]string {"/tmp/foo.txt"}), "/tmp/foo.txt")
+	quoted := shell_quote_paths([]string {"/tmp/my file.txt", "/tmp/a'b"})
 	testing.expect(t, strings.contains(quoted, "my file.txt"))
 	testing.expect(t, action_key(.F, {.Ctrl, .Shift}))
 	testing.expect(t, action_key(.Z, {.Ctrl, .Shift}))

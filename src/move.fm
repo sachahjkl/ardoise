@@ -10,7 +10,7 @@ Tab_Drag :: struct {
 }
 
 Pane_Drag :: struct {
-	from: Pane_Address,
+	from:  Pane_Address,
 	point: [2]f32,
 }
 
@@ -21,7 +21,7 @@ tab_drag_row :: proc(app: ^App, h: ^Host, s: ^Session_M, t: ^Tab_M, box: ^ui.Box
 		return
 	}
 	sig := ui.signal(box)
-	d := &app.tab_drag
+	d   := &app.tab_drag
 	if d.tab == 0 && sig.dragging && ui.drag_past_threshold(sig) {
 		d^ = {rex_id_u32(h.id), s.id, t.id, box.key}
 	}
@@ -33,8 +33,8 @@ tab_drag_row :: proc(app: ^App, h: ^Host, s: ^Session_M, t: ^Tab_M, box: ^ui.Box
 	if d.host != rex_id_u32(h.id) { return }
 	source := session_tab(s, d.tab)
 	if source == nil { return }
-	r := box.rect
-	axis := vertical ? 1 : 0
+	r     := box.rect
+	axis  := vertical ?1: 0
 	after := ui.mouse_pos()[axis] > (r.min[axis] + r.max[axis]) * 0.5
 	if after { r.min[axis] = r.max[axis] - 3 } else { r.max[axis] = r.min[axis] + 3 }
 	drop_mark(r)
@@ -48,14 +48,15 @@ move_tab :: proc(app: ^App, h: ^Host, s: ^Session_M, source, target: ^Tab_M, aft
 	before := target.rex_id
 	if after {
 		before = ""
+
 		for &t, i in s.tabs {
-			if t.id == target.id && i + 1 < len(s.tabs) { before = s.tabs[i+1].rex_id; break }
+			if t.id == target.id && i + 1 < len(s.tabs) { before = s.tabs[i + 1].rex_id; break }
 		}
 	}
 	if before == source.rex_id { return }
-	extra := before != "" ? fmt.temp(`,"before_window_id":{}`, json_quoted(before)) : ""
+	extra := before != "" ?fmt.temp(`,"before_window_id":{}`, json_quoted(before)): ""
 	conn_call(h.conn, "session.move_window", fmt.temp(
-		`{{"session_id":{},"window_id":{}{}}}`, json_quoted(s.rex_id), json_quoted(source.rex_id), extra), refused_reply, app)
+			`{{"session_id":{},"window_id":{}{}}}`, json_quoted(s.rex_id), json_quoted(source.rex_id), extra), refused_reply, app)
 }
 
 tab_drop_session :: proc(app: ^App, h: ^Host, s: ^Session_M, box: ^ui.Box) {
@@ -66,7 +67,7 @@ tab_drop_session :: proc(app: ^App, h: ^Host, s: ^Session_M, box: ^ui.Box) {
 	d := &app.tab_drag
 	if d.tab == 0 || d.session == s.id || d.host != rex_id_u32(h.id) || !ui.box_contains(box, ui.mouse_pos()) { return }
 	from := model_session(h.model, d.session)
-	t := session_tab(from, d.tab)
+	t    := session_tab(from, d.tab)
 	if t == nil { return }
 	drop_mark(box.rect)
 	if app.main.state.released_key[.Left] == d.source {
@@ -77,29 +78,29 @@ tab_drop_session :: proc(app: ^App, h: ^Host, s: ^Session_M, box: ^ui.Box) {
 
 transfer_tab :: proc(app: ^App, h: ^Host, from: ^Session_M, t: ^Tab_M, s: ^Session_M) {
 	conn_call(h.conn, "session.transfer_window", fmt.temp(
-		`{{"session_id":{},"window_id":{},"to_session_id":{}}}`,
-		json_quoted(from.rex_id), json_quoted(t.rex_id), json_quoted(s.rex_id)), refused_reply, app)
+			`{{"session_id":{},"window_id":{},"to_session_id":{}}}`,
+			json_quoted(from.rex_id), json_quoted(t.rex_id), json_quoted(s.rex_id)), refused_reply, app)
 }
 
 drop_mark :: proc(r: ui.Rect) {
-	p := ui.parent_box().rect.min
-	color := ui.theme_color("accent")
+	p      := ui.parent_box().rect.min
+	color  := ui.theme_color("accent")
 	color.a = 0.32
 	ui.next({fixed_x = r.min.x - p.x, fixed_y = r.min.y - p.y, fixed_w = r.max.x - r.min.x, fixed_h = r.max.y - r.min.y, bg = color})
 	ui.build_box({.Draw_Background}, "###drop_mark")
 }
 
 pane_target :: proc(rect: ui.Rect, point: [2]f32) -> (axis: Axis_M, before: bool, area: ui.Rect) {
-	x := (point.x - rect.min.x) / max(1, rect.max.x - rect.min.x)
-	y := (point.y - rect.min.y) / max(1, rect.max.y - rect.min.y)
+	x   := (point.x - rect.min.x) / max(1, rect.max.x - rect.min.x)
+	y   := (point.y - rect.min.y) / max(1, rect.max.y - rect.min.y)
 	area = rect
 	if abs(x - 0.5) >= abs(y - 0.5) {
 		axis, before = .Right, x < 0.5
-		mid := (rect.min.x + rect.max.x) * 0.5
+		mid         := (rect.min.x + rect.max.x) * 0.5
 		if before { area.max.x = mid } else { area.min.x = mid }
 	} else {
 		axis, before = .Down, y < 0.5
-		mid := (rect.min.y + rect.max.y) * 0.5
+		mid         := (rect.min.y + rect.max.y) * 0.5
 		if before { area.max.y = mid } else { area.min.y = mid }
 	}
 	return
@@ -109,11 +110,11 @@ pane_drag_event :: proc(app: ^App, e: platform.Event, covered: bool) -> bool {
 	d := &app.pane_drag
 	if covered || (e.kind == .Key_Press && e.key == .Escape) {
 		dragging := d.from.block != 0 || app.tab_drag.tab != 0
-		d^ = {}
+		d^        = {}
 		app.tab_drag = {}
 		return dragging && !covered
 	}
-	if e.kind == .Mouse_Press && e.button == .Left && e.mods == {.Alt} && app.pane_zoomed == 0 {
+	if e.kind == .Mouse_Press && e.button == .Left && e.mods == { .Alt } && app.pane_zoomed == 0 {
 		pv := pane_at(app, e.pos)
 		if pv == nil || app.host == nil { return false }
 		d^ = {{rex_id_u32(app.host.id), app.session, pv.id}, e.pos}
@@ -129,9 +130,9 @@ pane_drag_event :: proc(app: ^App, e: platform.Event, covered: bool) -> bool {
 	if source == nil { return true }
 	axis, before, _ := pane_target(pv.view.rect, e.pos)
 	conn_call(app.conn, "session.move_block", fmt.temp(
-		`{{"session_id":{},"block_id":{},"anchor_block_id":{},"direction":{},"side":{}}}`,
-		json_quoted(pv.session_rex_id), json_quoted(source.rex_id), json_quoted(pv.rex_id),
-		json_quoted(axis == .Right ? "horizontal" : "vertical"), json_quoted(before ? "before" : "after")), refused_reply, app)
+			`{{"session_id":{},"block_id":{},"anchor_block_id":{},"direction":{},"side":{}}}`,
+			json_quoted(pv.session_rex_id), json_quoted(source.rex_id), json_quoted(pv.rex_id),
+			json_quoted(axis == .Right ?"horizontal": "vertical"), json_quoted(before ?"before": "after")), refused_reply, app)
 	host_settle(app)
 	return true
 }
