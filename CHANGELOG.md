@@ -3,6 +3,14 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.16.5] - 2026-12-16 23:23
+
+### Changed
+- **Formula diagnostics.** Builds now report all Formula diagnostics as errors in the project’s sources and tools.
+
+### Fixed
+- **Window size and button layout.** Ardoise keeps the correct window size when switching between tiled and floating modes on Wayland. Optimized AMD64 builds preserve button dimensions during layout.
+
 ## [0.16.4] - 2026-12-16 09:38
 
 ### Changed
@@ -249,6 +257,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.16.5]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.5
 [0.16.4]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.4
 [0.16.3]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.3
 [0.16.2]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.2
