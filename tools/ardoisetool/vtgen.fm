@@ -14,6 +14,7 @@ fmt :: #import "std:format"
 #import "std:strings"
 #import "std:text/strconv"
 cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
 
 VT_GEN :: "src/vt/vt_gen.fm"
 VT_ANSI_BIT :: 15 // ghostty_mode_new: what says a mode is an ANSI one
@@ -614,6 +615,12 @@ vt_gen_run :: proc(folder: string, check: bool) -> bool {
 
 		return false
 	}
+	// Both paths must compare the same canonical source without rewriting the tracked file during checks.
+	staged := "build/vt_gen.fm"
+	if os.write_entire_file(staged, transmute([]u8) text) != .None { fmt.eprintln("vt: cannot write {}", staged); return false }
+	if !toolbox.run({ "formula", "fmt", "-w", staged }) do return false
+	text = read_text(staged)
+	if text == "" do return false
 	if check {
 		now, _ := strings.replace_all(read_text(VT_GEN), "\r\n", "\n", context.temp_allocator)
 		if now != text { fmt.eprintln("vt: {} is not what these headers make: ardoisetool vt", VT_GEN); return false }
