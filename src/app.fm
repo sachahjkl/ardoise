@@ -178,7 +178,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	collections.destroy(&problems)
 	app.settings = prefs_read(&app.prefs)
 	if !o.headless {
-		prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES[:])
+		prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
 		app.prefs_path = prefs_file(heap)
 		config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
 	}
@@ -186,7 +186,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
 	if !o.headless { platform.set_app_id(APP_NAME) }
 	size := o.size != {}?o.size: app.settings.size
-	if !host.host_open(&app.main, &app.shared, { title = APP_TITLE, size = size, integrated_title = !o.headless && !app.settings.system_title, headless = o.headless, headless_gpu = o.headless_gpu }, view_build, app) {
+	if !host.host_open(&app.main, &app.shared, { title = APP_TITLE, .size, integrated_title = !o.headless && !app.settings.system_title, headless = o.headless, headless_gpu = o.headless_gpu }, view_build, app) {
 		app.hosts.local.conn = nil // (the caller stops it)
 		app_free(app)
 		return nil
@@ -395,13 +395,13 @@ STATUS_SHOWN_MS :: 3000
 // Loads the last focused host and Rex session ID once at startup (before the window is shown).
 @(private = "file")
 last_session_load :: proc(app: ^App) {
-	if app.last_session_path == "" { return }
+	if app.last_session_path == "" do return
 	data, err := os.read_entire_file(app.last_session_path, context.temp_allocator)
-	if err != .None || len(data) == 0 { return }
+	if err != .None || len(data) == 0 do return
 	v, jerr := json.parse(data, allocator = context.temp_allocator)
-	if jerr.kind != .None { return }
+	if jerr.kind != .None do return
 	sid := strings.trim_space(json.text(v, "session"))
-	if sid == "" { return }
+	if sid == "" do return
 	host_lbl := strings.trim_space(json.text(v, "host"))
 	heap     := os.heap_allocator()
 	app.restore_host, _       = strings.clone(host_lbl, heap)
@@ -413,9 +413,9 @@ last_session_load :: proc(app: ^App) {
 
 // Records the currently focused host and session asynchronously on the worker pool (never blocks the UI thread).
 last_session_note :: proc(app: ^App) {
-	if app == nil || app.last_session_path == "" || app.restore_pending { return }
+	if app == nil || app.last_session_path == "" || app.restore_pending do return
 	s := shown_session(app)
-	if s == nil || s.rex_id == "" { return }
+	if s == nil || s.rex_id == "" do return
 	host_lbl := (app.host == nil || app.hosts == nil || app.host == app.hosts.local) ?"": app.host.label
 	if host_lbl == app.last_saved_host && s.rex_id == app.last_saved_session { return }
 	heap := os.heap_allocator()

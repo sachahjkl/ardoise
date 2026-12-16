@@ -52,9 +52,9 @@ fd_transport :: proc(fd: posix.FD) -> ^Transport {
 
 		for !f.closed.load(.Acquire) {
 			n := posix.read(f.fd, raw_data(buf), uint(len(buf)))
-			if n > 0 { return int(n), true }
-			if n == 0 { return 0, false }
-			if posix.errno() == .EINTR { continue }
+			if n > 0 do return n, true
+			if n == 0 do return 0, false
+			if posix.errno() == .EINTR do continue
 			return 0, false
 		}
 
@@ -65,10 +65,10 @@ fd_transport :: proc(fd: posix.FD) -> ^Transport {
 		rest := data
 
 		for len(rest) > 0 {
-			if f.closed.load(.Acquire) { return false }
+			if f.closed.load(.Acquire) do return false
 			n := posix.write(f.fd, raw_data(rest), uint(len(rest)))
 			if n > 0 { rest = rest[n:]; continue }
-			if n < 0 && posix.errno() == .EINTR { continue }
+			if n < 0 && posix.errno() == .EINTR do continue
 			return false
 		}
 
@@ -76,7 +76,7 @@ fd_transport :: proc(fd: posix.FD) -> ^Transport {
 	}
 	t.close = proc(tr: ^Transport) {
 		f := (^Fd_Transport)(tr)
-		if f.closed.exchange(true, .Acq_Rel) { return }
+		if f.closed.exchange(true, .Acq_Rel) do return
 		_ = linux.socket_shutdown(i32(f.fd), linux.SHUT_RDWR)
 	}
 	t.free = proc(tr: ^Transport) {
@@ -90,9 +90,9 @@ fd_transport :: proc(fd: posix.FD) -> ^Transport {
 // Connects a stream Unix domain socket at `path`.
 @(private)
 dial_unix :: proc(path: string) -> (^Transport, bool) {
-	if path == "" || len(path) >= 107 { return nil, false }
+	if path == "" || len(path) >= 107 do return nil, false
 	fd, err := linux.socket(.UNIX, .STREAM, {.CLOEXEC}, {})
-	if err != .NONE { return nil, false }
+	if err != .NONE do return nil, false
 	addr: linux.Sock_Addr_Un
 	addr.sun_family = .UNIX
 	copy(addr.sun_path[:], transmute([]u8) path)
@@ -152,7 +152,7 @@ dial_endpoint :: proc(endpoint: string = "", autostart: bool = true) -> (tr: ^Tr
 
 @(private = "file")
 format_sockaddr :: proc(sa: ^posix.sockaddr, allocator: Allocator) -> string {
-	if sa == nil { return "" }
+	if sa == nil do return ""
 	#partial switch sa.sa_family {
 	case posix.sa_family_t(posix.AF.INET):
 		v4 := (^posix.sockaddr_in)(sa)
@@ -171,7 +171,7 @@ format_sockaddr :: proc(sa: ^posix.sockaddr, allocator: Allocator) -> string {
 
 // Resolves `host` and `port` via POSIX getaddrinfo (handling bare hostnames, mDNS, FQDNs, IPv4, and IPv6).
 resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.temp_allocator) -> (addrs: []string, why: string) {
-	if host == "" || port == 0 { return nil, "invalid host or port" }
+	if host == "" || port == 0 do return nil, "invalid host or port"
 	chost, _ := strings.clone_to_cstring(host, context.temp_allocator)
 	cport, _ := strings.clone_to_cstring(fmt.temp("{}", int(port)), context.temp_allocator)
 	hints    := Addr_Info {ai_family = 0, ai_socktype = c.int(posix.Sock.STREAM)}
@@ -196,23 +196,23 @@ resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.tem
 
 // Resolves `host` to its canonical DNS name (e.g. Tailscale MagicDNS `workhorse` -> `workhorse.<tailnet>.ts.net`).
 resolve_canon_host :: proc(host: string, allocator: Allocator = context.temp_allocator) -> string {
-	if host == "" { return "" }
+	if host == "" do return ""
 	chost, _ := strings.clone_to_cstring(host, context.temp_allocator)
 	AI_CANONNAME :: c.int(0x0002)
 	hints := Addr_Info {ai_flags = AI_CANONNAME, ai_family = 0, ai_socktype = c.int(posix.Sock.STREAM)}
 	res: ^Addr_Info
-	if getaddrinfo(chost, nil, &hints, &res) != 0 || res == nil { return "" }
+	if getaddrinfo(chost, nil, &hints, &res) != 0 || res == nil do return ""
 	defer freeaddrinfo(res)
-	if res.ai_canonname == nil { return "" }
+	if res.ai_canonname == nil do return ""
 	canon := strings.trim_right(string(res.ai_canonname), ".")
-	if canon == "" { return "" }
+	if canon == "" do return ""
 	out, _ := strings.clone(canon, allocator)
 	return out
 }
 
 // Dials a TCP connection to `host:port` using OS getaddrinfo (IPv4 and IPv6) with a connect timeout.
 dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Second) -> (tr: ^Transport, why: string) {
-	if host == "" || port == 0 { return nil, "invalid host or port" }
+	if host == "" || port == 0 do return nil, "invalid host or port"
 	chost, _ := strings.clone_to_cstring(host, context.temp_allocator)
 	cport, _ := strings.clone_to_cstring(fmt.temp("{}", int(port)), context.temp_allocator)
 	hints    := Addr_Info {ai_family = 0, ai_socktype = c.int(posix.Sock.STREAM)}
@@ -228,7 +228,7 @@ dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Seco
 
 	for ai := res; ai != nil; ai = ai.ai_next {
 		fd := posix.socket(posix.AF(ai.ai_family), .STREAM, .TCP)
-		if fd < 0 { continue }
+		if fd < 0 do continue
 		_ = posix.fcntl(fd, posix.F_SETFD, int(posix.FD_CLOEXEC))
 		one: c.int = 1
 		_      = posix.setsockopt(fd, c.int(posix.Protocol.TCP), posix.Sock_Option(posix.TCP_NODELAY), &one, size_of(one))
@@ -242,10 +242,10 @@ dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Seco
 		if !connected && posix.errno() == .EINPROGRESS {
 			for {
 				left := int(time.duration_milliseconds(time.monotonic_diff(time.monotonic_now(), deadline)))
-				if left <= 0 { break }
-				pfd := posix.pollfd {fd = fd, events = posix.POLLOUT}
+				if left <= 0 do break
+				pfd := posix.pollfd {.fd, events = posix.POLLOUT}
 				n   := posix.poll(&pfd, 1, i32(left))
-				if n < 0 && posix.errno() == .EINTR { continue }
+				if n < 0 && posix.errno() == .EINTR do continue
 				if n > 0 {
 					failure: c.int
 					sz := posix.socklen_t(size_of(failure))

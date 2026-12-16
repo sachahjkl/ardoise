@@ -38,7 +38,7 @@ styles_reach_the_rows :: proc(t: ^testing.T) {
 	r := row_shown(&v, 0)
 	// (three runs: "bold", "it", "curly dbl"; the spaces between are no run)
 	testing.expect(t, r != nil && r.runs.count == 3)
-	if r == nil || r.runs.count != 3 { return }
+	if r == nil || r.runs.count != 3 do return
 	testing.expect(t, r.runs.data[0].bold && !r.runs.data[0].italic)
 	testing.expect(t, r.runs.data[1].italic)
 	kinds := collections.array_make(Mark_Kind, 4, context.temp_allocator)
@@ -251,7 +251,7 @@ a_grid_built_again_keeps_its_scrollback_position :: proc(t: ^testing.T) { unwatc
 
 			s := session.start(t, { size = { 800, 300 }, user = g, build = proc(s: ^session.Session) {
 						g := (^Grid)(s.user)
-						if g.hidden { return }
+						if g.hidden do return
 						_, _ = build(&g.v, {fonts = &s.own.fonts, font = s.own.mono_font, font_bold = s.own.mono_font, font_size = 14,
 								pad = 4, background = {0, 0, 0, 1}, selection = {0.2, 0.4, 0.8, 1}, faint = 0.5, cursor_alpha = 1})
 					}})

@@ -76,7 +76,7 @@ Tab_Status :: enum u8 {
 }
 
 brand_of :: proc(program: string) -> Brand_Icon {
-	if program == "" { return .None }
+	if program == "" do return .None
 	name := program
 	if slash := strings.last_index_any(name, "/\\"); slash >= 0 { name = name[slash + 1:] }
 	name    = strings.trim_suffix(name, ".exe")
@@ -193,9 +193,9 @@ brand_of :: proc(program: string) -> Brand_Icon {
 // Brand icon for a tab: checks foreground program, OSC 7501 effective_app, then terminal title (for tools like
 // opencode or Claude Code that run under a generic runtime or set an identifying title such as "OC | ...").
 tab_brand :: proc(t: ^Tab_M) -> Brand_Icon {
-	if t == nil { return .None }
+	if t == nil do return .None
 	p := tab_pane(t, t.active)
-	if p == nil { return .None }
+	if p == nil do return .None
 	if b := brand_of(p.program); b != .None { return b }
 	if b := brand_of(p.status_app); b != .None { return b }
 	return brand_from_title(p.title)
@@ -203,7 +203,7 @@ tab_brand :: proc(t: ^Tab_M) -> Brand_Icon {
 
 @(private = "file")
 brand_from_title :: proc(title: string) -> Brand_Icon {
-	if title == "" { return .None }
+	if title == "" do return .None
 	low, _ := strings.to_lower(strings.trim_space(title), context.temp_allocator)
 	if strings.has_prefix(low, "oc |") || strings.has_prefix(low, "oc:") || strings.contains(low, "opencode") { return .OpenCode }
 	if strings.contains(low, "claude code") || strings.has_prefix(low, "claude ") { return .Claude }
@@ -287,7 +287,7 @@ status_color :: proc(st: Tab_Status, light: bool) -> draw.Color {
 
 // Highest-priority live status across all panes of a tab.
 tab_status :: proc(t: ^Tab_M) -> Tab_Status {
-	if t == nil { return .None }
+	if t == nil do return .None
 	rank := 0
 	best := Tab_Status.None
 
@@ -310,7 +310,7 @@ tab_status :: proc(t: ^Tab_M) -> Tab_Status {
 
 // Highest-priority live status across all tabs of a session (for the sidebar indicator dot).
 session_status :: proc(s: ^Session_M) -> Tab_Status {
-	if s == nil { return .None }
+	if s == nil do return .None
 	rank_of :: proc(st: Tab_Status) -> int {
 		switch st {
 		case .Blocked: return 4
@@ -353,7 +353,7 @@ status_dot_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	packed := uintptr(user)
 	st     := Tab_Status(packed & 0xff)
 	light  := (packed & 0x100) != 0
-	if st == .None { return }
+	if st == .None do return
 	c   := status_color(st, light)
 	cx  := (b.rect.min.x + b.rect.max.x) * 0.5
 	cy  := (b.rect.min.y + b.rect.max.y) * 0.5
@@ -370,7 +370,7 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	w      := r.max.x - r.min.x
 	h      := r.max.y - r.min.y
 	s      := min(w, h)
-	if s < 2 { return }
+	if s < 2 do return
 	ox := (r.min.x + r.max.x - s) * 0.5
 	oy := (r.min.y + r.max.y - s) * 0.5
 	pt :: #force_inline proc(ox, oy, s, u, v: f32) -> draw.Vec2 { return { ox + u * s, oy + v * s } }
@@ -606,7 +606,7 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 
 		for row in 0..<2 {
 			for col_i in 0..<3 {
-				if row == 0 && col_i == 0 { continue }
+				if row == 0 && col_i == 0 do continue
 				x := ox + (0.14 + f32(col_i) * 0.25) * s
 				y := oy + (0.24 + f32(row) * 0.26) * s
 				draw.rect(dc, {{x, y}, {x + g, y + g}}, col, radius = s * 0.04)
@@ -742,7 +742,7 @@ brand_icon_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 			pt(ox, oy, s, 0.62, 0.80),
 			pt(ox, oy, s, 0.90, 0.48),
 		}
-		draw.polyline(dc, pts[:], lw, col)
+		draw.polyline(dc, pts, lw, col)
 
 	case .Systemd:
 		// Systemd-style `[ ... ]` brackets with central dot.

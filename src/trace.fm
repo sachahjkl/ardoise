@@ -45,13 +45,13 @@ trace_reset :: proc "contextless" () {
 trace_at :: proc(step: Trace_Step) -> (ms: f64, ok: bool) {
 	t     := trace_ticks[step].load(.Acquire)
 	start := trace_ticks[.Process].load(.Acquire)
-	if t == 0 || start == 0 { return }
+	if t == 0 || start == 0 do return
 	return f64(t - start) / 1e6, true
 }
 
 // (the interface's thread, once: the trace to the standard error, after the first glyphs)
 trace_report :: proc() {
-	if !trace_on || trace_said { return }
+	if !trace_on || trace_said do return
 	if _, done := trace_at(.First_Glyphs); !done { return }
 	trace_said = true
 

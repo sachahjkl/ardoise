@@ -13,18 +13,18 @@ layouts_are_the_library_s :: proc(t: ^testing.T) {
 	doc, err := json.parse(string(type_json()), allocator = context.temp_allocator)
 	testing.expect(t, err.kind == .None, "type_json parse error")
 	root, root_ok := doc.(json.Object)
-	if !testing.expect(t, root_ok, "type_json root is not object") { return }
+	if !testing.expect(t, root_ok, "type_json root is not object") do return
 	types_val, types_found := json.object_get(&root, "types")
-	if !testing.expect(t, types_found, "type_json has no types") { return }
+	if !testing.expect(t, types_found, "type_json has no types") do return
 	types, types_ok := types_val.(json.Object)
-	if !testing.expect(t, types_ok, "type_json types is not object") { return }
+	if !testing.expect(t, types_ok, "type_json types is not object") do return
 	checked := 0
 
 	for l in LAYOUTS {
 		entry_val, known := json.object_get(&types, l.c)
 		if !testing.expectf(t, known, "{}: not described by the library", l.c) { continue }
 		entry, entry_ok := entry_val.(json.Object)
-		if !testing.expectf(t, entry_ok, "{}: entry is not object", l.c) { continue }
+		if !testing.expectf(t, entry_ok, "{}: entry is not object", l.c) do continue
 		sz_val, sz_ok := json.object_get(&entry, "size")
 		if testing.expectf(t, sz_ok, "{}: no size", l.c) {
 			sz_num := json_i64(sz_val)

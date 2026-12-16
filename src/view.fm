@@ -178,21 +178,21 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 	win := app.main.win
 	if m.from.window == win || app.host == nil || app.tab_source.host != rex_id_u32(app.host.id) { return }
 	slot, ok := ui.tab_out_marker_rect(m, win, TITLE_BAR)
-	if !ok { return }
+	if !ok do return
 	source := session_tab(model_session(app.host.model, app.tab_source.session), app.tab_source.tab)
-	if source == nil { return }
+	if source == nil do return
 	// Keep every hit box at its original edge. Only the paint layer extends into free title space.
 	origin := ui.parent_box().rect.min
 	pos    := rect.min - origin
 	height := rect.max.y - rect.min.y
 	add_x  := max(rect.max.x + slot.max.x - slot.min.x, add.rect.min.x)
-	if add_x + add.size.x > room.rect.max.x { return }
+	if add_x + add.size.x > room.rect.max.x do return
 	ui.next({fixed_x = pos.x, fixed_y = pos.y, fixed_w = max(0, add_x - rect.min.x), fixed_h = height})
 	if ui.parent(ui.build_box({ .Clip }, "###tab_return_layer")) {
 		if ui.tabs_over(.Folder, { ground = color_of(app.colors.background), flush = true }) {
 			for t, i in tabs {
 				shift := ui.tab_out_shift(m, win, TITLE_BAR, i)
-				if shift == 0 { continue }
+				if shift == 0 do continue
 				b := boxes[i]
 				b.transparency = 1
 				x := b.rect.min.x - rect.min.x + shift
@@ -229,14 +229,14 @@ tab_return_compact_picker :: proc(app: ^App, tabs: []^Tab_M, has_picker: bool) -
 		app.tab_return_strip_width = nil
 		return false
 	}
-	if app.tab_return_strip_width != nil { return true }
+	if app.tab_return_strip_width != nil do return true
 	room := ui.prev_box("###title_room")
 	if room == nil || room.last_build + 1 != ui.current_state().build_index { return false }
-	if m.tab_rect.max.x - m.tab_rect.min.x <= room.size.x { return false }
+	if m.tab_rect.max.x - m.tab_rect.min.x <= room.size.x do return false
 	width: f32
 	if len(tabs) > 0 {
 		strip := ui.prev_box("###tabs")
-		if strip == nil || strip.last_build != room.last_build { return false }
+		if strip == nil || strip.last_build != room.last_build do return false
 		width = strip.size.x
 	}
 	// Latch the unshifted width so the freed room goes to the return slot, not the existing tabs.
@@ -270,15 +270,15 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 
 			boxes, _ = memory.make_slice(^ui.Box, len(tabs), context.temp_allocator)
 			Tab_Draw_Ctx :: struct { app: ^App, session: ^Session_M, tabs: []^Tab_M, edges: []f32, boxes: []^ui.Box, rename_tab: u32 }
-			tctx  := Tab_Draw_Ctx {app = app, session = s, tabs = tabs, edges = edges, boxes = boxes}
+			tctx  := Tab_Draw_Ctx {.app, session = s, .tabs, .edges, .boxes}
 			width := ui.children_sum(0)
 			if locked, ok := app.tab_return_strip_width.?; ok { width = ui.px(locked) }
-			ui.next({width = width, height = ui.pct(1)})
+			ui.next({.width, height = ui.pct(1)})
 			res: ui.Tabs_Result
 			if ui.tabs_over(.Folder, { ground = color_of(app.colors.background), flush = true }) {
 				res = ui.tabs_ex("###tabs", labels, nil, &selected, { style = .Folder, framed = true, content = proc(user: rawptr, it: ui.Tab_Content) {
 							ctx := (^Tab_Draw_Ctx)(user)
-							if it.index < 0 || it.index >= len(ctx.tabs) { return }
+							if it.index < 0 || it.index >= len(ctx.tabs) do return
 							it.box.flags += {.Middle_Click}
 							t := ctx.tabs[it.index]
 							ctx.boxes[it.index] = it.box
@@ -323,7 +323,7 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 			tip  := ui.command_tip(ACTIONS[.Sessions])
 			if ui.tags("button") {
 				ui.next({width = ui.children_sum(), height = ui.px(math.round(em * 2.25)), radius = em * 0.4, axis = .X, cross = .Center})
-				ui.a11y({role = .Button, name = name, description = tip})
+				ui.a11y({role = .Button, .name, description = tip})
 				picker := ui.build_box({.Clickable, .Focusable, .Draw_Background, .Draw_Border, .Draw_Hot_Effects}, "###session")
 				if ui.parent(picker) {
 					ui.space(ui.SPACE_2)
@@ -654,25 +654,25 @@ color_of :: proc(x: u32) -> draw.Color { return draw.hex(x << 8 | 0xff) }
 // The theme shown, in every pane of every host and on their servers: the colours of a pane follow the window's.
 @(private = "file")
 colors_follow :: proc(app: ^App) {
-	if app.theme_shown.key == app.colors_key && app.colors_key != 0 { return }
+	if app.theme_shown.key == app.colors_key && app.colors_key != 0 do return
 	app.colors_key = app.theme_shown.key
 	app.colors     = term_colors(&app.theme_shown)
-	if app.hosts == nil { return }
+	if app.hosts == nil do return
 
 	for h in hosts_shown(app.hosts) {
 		c := h.conn
-		if c == nil { continue }
+		if c == nil do continue
 		sync.mutex_lock(&c.lock)
 
 		for entry in c.panes.entries {
-			if entry.state != .Occupied { continue }
+			if entry.state != .Occupied do continue
 			pv := entry.value
 			termview.screen_colors(&pv.screen, app.colors.background, app.colors.foreground, app.colors.cursor, &app.colors.palette)
 			termview.recolour(&pv.view)
 		}
 
 		for entry in c.panes.entries {
-			if entry.state != .Occupied { continue }
+			if entry.state != .Occupied do continue
 			pv := entry.value
 			payload := fmt.temp(`{{"session_id":{},"block_id":{},"args":{}}}`,
 				json_quoted(pv.session_rex_id), json_quoted(pv.rex_id), term_colors_rex_json(&app.colors))
@@ -686,13 +686,13 @@ colors_follow :: proc(app: ^App) {
 // A pane the server made for a key (a new tab, a split) takes the keyboard when the model brings it.
 @(private = "file")
 focus_follow :: proc(app: ^App) {
-	if app.focus_asked == 0 { return }
+	if app.focus_asked == 0 do return
 	m := app.model
-	if m == nil { return }
+	if m == nil do return
 
 	for &s in m.sessions {
 		for &t in s.tabs {
-			if tab_pane(&t, app.focus_asked) == nil { continue }
+			if tab_pane(&t, app.focus_asked) == nil do continue
 			app.session     = s.id
 			s.active        = t.id
 			app.focus       = app.focus_asked
@@ -708,7 +708,7 @@ focus_follow :: proc(app: ^App) {
 @(private = "file")
 taskbar_follow :: proc(app: ^App) {
 	s := shown_session(app)
-	if s == nil { return }
+	if s == nil do return
 	sum, count, waiting, failed := 0, 0, 0, false
 	indeterminate := false
 
@@ -750,7 +750,7 @@ title_follow :: proc(app: ^App) {
 
 @(private = "file")
 status_words :: proc(app: ^App) -> string {
-	if app.status != "" && ui.now_ms() < app.status_until { return app.status }
+	if app.status != "" && ui.now_ms() < app.status_until do return app.status
 	if pv := focused_pane(app); pv != nil && termview.mark_active(&pv.view) {
 		if termview.mark_selecting(&pv.view) {
 			return i18n.tr("Mark mode (selecting) — Arrows move · Enter copies · Esc cancels")
@@ -758,7 +758,7 @@ status_words :: proc(app: ^App) -> string {
 		return i18n.tr("Mark mode — Arrows move · Shift+Arrows or Space selects · Enter copies · Esc cancels")
 	}
 	c := app.conn
-	if c == nil { return "" }
+	if c == nil do return ""
 	switch c.state.load(.Acquire) {
 	case .Ready: return ""
 	case .Connecting:
@@ -774,7 +774,7 @@ status_words :: proc(app: ^App) -> string {
 }
 
 @(private = "file")
-build_status :: proc(app: ^App, em: f32, msg: string) {
+build_status :: proc(_: ^App, em: f32, msg: string) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * STATUS_EM))})
 	ui.a11y({role = .Status, live = .Polite})
 	if ui.row(.Center) {
@@ -846,7 +846,7 @@ tab_menu_build :: proc(app: ^App, em: f32) {
 	if ui.menu(TAB_MENU, em * MENU_WIDTH_EM) {
 		s := shown_session(app)
 		t := session_tab(s, app.menu_tab)
-		if t == nil { return }
+		if t == nil do return
 		if ui.menu_item(i18n.tr("New tab"), ui.command_shortcut(ACTIONS[.New_Tab]), icon = ACTIONS[.New_Tab].icon).clicked { tab_new(app) }
 		if ui.menu_item(i18n.tr("Duplicate tab"), ui.command_shortcut(ACTIONS[.Duplicate_Tab]), icon = lucide.COPY).clicked { duplicate_tab(app, t) }
 		item(app, .Reopen)

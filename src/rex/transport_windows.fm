@@ -14,13 +14,13 @@ win :: #import "std:sys/windows"
 @(private = "file")
 utf8_to_wstring :: proc(s: string, allocator: Allocator = context.temp_allocator) -> win.wstring {
 	units, err := utf16.encode_alloc(s, allocator)
-	if err != .None || len(units) == 0 { return nil }
+	if err != .None || len(units) == 0 do return nil
 	return win.wstring(raw_data(units))
 }
 
 @(private = "file")
 wstring_to_utf8 :: proc(s: win.wstring, allocator: Allocator = context.temp_allocator) -> (string, memory.Allocator_Error) {
-	if s == nil { return "", .None }
+	if s == nil do return "", .None
 	raw := ([^]u16)(s)
 	return utf16.decode_alloc(raw[:utf16.terminated_length(raw)], .Replace, allocator)
 }
@@ -136,12 +136,12 @@ pipe_transport :: proc(h: win.HANDLE) -> ^Transport {
 	t.write_ev = win.CreateEventW(nil, win.TRUE, win.FALSE, nil)
 	t.read = proc(tr: ^Transport, buf: []u8) -> (int, bool) {
 		p := (^Pipe_Transport)(tr)
-		if p.closed.load(.Acquire) { return 0, false }
+		if p.closed.load(.Acquire) do return 0, false
 		got: win.DWORD
 		ov := win.OVERLAPPED {hEvent = p.read_ev}
 		if win.ReadFile(p.h, raw_data(buf), win.DWORD(len(buf)), &got, &ov) == win.FALSE {
-			if win.GetLastError() != ERROR_IO_PENDING { return 0, false }
-			if GetOverlappedResult(p.h, &ov, &got, win.TRUE) == win.FALSE { return 0, false }
+			if win.GetLastError() != ERROR_IO_PENDING do return 0, false
+			if GetOverlappedResult(p.h, &ov, &got, win.TRUE) == win.FALSE do return 0, false
 		}
 		return int(got), got > 0
 	}
@@ -150,14 +150,14 @@ pipe_transport :: proc(h: win.HANDLE) -> ^Transport {
 		rest := data
 
 		for len(rest) > 0 {
-			if p.closed.load(.Acquire) { return false }
+			if p.closed.load(.Acquire) do return false
 			put: win.DWORD
 			ov := win.OVERLAPPED {hEvent = p.write_ev}
 			if win.WriteFile(p.h, raw_data(rest), win.DWORD(min(len(rest), 1 << 20)), &put, &ov) == win.FALSE {
-				if win.GetLastError() != ERROR_IO_PENDING { return false }
-				if GetOverlappedResult(p.h, &ov, &put, win.TRUE) == win.FALSE { return false }
+				if win.GetLastError() != ERROR_IO_PENDING do return false
+				if GetOverlappedResult(p.h, &ov, &put, win.TRUE) == win.FALSE do return false
 			}
-			if put == 0 { return false }
+			if put == 0 do return false
 			rest = rest[put:]
 		}
 
@@ -165,7 +165,7 @@ pipe_transport :: proc(h: win.HANDLE) -> ^Transport {
 	}
 	t.close = proc(tr: ^Transport) {
 		p := (^Pipe_Transport)(tr)
-		if p.closed.exchange(true, .Acq_Rel) { return }
+		if p.closed.exchange(true, .Acq_Rel) do return
 		_ = CancelIoEx(p.h, nil)
 	}
 	t.free = proc(tr: ^Transport) {
@@ -189,12 +189,12 @@ current_user_sid :: proc(allocator: Allocator = context.temp_allocator) -> strin
 		return ""
 	}
 	sid := (^rawptr)(raw_data(buf[:]))^
-	if sid == nil { return "" }
+	if sid == nil do return ""
 	wsid: win.LPWSTR
-	if ConvertSidToStringSidW(sid, &wsid) == win.FALSE || wsid == nil { return "" }
+	if ConvertSidToStringSidW(sid, &wsid) == win.FALSE || wsid == nil do return ""
 	defer _ = win.LocalFree(win.HLOCAL(wsid))
 	res, err := wstring_to_utf8(win.wstring(wsid), allocator = allocator)
-	if err != .None { return "" }
+	if err != .None do return ""
 	return res
 }
 
@@ -237,7 +237,7 @@ open_named_pipe :: proc(path: string) -> (h: win.HANDLE, err_code: win.DWORD) {
 
 	for attempt in 0..<2 {
 		h = win.CreateFileW(win.LPCWSTR(wpath), win.GENERIC_READ | win.GENERIC_WRITE, 0, nil, win.OPEN_EXISTING, flags, nil)
-		if h != win.INVALID_HANDLE_VALUE { return h, 0 }
+		if h != win.INVALID_HANDLE_VALUE do return h, 0
 		err_code = win.GetLastError()
 		if err_code != ERROR_PIPE_BUSY || attempt > 0 { return win.INVALID_HANDLE_VALUE, err_code }
 		_ = WaitNamedPipeW(win.LPCWSTR(wpath), 1000)
@@ -251,7 +251,7 @@ open_named_pipe :: proc(path: string) -> (h: win.HANDLE, err_code: win.DWORD) {
 @(private = "file")
 pipe_send_zero_write :: proc(h: win.HANDLE) {
 	ev := win.CreateEventW(nil, win.TRUE, win.FALSE, nil)
-	if ev == nil { return }
+	if ev == nil do return
 	defer _ = win.CloseHandle(ev)
 	put: win.DWORD
 	ov := win.OVERLAPPED {hEvent = ev}
@@ -290,7 +290,7 @@ tcp_transport :: proc(s: uintptr) -> ^Transport {
 	t.s   = s
 	t.read = proc(tr: ^Transport, buf: []u8) -> (int, bool) {
 		tc := (^Tcp_Transport)(tr)
-		if tc.closed.load(.Acquire) { return 0, false }
+		if tc.closed.load(.Acquire) do return 0, false
 		n := win_recv(tc.s, raw_data(buf), i32(min(len(buf), 1 << 20)), 0)
 		return int(n), n > 0
 	}
@@ -299,9 +299,9 @@ tcp_transport :: proc(s: uintptr) -> ^Transport {
 		rest := data
 
 		for len(rest) > 0 {
-			if tc.closed.load(.Acquire) { return false }
+			if tc.closed.load(.Acquire) do return false
 			n := win_send(tc.s, raw_data(rest), i32(min(len(rest), 1 << 20)), 0)
-			if n <= 0 { return false }
+			if n <= 0 do return false
 			rest = rest[n:]
 		}
 
@@ -309,7 +309,7 @@ tcp_transport :: proc(s: uintptr) -> ^Transport {
 	}
 	t.close = proc(tr: ^Transport) {
 		tc := (^Tcp_Transport)(tr)
-		if tc.closed.exchange(true, .Acq_Rel) { return }
+		if tc.closed.exchange(true, .Acq_Rel) do return
 		_ = win_shutdown(tc.s, SD_BOTH)
 	}
 	t.free = proc(tr: ^Transport) {
@@ -322,7 +322,7 @@ tcp_transport :: proc(s: uintptr) -> ^Transport {
 
 @(private = "file")
 format_win_sockaddr :: proc(sa: rawptr, addrlen: uint, allocator: Allocator) -> string {
-	if sa == nil || addrlen < 16 { return "" }
+	if sa == nil || addrlen < 16 do return ""
 	b      := ([^]u8)(sa)
 	family := i32(u16(b[0]) | u16(b[1]) << 8)
 	if family == AF_INET {
@@ -340,7 +340,7 @@ format_win_sockaddr :: proc(sa: rawptr, addrlen: uint, allocator: Allocator) -> 
 
 // Resolves `host` and `port` via Windows GetAddrInfoW (handling bare hostnames, mDNS, FQDNs, IPv4, and IPv6).
 resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.temp_allocator) -> (addrs: []string, why: string) {
-	if host == "" || port == 0 { return nil, "invalid host or port" }
+	if host == "" || port == 0 do return nil, "invalid host or port"
 	if !ensure_wsa() { return nil, "Winsock initialization failed" }
 	whost := utf8_to_wstring(host, context.temp_allocator)
 	wport := utf8_to_wstring(fmt.temp("{}", int(port)), context.temp_allocator)
@@ -365,25 +365,25 @@ resolve_host :: proc(host: string, port: u16, allocator: Allocator = context.tem
 
 // Resolves `host` to its canonical DNS name (e.g. Tailscale MagicDNS `workhorse` -> `workhorse.<tailnet>.ts.net`).
 resolve_canon_host :: proc(host: string, allocator: Allocator = context.temp_allocator) -> string {
-	if host == "" || !ensure_wsa() { return "" }
+	if host == "" || !ensure_wsa() do return ""
 	whost := utf8_to_wstring(host, context.temp_allocator)
 	AI_CANONNAME :: i32(0x0002)
 	hints := ADDRINFOW {ai_flags = AI_CANONNAME, ai_family = AF_UNSPEC, ai_socktype = SOCK_STREAM}
 	res: ^ADDRINFOW
 	if GetAddrInfoW(win.LPCWSTR(whost), nil, &hints, &res) != 0 || res == nil { return "" }
 	defer FreeAddrInfoW(res)
-	if res.ai_canonname == nil { return "" }
+	if res.ai_canonname == nil do return ""
 	canon, err := wstring_to_utf8(win.wstring(res.ai_canonname), allocator = context.temp_allocator)
-	if err != .None { return "" }
+	if err != .None do return ""
 	canon = strings.trim_right(canon, ".")
-	if canon == "" { return "" }
+	if canon == "" do return ""
 	out, _ := strings.clone(canon, allocator)
 	return out
 }
 
 // Dials a TCP connection to `host:port` using Windows GetAddrInfoW (IPv4 and IPv6) with a connect timeout.
 dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Second) -> (tr: ^Transport, why: string) {
-	if host == "" || port == 0 { return nil, "invalid host or port" }
+	if host == "" || port == 0 do return nil, "invalid host or port"
 	if !ensure_wsa() { return nil, "Winsock initialization failed" }
 	whost := utf8_to_wstring(host, context.temp_allocator)
 	wport := utf8_to_wstring(fmt.temp("{}", int(port)), context.temp_allocator)
@@ -399,7 +399,7 @@ dial_tcp :: proc(host: string, port: u16, timeout: time.Duration = 5 * time.Seco
 
 	for ai := res; ai != nil; ai = ai.ai_next {
 		s := win_socket(ai.ai_family, SOCK_STREAM, IPPROTO_TCP)
-		if s == INVALID_SOCKET { continue }
+		if s == INVALID_SOCKET do continue
 		one_i: i32 = 1
 		_       = win_setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one_i, size_of(one_i))
 		nb: u32 = 1

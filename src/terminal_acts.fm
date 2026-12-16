@@ -21,8 +21,8 @@ shown_session :: proc(app: ^App) -> ^Session_M { return model_session(app.model,
 
 shown_tab :: proc(app: ^App) -> ^Tab_M {
 	s := shown_session(app)
-	if s == nil { return nil }
-	if app.drawing_tab != 0 { return session_tab(s, app.drawing_tab) }
+	if s == nil do return nil
+	if app.drawing_tab != 0 do return session_tab(s, app.drawing_tab)
 	if app.tab_windows.count > 0 && tab_window(app, s.id, s.active) != nil { return nil }
 	return session_tab(s, s.active)
 }
@@ -30,7 +30,7 @@ shown_tab :: proc(app: ^App) -> ^Tab_M {
 focused_pane :: proc(app: ^App) -> ^Pane_View { return pane_view_of(app, app.focus) }
 
 pane_view_of :: proc(app: ^App, id: u32) -> ^Pane_View {
-	if app.conn == nil || id == 0 { return nil }
+	if app.conn == nil || id == 0 do return nil
 	sync.mutex_lock(&app.conn.lock)
 	defer sync.mutex_unlock(&app.conn.lock)
 	pv, _ := collections.get(&app.conn.panes, id)
@@ -70,7 +70,7 @@ refused_post :: proc(app: ^App, em: string) {
 }
 
 // The reply of a call the person asked for: a refusal is said.
-refused_reply :: proc(user: rawptr, _res, ec, em: string) {
+refused_reply :: proc(user: rawptr, _, ec, em: string) {
 	if ec != "" { refused_post((^App)(user), em != "" ?em: ec) }
 }
 
@@ -87,7 +87,7 @@ shell_reply :: proc(app: ^App, res, ec, em: string, folder: bool) {
 	defer focus_post(app, sid, bid, folder)
 	if ec != "" { refused_post(app, em != "" ?em: ec); return }
 	v, err := json.parse(res, allocator = context.temp_allocator)
-	if err.kind != .None { return }
+	if err.kind != .None do return
 	window := v
 	if wins, ok := json.as_array(json_field(v, "initial_windows")); ok && len(wins) > 0 {
 		sid    = json_text(v, "session_id")
@@ -108,7 +108,7 @@ session_new :: proc(app: ^App, name: string, dir: string = "", done: rex.Reply_P
 
 session_show :: proc(app: ^App, id: u32) {
 	s := model_session(app.model, id)
-	if s == nil { return }
+	if s == nil do return
 	app.restore_pending = false
 	app.session         = id
 	app.focus       = 0
@@ -124,7 +124,7 @@ session_show :: proc(app: ^App, id: u32) {
 
 session_kill :: proc(app: ^App) {
 	s := shown_session(app)
-	if s == nil { return }
+	if s == nil do return
 	conn_call(app.conn, "session.destroy", fmt.temp(
 			`{{"session_id":{}}}`, json_quoted(s.rex_id)), refused_reply, app)
 }
@@ -142,23 +142,23 @@ shell_layout :: proc(dir: string) -> string {
 duplicate_layout :: proc(t: ^Tab_M, n: ^Node_M) -> string {
 	if n.a == nil {
 		p := tab_pane(t, n.pane)
-		if p == nil { return "" }
+		if p == nil do return ""
 		return shell_layout(p.pwd != "" ?p.pwd: p.dir)
 	}
 	a, b := duplicate_layout(t, n.a), duplicate_layout(t, n.b)
-	if a == "" || b == "" { return "" }
+	if a == "" || b == "" do return ""
 	dir := n.axis == .Right ?"horizontal": "vertical"
 	return fmt.temp(`{{"split":{{"direction":{},"ratio":{:.4f},"before":{},"after":{}}}}}`, json_quoted(dir), n.ratio, a, b)
 }
 
 duplicate_tab :: proc(app: ^App, t: ^Tab_M) {
-	if t == nil || t.layout == nil { return }
+	if t == nil || t.layout == nil do return
 	if layout := duplicate_layout(t, t.layout); layout != "" { tab_create(app, layout) }
 }
 
 tab_create :: proc(app: ^App, layout: string, done: rex.Reply_Proc = shell_created) {
 	s := shown_session(app)
-	if s == nil { return }
+	if s == nil do return
 	payload := fmt.temp(`{{"session_id":{},"focus":true,"layout":{}}}`, json_quoted(s.rex_id), layout)
 	conn_call_safe(app.conn, "session.new_window", payload, done, app)
 }
@@ -179,20 +179,20 @@ reopen_last :: proc(app: ^App) {
 
 tab_close_id :: proc(app: ^App, tab_rex_id: string) {
 	s := shown_session(app)
-	if s == nil || tab_rex_id == "" { return }
+	if s == nil || tab_rex_id == "" do return
 	conn_call(app.conn, "session.close_window", fmt.temp(
 			`{{"session_id":{},"window_id":{},"undoable":true}}`, json_quoted(s.rex_id), json_quoted(tab_rex_id)), refused_reply, app)
 }
 
 tab_select :: proc(app: ^App, tab: u32) {
 	s := shown_session(app)
-	if s == nil { return }
+	if s == nil do return
 	if w := tab_window(app, s.id, tab); w != nil {
 		if w.win != nil { platform.raise_window(w.win) }
 		return
 	}
 	t := session_tab(s, tab)
-	if t == nil { return }
+	if t == nil do return
 	s.active        = tab
 	app.focus       = t.active
 	app.focus_built = 0
@@ -205,9 +205,9 @@ tab_select :: proc(app: ^App, tab: u32) {
 
 tab_step :: proc(app: ^App, by: int) {
 	s := shown_session(app)
-	if s == nil || len(s.tabs) < 2 { return }
+	if s == nil || len(s.tabs) < 2 do return
 	tabs := main_tabs(app, s)
-	if len(tabs) < 2 { return }
+	if len(tabs) < 2 do return
 	at := 0
 
 	for t, i in tabs { if t.id == s.active { at = i } }
@@ -218,17 +218,17 @@ tab_step :: proc(app: ^App, by: int) {
 // Selects tab by 0-based index (Alt+1..Alt+8); index 8 (Alt+9) selects the last tab.
 tab_select_index :: proc(app: ^App, idx: int) {
 	s := shown_session(app)
-	if s == nil || idx < 0 { return }
+	if s == nil || idx < 0 do return
 	tabs := main_tabs(app, s)
-	if len(tabs) == 0 { return }
+	if len(tabs) == 0 do return
 	target := idx == 8 ?len(tabs) - 1: idx
-	if target >= len(tabs) { return }
+	if target >= len(tabs) do return
 	tab_select(app, tabs[target].id)
 }
 
 // Temporarily expands the focused pane to fill the tab body, or restores the split layout.
 pane_zoom_toggle :: proc(app: ^App) {
-	if app.focus == 0 { return }
+	if app.focus == 0 do return
 	if app.pane_zoomed == app.focus {
 		app.pane_zoomed = 0
 	} else {
@@ -240,7 +240,7 @@ pane_zoom_toggle :: proc(app: ^App) {
 // Opens Trame's find bar over the focused terminal pane.
 find_open :: proc(app: ^App) {
 	pv := focused_pane(app)
-	if pv == nil || pv.view.box == 0 { return }
+	if pv == nil || pv.view.box == 0 do return
 	sel := termview.selection_text(&pv.view, context.temp_allocator)
 	if strings.contains_rune(sel, '\n') { sel = "" }
 	state := &app.main.state
@@ -252,7 +252,7 @@ find_open :: proc(app: ^App) {
 // Copies the output of the last shell command (OSC 133 prompt marks) to the clipboard.
 copy_last_output :: proc(app: ^App) {
 	pv := focused_pane(app)
-	if pv == nil { return }
+	if pv == nil do return
 	text := termview.screen_last_output_text(&pv.screen, context.temp_allocator)
 	if text == "" {
 		say(app, i18n.tr("No command output to copy"))
@@ -265,7 +265,7 @@ copy_last_output :: proc(app: ^App) {
 pane_split :: proc(app: ^App, axis: string) {
 	s  := shown_session(app)
 	pv := focused_pane(app)
-	if s == nil || pv == nil { return }
+	if s == nil || pv == nil do return
 	dir := axis == "down" ?"vertical": "horizontal"
 	payload := fmt.temp(
 		`{{"session_id":{},"anchor_id":{},"direction":{},"side":"after","focus":true,"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}`,
@@ -275,7 +275,7 @@ pane_split :: proc(app: ^App, axis: string) {
 			app := (^App)(user)
 			if ec != "" { refused_post(app, em != "" ?em: ec); return }
 			v, err := json.parse(res, allocator = context.temp_allocator)
-			if err.kind != .None { return }
+			if err.kind != .None do return
 			if bids, ok := json.as_array(json_field(v, "block_ids")); ok && len(bids) > 0 {
 				if bs, sok := bids[0].(json.String); sok { focus_post(app, "", bs) }
 			}
@@ -285,7 +285,7 @@ pane_split :: proc(app: ^App, axis: string) {
 pane_close :: proc(app: ^App) {
 	s  := shown_session(app)
 	pv := focused_pane(app)
-	if s == nil || pv == nil { return }
+	if s == nil || pv == nil do return
 	conn_call(app.conn, "block.close", fmt.temp(
 			`{{"session_id":{},"block_id":{},"undoable":true}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
 }
@@ -293,17 +293,17 @@ pane_close :: proc(app: ^App) {
 pane_clear :: proc(app: ^App) {
 	s  := shown_session(app)
 	pv := focused_pane(app)
-	if s == nil || pv == nil { return }
+	if s == nil || pv == nil do return
 	conn_call(app.conn, "com.superlogical.terminal.clear", fmt.temp(
 			`{{"session_id":{},"block_id":{}}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
 }
 
 pane_focus :: proc(app: ^App, id: u32) {
-	if app.focus == id { return }
+	if app.focus == id do return
 	app.focus = id
 	s        := shown_session(app)
 	pv       := pane_view_of(app, id)
-	if s == nil || pv == nil { return }
+	if s == nil || pv == nil do return
 	conn_call(app.conn, "session.focus_block", fmt.temp(
 			`{{"session_id":{},"block_id":{}}}`, json_quoted(s.rex_id), json_quoted(pv.rex_id)), refused_reply, app)
 }
@@ -311,7 +311,7 @@ pane_focus :: proc(app: ^App, id: u32) {
 focus_move :: proc(app: ^App, dir: [2]int) {
 	from := focused_pane(app)
 	t    := shown_tab(app)
-	if from == nil || t == nil { return }
+	if from == nil || t == nil do return
 	a  := from.view.rect
 	ca := (a.min + a.max) * 0.5
 	best: u32
@@ -321,12 +321,12 @@ focus_move :: proc(app: ^App, dir: [2]int) {
 
 	for id in collections.to_slice(&ids) {
 		pv := pane_view_of(app, id)
-		if pv == nil || pv == from { continue }
+		if pv == nil || pv == from do continue
 		b     := pv.view.rect
 		cb    := (b.min + b.max) * 0.5
 		d     := cb - ca
 		ahead := dir.x != 0 ?d.x * f32(dir.x) > 1: d.y * f32(dir.y) > 1
-		if !ahead { continue }
+		if !ahead do continue
 		dist := abs(d.x) + abs(d.y)
 		if dist < best_d { best, best_d = id, dist }
 	}
@@ -336,14 +336,14 @@ focus_move :: proc(app: ^App, dir: [2]int) {
 
 prompt_jump :: proc(app: ^App, by: int) {
 	pv := focused_pane(app)
-	if pv == nil { return }
+	if pv == nil do return
 	termview.screen_prompt_jump(&pv.screen, by)
 	host_settle(app)
 }
 
 copy_selection :: proc(app: ^App) {
 	pv := focused_pane(app)
-	if pv == nil { return }
+	if pv == nil do return
 	text := termview.selection_text(&pv.view, context.temp_allocator)
 	if termview.mark_active(&pv.view) {
 		termview.mark_exit(&pv.view, drop_selection = true)
@@ -351,7 +351,7 @@ copy_selection :: proc(app: ^App) {
 		termview.selection_drop(&pv.view)
 	}
 	host_settle(app)
-	if text == "" { return }
+	if text == "" do return
 	platform.set_clipboard(app.main.win, text)
 	ui.announce(&app.announcer, .Good, i18n.tr("Copied"))
 }
@@ -363,14 +363,14 @@ mark_mode_active :: proc(app: ^App) -> bool {
 
 mark_mode_toggle :: proc(app: ^App) {
 	pv := focused_pane(app)
-	if pv == nil { return }
+	if pv == nil do return
 	_ = termview.mark_toggle(&pv.view)
 	host_settle(app)
 }
 
 paste_ask :: proc(app: ^App) {
 	pv := focused_pane(app)
-	if pv == nil { return }
+	if pv == nil do return
 	app.clip_pane   = pv.id
 	app.clip_target = pv
 	win := app.main.win
@@ -413,7 +413,7 @@ host_add_ask :: proc(app: ^App) {
 
 // Opens the computer dialog pre-filled to edit an existing saved computer.
 host_edit_ask :: proc(app: ^App, h: ^Host) {
-	if h == nil || h == app.hosts.local || !h.from_saved { return }
+	if h == nil || h == app.hosts.local || !h.from_saved do return
 	app.host_edit_target = h
 	joined, _ := strings.join(h.endpoints, " ", context.temp_allocator)
 	ui.line_edit_set(&app.host_addr_field, joined)
@@ -521,7 +521,7 @@ host_add_view :: proc(v: ^ui.View, app: ^App) {
 }
 
 host_remove_ask :: proc(app: ^App, h: ^Host) {
-	if h == nil || h == app.hosts.local { return }
+	if h == nil || h == app.hosts.local do return
 	app.host_asked = h
 	ui.confirm_open(HOST_REMOVE, {title = i18n.tr("Remove this computer?"), note = i18n.tr("Its sessions go on: only the list forgets it."), lines = {h.label}, act = i18n.tr("Remove"), act_intent = .Danger})
 }
@@ -538,7 +538,7 @@ rename_ask :: proc(app: ^App, what: Rename_What) {
 	}
 	ui.line_edit_set(&app.rename_field, current)
 	ui.line_edit_select_all(&app.rename_field)
-	ui.prompt_open(RENAME_PROMPT, &app.rename_field, {title = title, note = what == .Tab ?i18n.tr("Empty: the name of what runs in it."): "", act = i18n.tr("Rename")})
+	ui.prompt_open(RENAME_PROMPT, &app.rename_field, {.title, note = what == .Tab ?i18n.tr("Empty: the name of what runs in it."): "", act = i18n.tr("Rename")})
 }
 
 dialogs_follow :: proc(app: ^App) {

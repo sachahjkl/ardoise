@@ -28,13 +28,13 @@ mark_enter :: proc(v: ^View) {
 		c   := cell_clamp(v, {v.picture.cursor.x, v.picture.cursor.y})
 		x, y = c.x, c.y
 	}
-	v.mark = {active = true, x = x, y = y}
+	v.mark = {active = true, .x, .y}
 }
 
 // Exits mark mode. When `drop_selection` is false (Enter/y copy), releases the tracked anchor while leaving
 // the selection intact so the caller can read selection_text.
 mark_exit :: proc(v: ^View, drop_selection: bool = true) {
-	if !v.mark.active { return }
+	if !v.mark.active do return
 	if drop_selection {
 		selection_drop(v)
 	} else if v.mark.selecting && v.source.select != nil {
@@ -55,8 +55,8 @@ mark_toggle :: proc(v: ^View) -> bool {
 // Handles a key press while mark mode is active. Never forwards keys to the PTY.
 @(private)
 mark_key :: proc(v: ^View, e: platform.Event) -> Outcome {
-	if ui.zoom_key_action(e.key, e.mods) != .None { return .Ignored }
-	if modifier_key(e.key) { return .Taken }
+	if ui.zoom_key_action(e.key, e.mods) != .None do return .Ignored
+	if modifier_key(e.key) do return .Taken
 
 	// Exit / cancel
 	if e.key == .Escape || (e.key == .Q && e.mods == {}) {
@@ -96,7 +96,7 @@ mark_key :: proc(v: ^View, e: platform.Event) -> Outcome {
 	ctrl  := .Ctrl in e.mods
 	alt   := .Alt in e.mods
 	shift := .Shift in e.mods
-	if alt { return .Taken }
+	if alt do return .Taken
 
 	extend   := shift || v.mark.sticky
 	moved    := false
@@ -173,14 +173,14 @@ mark_key :: proc(v: ^View, e: platform.Event) -> Outcome {
 
 @(private = "file")
 mark_begin_if :: proc(v: ^View, extend: bool, at: [2]int) {
-	if !extend || v.mark.selecting { return }
+	if !extend || v.mark.selecting do return
 	v.mark.selecting = true
 	if v.source.select != nil { _ = v.source.select(v.source.data, .Begin, at) }
 }
 
 @(private = "file")
 mark_step_x :: proc(v: ^View, dx: int) {
-	if v.cols <= 0 { return }
+	if v.cols <= 0 do return
 	nx := v.mark.x + dx
 	if nx < 0 {
 		if mark_step_y(v, -1) {
@@ -205,7 +205,7 @@ mark_step_x :: proc(v: ^View, dx: int) {
 // Returns true if either the cursor row or the scroll offset changed.
 @(private = "file")
 mark_step_y :: proc(v: ^View, dy: int) -> bool {
-	if v.rows <= 0 { return false }
+	if v.rows <= 0 do return false
 	ny := v.mark.y + dy
 	if ny >= 0 && ny < v.rows {
 		v.mark.y = ny
@@ -236,7 +236,7 @@ mark_page_step :: proc(v: ^View, dir: int) {
 
 @(private = "file")
 char_class :: proc(r: rune) -> u8 {
-	if r <= ' ' { return 0 }
+	if r <= ' ' do return 0
 	if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r >= 0x80 { return 1 }
 	return 2
 }
@@ -252,7 +252,7 @@ row_runes_at :: proc(v: ^View, y: int) -> []rune {
 	col := 0
 
 	for r in txt {
-		if col >= n { break }
+		if col >= n do break
 		out[col] = r
 		col     += 1
 	}
@@ -265,7 +265,7 @@ mark_line_end :: proc(v: ^View, y: int) -> int {
 	cells := row_runes_at(v, y)
 
 	for i := len(cells) - 1; i >= 0; i -= 1 {
-		if cells[i] > ' ' { return i }
+		if cells[i] > ' ' do return i
 	}
 
 	return 0
@@ -273,7 +273,7 @@ mark_line_end :: proc(v: ^View, y: int) -> int {
 
 @(private = "file")
 mark_word_step :: proc(v: ^View, dir: int) {
-	if v.cols <= 0 || v.rows <= 0 { return }
+	if v.cols <= 0 || v.rows <= 0 do return
 	cells := row_runes_at(v, v.mark.y)
 	x     := clamp(v.mark.x, 0, len(cells) - 1)
 	if dir > 0 {
@@ -308,7 +308,7 @@ mark_word_step :: proc(v: ^View, dir: int) {
 // Draws the movable mark-mode cursor: high-contrast cyan while navigating, amber while selecting.
 @(private)
 draw_mark_cursor :: proc(v: ^View, dc: ^draw.Context, origin: [2]f32) {
-	if !v.mark.active || v.cols <= 0 || v.rows <= 0 { return }
+	if !v.mark.active || v.cols <= 0 || v.rows <= 0 do return
 	m      := &v.metrics
 	c      := cell_clamp(v, {v.mark.x, v.mark.y})
 	left   := math.floor(origin.x + f32(c.x) * m.cell_w)

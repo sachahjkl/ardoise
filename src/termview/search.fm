@@ -34,7 +34,7 @@ search_free :: proc(sv: ^Search_View) {
 // Wires Trame's find bar (`ui.find_bar`) onto this terminal box `b`. Call right after `termview.build`.
 find_build :: proc(v: ^View, b: ^ui.Box, screen: ^Screen) {
 	st := ui.current_state()
-	if st == nil || b == nil || screen == nil { return }
+	if st == nil || b == nil || screen == nil do return
 	if !ui.find_is_open(st, b.key) {
 		if v.find.active { search_free(&v.find) }
 		return
@@ -57,7 +57,7 @@ find_build :: proc(v: ^View, b: ^ui.Box, screen: ^Screen) {
 			version = v.find.ver,
 			text = proc(user: rawptr, row: int, allocator: Allocator, _whole: bool) -> (string, bool) {
 				v := (^View)(user)
-				if row < 0 || row >= len(v.find.lines) { return "", false }
+				if row < 0 || row >= len(v.find.lines) do return "", false
 				s, _ := strings.clone(v.find.lines[row], allocator)
 				return s, true
 			},
@@ -83,7 +83,7 @@ byte_to_col :: proc(s: string, byte_off: int) -> int {
 
 	for i < limit {
 		r, size := utf8.decode_rune_in_string(s[i:])
-		if size <= 0 { break }
+		if size <= 0 do break
 		col += rune_cell_width(r)
 		i   += size
 	}
@@ -93,8 +93,8 @@ byte_to_col :: proc(s: string, byte_off: int) -> int {
 
 @(private = "file")
 rune_cell_width :: proc "contextless" (r: rune) -> int {
-	if r < 0x20 || r == 0x7f { return 0 }
-	if r < 0x1100 { return 1 }
+	if r < 0x20 || r == 0x7f do return 0
+	if r < 0x1100 do return 1
 	// CJK / fullwidth / emoji ranges occupy 2 terminal cells.
 	if (r >= 0x1100 && r <= 0x115f) ||
 	(r >= 0x2e80 && r <= 0xa4cf) ||
@@ -114,9 +114,9 @@ rune_cell_width :: proc "contextless" (r: rune) -> int {
 // Draws opaque high-contrast highlights (black text on solid gold/orange) for all visible search matches.
 @(private)
 find_draw :: proc(v: ^View, dc: ^draw.Context, left, top: f32) {
-	if !v.find.active || len(v.find.lines) == 0 { return }
+	if !v.find.active || len(v.find.lines) == 0 do return
 	bar, ok := scrollbar(v)
-	if !ok { return }
+	if !ok do return
 	m  := &v.metrics
 	st := &v.style
 	// Opaque fills + pure black ink guarantee > 9:1 WCAG AAA contrast on both dark and light themes.
@@ -126,14 +126,14 @@ find_draw :: proc(v: ^View, dc: ^draw.Context, left, top: f32) {
 
 	for y in 0..<v.lines.count {
 		abs_row := bar.offset - v.picture.above + y
-		if abs_row < 0 || abs_row >= len(v.find.lines) { continue }
+		if abs_row < 0 || abs_row >= len(v.find.lines) do continue
 		matches := ui.find_row_matches(abs_row, context.temp_allocator)
-		if len(matches) == 0 { continue }
+		if len(matches) == 0 do continue
 		line  := v.find.lines[abs_row]
 		row_y := top + f32(y) * m.cell_h
 
 		for rng in matches {
-			if rng[0] < 0 || rng[1] <= rng[0] || rng[1] > len(line) { continue }
+			if rng[0] < 0 || rng[1] <= rng[0] || rng[1] > len(line) do continue
 			c0 := byte_to_col(line, rng[0])
 			c1 := max(c0 + 1, byte_to_col(line, rng[1]))
 			r := draw.Rect {

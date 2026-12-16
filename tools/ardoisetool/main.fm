@@ -72,7 +72,7 @@ LICENCE_TOOL :: toolbox.Licence_Tool {
 }
 
 // ardoise's texts, from its code, into i18n/<language>.txt (the program embeds them).
-I18N_DIRS := [1]string {"src"}
+I18N_DIRS := ["src"]
 I18N      := toolbox.I18n_Catalogues {dirs = I18N_DIRS[:], folder = "i18n"}
 
 commands :: proc() -> []toolbox.Command {

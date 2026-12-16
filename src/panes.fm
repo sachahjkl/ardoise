@@ -52,7 +52,7 @@ Pane_View :: struct {
 // (under the connection's lock) A pane's view, made and attached with `size` when it has none.
 pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string, size: Pane_Size) -> (pv: ^Pane_View, created: bool) {
 	if existing, has := collections.get(&c.panes, id); has && existing != nil {
-		if existing.session_rex_id == session_rex_id { return existing, false }
+		if existing.session_rex_id == session_rex_id do return existing, false
 		pane_view_detach(c, existing)
 	}
 	heap        := os.heap_allocator()
@@ -74,7 +74,7 @@ pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string
 	}
 	pv.screen.on_resize = proc(user: rawptr, cols, rows: int, cell: [2]int) {
 		pv := (^Pane_View)(user)
-		if cols <= 0 || rows <= 0 { return }
+		if cols <= 0 || rows <= 0 do return
 		s := Pane_Size {cols = u16(cols), rows = u16(rows), cell_w = u16(cell.x), cell_h = u16(cell.y)}
 		sync.mutex_lock(&pv.size_lock)
 		same_remote := s == pv.size_sent && pv.owned && !pv.size_in_flight && !pv.size_pending
@@ -244,13 +244,13 @@ pane_stream_start :: proc(c: ^Conn, pv: ^Pane_View, ticket_owned: string) {
 
 @(private = "file")
 pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
-	if pv.gone.load(.Acquire) || c.stopping.load(.Acquire) { return }
+	if pv.gone.load(.Acquire) || c.stopping.load(.Acquire) do return
 	_ = pv.holds.add(1, .Acq_Rel) // held by the stream reader until closed()
 	hooks := rex.Stream_Hooks {
 		user = pv,
 		snapshot = proc(user: rawptr, data: []u8, cols, rows, cw, ch: int) {
 			pv := (^Pane_View)(user)
-			if pv.gone.load(.Acquire) { return }
+			if pv.gone.load(.Acquire) do return
 			loaded := false
 			if len(data) > 0 {
 				loaded = termview.screen_load(&pv.screen, data, native = true, cols = cols, rows = rows)
@@ -301,7 +301,7 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 		},
 		output = proc(user: rawptr, data: []u8) {
 			pv := (^Pane_View)(user)
-			if pv.gone.load(.Acquire) { return }
+			if pv.gone.load(.Acquire) do return
 			termview.screen_feed(&pv.screen, data)
 			_ = pv.offset.add(u64(len(data)), .Relaxed)
 			trace_mark(.First_Bytes)
@@ -309,7 +309,7 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 		},
 		resize = proc(user: rawptr, cols, rows, cw, ch: int) {
 			pv := (^Pane_View)(user)
-			if pv.gone.load(.Acquire) || cols <= 0 || rows <= 0 { return }
+			if pv.gone.load(.Acquire) || cols <= 0 || rows <= 0 do return
 			sync.mutex_lock(&pv.size_lock)
 			busy := pv.size_in_flight || pv.size_pending
 			want := pv.size_want
@@ -325,7 +325,7 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 		},
 		child_exited = proc(user: rawptr, exit_code: int) {
 			pv := (^Pane_View)(user)
-			if pv.gone.load(.Acquire) { return }
+			if pv.gone.load(.Acquire) do return
 			sync.mutex_lock(&pv.conn.lock)
 			_ = collections.append(&pv.conn.events, fmt.to_string(
 					`{{"event":"exit","pane":{},"code":{}}}`, pv.id, exit_code, allocator = os.heap_allocator()))
@@ -359,7 +359,7 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 // (any thread but the UI's, never under the connection's lock) Opens a new stream for a pane still shown whose stream
 // ended without being asked, or whose stream belongs to a lost control connection: a pane never stays blank.
 pane_stream_revive :: proc(c: ^Conn, pv: ^Pane_View) {
-	if pv.gone.load(.Acquire) || c.stopping.load(.Acquire) { return }
+	if pv.gone.load(.Acquire) || c.stopping.load(.Acquire) do return
 	sync.mutex_lock(&pv.stream_lock)
 	now       := time.monotonic_now()
 	pv.revives = pv.revived_at != 0 && time.monotonic_diff(pv.revived_at, now) < REVIVE_WINDOW ?pv.revives + 1: 0
@@ -375,7 +375,7 @@ pane_stream_revive :: proc(c: ^Conn, pv: ^Pane_View) {
 				rex.stream_close(st)
 			}, context, self_cleanup = true)
 	}
-	if give_up { return }
+	if give_up do return
 	pv.offset.store(0, .Release)
 	// Control connection or stream restarted: re-claim ownership and re-send the laid-out size.
 	sync.mutex_lock(&pv.size_lock)
@@ -403,7 +403,7 @@ pane_stream_revive :: proc(c: ^Conn, pv: ^Pane_View) {
 
 // (under the connection's lock) The pane leaves the window: its stream is closed asynchronously and freed once holds == 0.
 pane_view_detach :: proc(c: ^Conn, pv: ^Pane_View) {
-	if pv.gone.exchange(true, .Acq_Rel) { return }
+	if pv.gone.exchange(true, .Acq_Rel) do return
 	_ = collections.remove(&c.panes, pv.id)
 	_ = collections.append(&c.graveyard, pv)
 	// Close stream off the UI thread so thread.join inside rex.stream_close never blocks the frame!

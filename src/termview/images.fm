@@ -54,14 +54,14 @@ images_upload :: proc(v: ^View, dc: ^draw.Context) {
 // The placements of one layer, in their z order.
 @(private)
 images_draw :: proc(v: ^View, dc: ^draw.Context, origin: [2]f32, layers: bit_set[Image_Layer]) {
-	if v.places.count == 0 { return }
+	if v.places.count == 0 do return
 	places := collections.to_slice(&v.places)
 	slice.sort_by(places, proc(a, b: Image_Place) -> bool { return a.layer < b.layer || a.layer == b.layer && a.z < b.z })
 
 	for p in places {
-		if p.layer not_in layers { continue }
+		if p.layer not_in layers do continue
 		t := collections.get_ptr(&v.textures, p.key)
-		if t == nil { continue }
+		if t == nil do continue
 		t.used = v.draws
 		dst   := draw.Rect {origin + p.dst.min, origin + p.dst.max}
 		draw.image(dc, t.tex, dst, p.src)
@@ -73,7 +73,7 @@ images_forget :: proc(v: ^View, dc: ^draw.Context) {
 	gone := collections.array_make(u64, 4, context.temp_allocator)
 
 	for entry in v.textures.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		if entry.value.used + 120 < v.draws { _ = collections.append(&gone, entry.key) } // (two seconds unseen at 60 Hz)
 	}
 
@@ -97,9 +97,9 @@ images_destroy :: proc(v: ^View) {
 
 // Whether the view has a texture for an image (the source then reads no pixels of it).
 has_image :: proc(v: ^View, key: u64) -> bool {
-	if collections.has(&v.textures, key) { return true }
+	if collections.has(&v.textures, key) do return true
 
-	for p in collections.to_slice(&v.pixels) { if p.key == key { return true } }
+	for p in collections.to_slice(&v.pixels) { if p.key == key do return true }
 
 	return false
 }

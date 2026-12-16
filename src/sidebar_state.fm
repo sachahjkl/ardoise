@@ -49,7 +49,7 @@ sidebar_open :: proc(side: ^Sidebar, path: string) {
 
 sidebar_load :: proc(app: ^App) {
 	side := &app.sidebar
-	if side.loaded { return }
+	if side.loaded do return
 	side.loaded = true
 	if app.headless && app.zoom_path == "" { sidebar_open(side, "") }
 	side.rows  = collections.array_make(Sidebar_Row, 32, os.heap_allocator())
@@ -83,10 +83,10 @@ sidebar_key :: proc(h: ^Host, s: ^Session_M = nil) -> string {
 }
 
 sidebar_dir :: proc(t: ^Tab_M) -> string {
-	if t == nil { return "" }
+	if t == nil do return ""
 	p := tab_pane(t, t.active)
 	if p == nil && len(t.panes) > 0 { p = &t.panes[0] }
-	if p == nil { return "" }
+	if p == nil do return ""
 	return p.pwd != "" ?p.pwd: p.dir
 }
 
@@ -110,21 +110,21 @@ sidebar_project :: proc(side: ^Sidebar, hosts: []^Host, windows: []Tab_Window = 
 	}
 
 	side.hosts.count = len(hosts)
-	if !changed { return }
+	if !changed do return
 	side.dirty      = false
 	side.rows.count = 0
 	ordered, _     := slice.clone(collections.to_slice(&side.hosts), context.temp_allocator)
 
 	for &entry, i in ordered {
 		rank, ok  := strconv.parse_int(sidebar_value(side, fmt.temp("rank:{}", sidebar_key(entry.host))), 10)
-		entry.rank = ok && rank >= 0 ?int(rank): len(hosts) + i
+		entry.rank = ok && rank >= 0 ?rank: len(hosts) + i
 	}
 
 	slice.sort_by(ordered, proc(a, b: Sidebar_Host) -> bool { return a.rank < b.rank })
 	query := ui.fuzzy_text(strings.trim_space(ui.line_edit_string(&side.filter))).low
 
 	for entry in ordered {
-		if side.hide && entry.lost { continue }
+		if side.hide && entry.lost do continue
 		h     := entry.host
 		all   := sidebar_match(h.label, query)
 		start := side.rows.count
@@ -133,16 +133,16 @@ sidebar_project :: proc(side: ^Sidebar, hosts: []^Host, windows: []Tab_Window = 
 		if !fold && h.model != nil {
 			for pinned in ([]bool { true, false }) {
 				for &s in h.model.sessions {
-					if window_for(windows, h, s.id, 0) != nil { continue }
+					if window_for(windows, h, s.id, 0) != nil do continue
 					key := sidebar_key(h, &s)
-					if (sidebar_value(side, fmt.temp("pin:{}", key)) == "1") != pinned { continue }
+					if (sidebar_value(side, fmt.temp("pin:{}", key)) == "1") != pinned do continue
 					show   := all || sidebar_match(s.name, query) || sidebar_match(s.dir, query)
 					at     := side.rows.count
 					closed := show && sidebar_value(side, fmt.temp("open:{}", key)) != "1"
-					collections.append(&side.rows, Sidebar_Row {host = h, session = &s, folded = closed, pinned = pinned, forced = !show})
+					collections.append(&side.rows, Sidebar_Row {host = h, session = &s, folded = closed, .pinned, forced = !show})
 
 					for &t in s.tabs {
-						if window_for(windows, h, s.id, t.id) != nil { continue }
+						if window_for(windows, h, s.id, t.id) != nil do continue
 						side.rows.data[at].terminals += 1
 						if !closed && (show || sidebar_match(tab_label(&t), query) || sidebar_match(sidebar_dir(&t), query)) {
 							collections.append(&side.rows, Sidebar_Row {host = h, session = &s, tab = &t})
@@ -161,7 +161,7 @@ sidebar_expand_all :: proc(app: ^App, expand: bool) {
 	side := &app.sidebar
 
 	for h in hosts_shown(app.hosts) {
-		if h.model == nil { continue }
+		if h.model == nil do continue
 		if expand { store.remove(&side.file, fmt.temp("fold:{}", sidebar_key(h))) }
 
 		for &s in h.model.sessions {
@@ -188,14 +188,14 @@ sidebar_rename :: proc(app: ^App) {
 	item := app.sidebar.focus
 
 	for h in hosts_shown(app.hosts) {
-		if h != item.host { continue }
+		if h != item.host do continue
 		if item.session == 0 {
 			if h.from_saved { host_edit_ask(app, h) }
 			return
 		}
 		s := model_session(h.model, item.session)
-		if s == nil { return }
-		if item.tab != 0 && session_tab(s, item.tab) == nil { return }
+		if s == nil do return
+		if item.tab != 0 && session_tab(s, item.tab) == nil do return
 		host_show(app, h, item.session)
 		if item.tab != 0 { tab_select(app, item.tab) }
 		rename_ask(app, item.tab != 0 ?Rename_What.Tab: .Session)

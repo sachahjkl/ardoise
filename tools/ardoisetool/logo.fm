@@ -11,7 +11,7 @@ toolbox :: #import "trame:toolbox"
 
 LOGO_DIR :: "assets"
 LOGO_MASTER :: 1024
-LOGO_SIZES := [5]int {16, 32, 64, 128, 256}
+LOGO_SIZES := [16, 32, 64, 128, 256]
 LOGO_ICO :: "assets/ardoise.ico"
 // The drawing's own units: a square of LOGO_UNITS, scaled to the canvas.
 LOGO_UNITS :: 512.0
@@ -50,7 +50,7 @@ logo_draw :: proc(pixels, size: int, _: rawptr) -> paint.Canvas {
 	paint.round_rect(&outer, FRAME_MARGIN, FRAME_MARGIN, side, side, FRAME_RADIUS)
 	wood  := paint.linear({FRAME_MARGIN, FRAME_MARGIN}, {LOGO_UNITS - FRAME_MARGIN, LOGO_UNITS - FRAME_MARGIN}, {}, {})
 	stops := [3]paint.Stop {{0, paint.hex(WOOD_LIGHT)}, {0.5, paint.hex(WOOD_MID)}, {1, paint.hex(WOOD_DARK)}}
-	paint.set_stops(&wood, stops[:])
+	paint.set_stops(&wood, stops)
 	paint.fill(&c, outer, wood)
 
 	if detail >= 2 {

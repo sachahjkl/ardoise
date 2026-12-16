@@ -99,7 +99,7 @@ screen_effects :: proc(s: ^Screen, e: vt.Effects) {
 }
 
 screen_destroy :: proc(s: ^Screen) {
-	if s.term == nil { return }
+	if s.term == nil do return
 	vt.tracked_grid_ref_free(s.anchor)
 	vt.formatter_free(s.formatter)
 	vt.mouse_event_free(s.mouse_ev)
@@ -258,7 +258,7 @@ screen_lines_raw :: proc(s: ^Screen, allocator: Allocator = context.allocator) -
 	trim_on   := true
 	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap_on)
 	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_TRIM, &trim_on)
-	if len(raw) == 0 { return raw, nil }
+	if len(raw) == 0 do return raw, nil
 	parts, _ := strings.split(raw, "\n", allocator)
 	return raw, parts
 }
@@ -268,7 +268,7 @@ screen_lines_raw :: proc(s: ^Screen, allocator: Allocator = context.allocator) -
 screen_last_output_text :: proc(s: ^Screen, allocator: Allocator = context.allocator) -> string {
 	raw, lines := screen_lines_raw(s, context.temp_allocator)
 	_ = raw
-	if len(lines) == 0 { return "" }
+	if len(lines) == 0 do return ""
 
 	// Scan from the bottom of the screen for OSC 133 prompt rows (ROW_SEMANTIC_PROMPT).
 	last_prompt := -1
@@ -279,7 +279,7 @@ screen_last_output_text :: proc(s: ^Screen, allocator: Allocator = context.alloc
 		ref: vt.Grid_Ref
 		if vt.terminal_grid_ref(s.term, point_of(vt.POINT_TAG_SCREEN, { 0, y }), &ref) != vt.SUCCESS { continue }
 		row: vt.Row
-		if vt.grid_ref_row(&ref, &row) != vt.SUCCESS { continue }
+		if vt.grid_ref_row(&ref, &row) != vt.SUCCESS do continue
 		prompt: u8
 		if vt.row_get(row, vt.ROW_DATA_SEMANTIC_PROMPT, &prompt) != vt.SUCCESS { continue }
 		if prompt == u8(vt.ROW_SEMANTIC_PROMPT) {
@@ -306,10 +306,10 @@ screen_last_output_text :: proc(s: ^Screen, allocator: Allocator = context.alloc
 			ref: vt.Grid_Ref
 			if vt.terminal_grid_ref(s.term, point_of(vt.POINT_TAG_SCREEN, { 0, start }), &ref) != vt.SUCCESS { break }
 			row: vt.Row
-			if vt.grid_ref_row(&ref, &row) != vt.SUCCESS { break }
+			if vt.grid_ref_row(&ref, &row) != vt.SUCCESS do break
 			prompt: u8
-			if vt.row_get(row, vt.ROW_DATA_SEMANTIC_PROMPT, &prompt) != vt.SUCCESS { break }
-			if prompt != u8(vt.ROW_SEMANTIC_PROMPT_CONTINUATION) { break }
+			if vt.row_get(row, vt.ROW_DATA_SEMANTIC_PROMPT, &prompt) != vt.SUCCESS do break
+			if prompt != u8(vt.ROW_SEMANTIC_PROMPT_CONTINUATION) do break
 			start += 1
 		}
 
@@ -324,7 +324,7 @@ screen_last_output_text :: proc(s: ^Screen, allocator: Allocator = context.alloc
 
 	for end > start && strings.trim_space(lines[end - 1]) == "" { end -= 1 }
 
-	if start >= end { return "" }
+	if start >= end do return ""
 	b := strings.builder_make(256, allocator)
 
 	for i in start..<end {
@@ -401,7 +401,7 @@ color_of :: proc(c: vt.Color_Rgb) -> Color { return draw.hex(u32(c.r) << 24 | u3
 @(private)
 vt_picture :: proc(data: rawptr) -> (p: Picture, ok: bool) {
 	s := (^Screen)(data)
-	if s.term == nil { return }
+	if s.term == nil do return
 	if s.held.load(.Acquire) && time.duration_milliseconds(time.monotonic_since(s.held_tick)) < HOLD_MOST_MS {
 		p.held = true
 		return p, true
@@ -411,7 +411,7 @@ vt_picture :: proc(data: rawptr) -> (p: Picture, ok: bool) {
 	r := vt.render_state_begin_update(s.state, s.term)
 	sync.mutex_unlock(&s.lock)
 	vt.render_state_end_update(s.state)
-	if r != vt.SUCCESS { return }
+	if r != vt.SUCCESS do return
 	s.colors = vt.sized(vt.Render_State_Colors)
 	if vt.render_state_get(s.state, vt.RENDER_STATE_DATA_COLORS, &s.colors) != vt.SUCCESS { return }
 	dirty  := vt.Render_State_Dirty(vt.RENDER_STATE_DIRTY_FULL)
@@ -448,13 +448,13 @@ vt_rows :: proc(data: rawptr, sink: ^Sink) {
 		defer row_index += 1
 		changed := true
 		_        = vt.render_state_row_get(s.rows_it, vt.RENDER_STATE_ROW_DATA_DIRTY, &changed)
-		if !sink_row(sink, changed) { continue }
+		if !sink_row(sink, changed) do continue
 		if vt.render_state_row_get(s.rows_it, vt.RENDER_STATE_ROW_DATA_CELLS, &s.cells) != vt.SUCCESS { continue }
-		picked        := vt.sized(vt.Render_State_Row_Selection)
-		has_picked    := vt.render_state_row_get(s.rows_it, vt.RENDER_STATE_ROW_DATA_SELECTION, &picked) == vt.SUCCESS
-		x: u16         = 0
-		link_from: u16 = 0
-		in_link       := false
+		picked     := vt.sized(vt.Render_State_Row_Selection)
+		has_picked := vt.render_state_row_get(s.rows_it, vt.RENDER_STATE_ROW_DATA_SELECTION, &picked) == vt.SUCCESS
+		x: u16
+		link_from: u16
+		in_link := false
 
 		for vt.render_state_row_cells_next(s.cells) {
 			defer x += 1
@@ -524,7 +524,7 @@ vt_scrollbar :: proc(data: rawptr) -> (bar: Scrollbar, ok: bool) {
 	sync.mutex_lock(&s.lock)
 	r := vt.terminal_get(s.term, vt.TERMINAL_DATA_SCROLLBAR, &b)
 	sync.mutex_unlock(&s.lock)
-	if r != vt.SUCCESS { return }
+	if r != vt.SUCCESS do return
 	return {int(b.total), int(b.offset), int(b.len)}, true
 }
 
@@ -541,7 +541,7 @@ vt_scroll :: proc(data: rawptr, delta: int, bottom: bool) {
 @(private)
 vt_resize :: proc(data: rawptr, cols, rows: int, cell: [2]int, changed: bool) {
 	s := (^Screen)(data)
-	if !changed && cell == s.cell { return }
+	if !changed && cell == s.cell do return
 	if s.on_resize != nil {
 		s.on_resize(s.user, cols, rows, cell)
 	} else {
@@ -623,7 +623,7 @@ screen_kitty_flags :: proc(s: ^Screen) -> u8 {
 vt_encode_key :: proc(data: rawptr, k: Key_Input, buf: []u8) -> int {
 	s := (^Screen)(data)
 	key, unshifted := key_of(k.key)
-	if key == 0 && k.text == "" { return 0 }
+	if key == 0 && k.text == "" do return 0
 	sync.mutex_lock(&s.lock)
 	vt.key_encoder_set_from_terminal(s.key_enc, s.term)
 	sync.mutex_unlock(&s.lock)
@@ -692,7 +692,7 @@ vt_encode_mouse :: proc(data: rawptr, m: Mouse_Input, buf: []u8) -> int {
 
 @(private)
 point_of :: proc(tag: vt.Point_Tag, cell: [2]int) -> vt.Point {
-	p := vt.Point {tag = tag}
+	p := vt.Point {.tag}
 	p.value.coordinate = {x = u16(max(cell.x, 0)), y = u32(max(cell.y, 0))}
 	return p
 }
@@ -714,7 +714,7 @@ vt_select :: proc(data: rawptr, op: Select_Op, cell: [2]int) -> bool {
 		_        = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, nil)
 		_        = vt.terminal_grid_ref_track(s.term, point_of(vt.POINT_TAG_VIEWPORT, cell), &s.anchor)
 	case .Extend:
-		if s.anchor == nil { return false }
+		if s.anchor == nil do return false
 		if vt.tracked_grid_ref_snapshot(s.anchor, &sel.start) != vt.SUCCESS { return false }
 		if vt.terminal_grid_ref(s.term, point_of(vt.POINT_TAG_VIEWPORT, cell), &sel.end) != vt.SUCCESS { return false }
 		_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, &sel)
@@ -726,7 +726,7 @@ vt_select :: proc(data: rawptr, op: Select_Op, cell: [2]int) -> bool {
 		s.anchor = nil
 		_        = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, nil)
 	case .All:
-		if vt.terminal_select_all(s.term, &sel) != vt.SUCCESS { return false }
+		if vt.terminal_select_all(s.term, &sel) != vt.SUCCESS do return false
 		_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, &sel)
 	case .Word, .Line:
 		ref: vt.Grid_Ref
@@ -741,7 +741,7 @@ vt_select :: proc(data: rawptr, op: Select_Op, cell: [2]int) -> bool {
 			o.ref = ref
 			r     = vt.terminal_select_line(s.term, &o, &sel)
 		}
-		if r != vt.SUCCESS { return false }
+		if r != vt.SUCCESS do return false
 		_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, &sel)
 	}
 	return true
@@ -777,7 +777,7 @@ vt_link_at :: proc(data: rawptr, cell: [2]int, allocator: Allocator) -> string {
 	if vt.terminal_grid_ref(s.term, point_of(vt.POINT_TAG_VIEWPORT, cell), &ref) != vt.SUCCESS { return "" }
 	need: uint
 	_ = vt.grid_ref_hyperlink_uri(&ref, nil, 0, &need)
-	if need == 0 { return "" }
+	if need == 0 do return ""
 	buf, _ := memory.make_slice(u8, int(need), allocator)
 	got: uint
 	if vt.grid_ref_hyperlink_uri(&ref, raw_data(buf), need, &got) != vt.SUCCESS { return "" }
@@ -805,7 +805,7 @@ vt_images :: proc(data: rawptr, v: ^View, places: ^collections.Array(Image_Place
 		ox, oy, w, h, srcx, srcy, srcw, srch: u32
 		get :: proc(it: vt.Render_State_Image_Iterator, key: vt.Render_State_Image_Data, out: rawptr) { _ = vt.render_state_image_get(it, key, out) }
 		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_PROTOCOL, &protocol)
-		if protocol != vt.IMAGE_PROTOCOL_KITTY { continue }
+		if protocol != vt.IMAGE_PROTOCOL_KITTY do continue
 		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_IMAGE_ID, &id)
 		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_IMAGE_GENERATION, &generation)
 		get(s.images_it, vt.RENDER_STATE_IMAGE_DATA_LAYER, &layer)
@@ -824,11 +824,11 @@ vt_images :: proc(data: rawptr, v: ^View, places: ^collections.Array(Image_Place
 		x   := f32(col) * v.metrics.cell_w + f32(ox) * sx
 		y   := f32(row) * v.metrics.cell_h + f32(oy) * sy
 		_ = collections.append(places, Image_Place {
-				key = key, layer = Image_Layer(clamp(int(layer), 0, 2)), z = z,
+				.key, layer = Image_Layer(clamp(int(layer), 0, 2)), .z,
 				dst = {{x, y}, {x + f32(w) * sx, y + f32(h) * sy}},
 				src = {{f32(srcx), f32(srcy)}, {f32(srcx + srcw), f32(srcy + srch)}},
 			})
-		if has_image(v, key) { continue }
+		if has_image(v, key) do continue
 		if p, ok := image_pixels(s, id, key, pixels.allocator); ok { _ = collections.append(pixels, p) }
 	}
 }
@@ -841,7 +841,7 @@ image_pixels :: proc(s: ^Screen, id: u32, key: u64, allocator: Allocator) -> (p:
 	g: vt.Kitty_Graphics
 	if vt.terminal_get(s.term, vt.TERMINAL_DATA_KITTY_GRAPHICS, &g) != vt.SUCCESS || g == nil { return }
 	img := vt.kitty_graphics_image(g, id)
-	if img == nil { return }
+	if img == nil do return
 	w, h: u32
 	format: vt.Kitty_Image_Format
 	data: vt.String
@@ -865,5 +865,5 @@ image_pixels :: proc(s: ^Screen, id: u32, key: u64, allocator: Allocator) -> (p:
 		memory.free(rgba, allocator)
 		return
 	}
-	return {key = key, width = int(w), height = int(h), rgba = rgba}, true
+	return {.key, width = int(w), height = int(h), .rgba}, true
 }

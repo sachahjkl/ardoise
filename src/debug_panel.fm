@@ -14,7 +14,7 @@ debug_panel_register :: proc(app: ^App) {
 @(private = "file")
 debug_panel :: proc(app: ^App) {
 	c := app.conn
-	if c == nil { return }
+	if c == nil do return
 	if debug.section("Server") {
 		debug.watch("state", c.state.load(.Acquire))
 		debug.watch("models", app.model_serial)

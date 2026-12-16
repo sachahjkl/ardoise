@@ -10,18 +10,18 @@ review_ids :: proc(r: ^Review_State, hosts: []^Host) {
 	signature: u64 = 1
 
 	for h in hosts {
-		if !review_ready(h) { continue }
+		if !review_ready(h) do continue
 		signature = (signature * 16777619 + u64(rex_id_u32(h.label))) * 16777619 + h.model.serial
 	}
 
-	if signature == r.signature { return }
+	if signature == r.signature do return
 	r.signature = signature
 	r.version  += 1
 	if r.version == 1 { r.ids = collections.array_make(u64, 0, os.heap_allocator()) }
 	collections.clear(&r.ids)
 
 	for h in hosts {
-		if !review_ready(h) { continue }
+		if !review_ready(h) do continue
 		host_id := u64(rex_id_u32(h.label)) << 32
 
 		for row in h.model.review { _ = collections.append(&r.ids, host_id | u64(row.pane.id)) }
@@ -32,8 +32,8 @@ review_item :: proc(hosts: []^Host, index: int) -> (^Host, Review_Row) {
 	at := index
 
 	for h in hosts {
-		if !review_ready(h) { continue }
-		if at < len(h.model.review) { return h, h.model.review[at] }
+		if !review_ready(h) do continue
+		if at < len(h.model.review) do return h, h.model.review[at]
 		at -= len(h.model.review)
 	}
 
@@ -71,7 +71,7 @@ review_panel :: proc(v: ^ui.View, app: ^App) {
 
 				for i in rows.first..<rows.last {
 					h, row := review_item(hosts, i)
-					if h == nil { continue }
+					if h == nil do continue
 					p     := row.pane
 					title := p.status_title
 					if title == "" { title = p.status_app }

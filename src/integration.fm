@@ -120,20 +120,20 @@ Folder_Activation :: struct {
 
 // The launch token belongs to this request, not to whichever pane happens to have focus.
 local_folder :: proc(app: ^App, dir: string, token: string = "", activate := false) {
-	if dir == "" { return }
+	if dir == "" do return
 	app.restore_pending = false
 	heap := os.heap_allocator()
 	if app.local_folders.allocator.procedure == nil {
 		app.local_folders = collections.array_make(Folder_Launch, 0, heap)
 	}
-	launch         := Folder_Launch {activate = activate}
+	launch         := Folder_Launch {.activate}
 	launch.dir, _   = strings.clone(dir, heap)
 	launch.token, _ = strings.clone(token, heap)
 	collections.append(&app.local_folders, launch)
 }
 
 open_local_folders :: proc(app: ^App) {
-	if app.opening_folder { return }
+	if app.opening_folder do return
 	h := app.hosts.local
 	if h == nil || h.conn == nil || h.model == nil || h.conn.state.load(.Acquire) != .Ready { return }
 	host_show(app, h, 0)
@@ -162,14 +162,14 @@ folder_result :: proc(app: ^App, block: u32) {
 }
 
 folder_activate :: proc(app: ^App, id: u32) {
-	if app.activation.block != id || app.host != app.hosts.local { return }
+	if app.activation.block != id || app.host != app.hosts.local do return
 	platform.raise_window_token(app.main.win, app.activation.token)
 	memory.free(app.activation.token, os.heap_allocator())
 	app.activation = {}
 }
 
 app_launch :: proc(h: ^host.Host, launch: instance.Launch) -> bool {
-	if len(launch.args) != 1 { return false }
+	if len(launch.args) != 1 do return false
 	app := (^App)(h.user)
 	if !host.host_visible(h) || platform.is_minimized(h.win) { host.host_show(h) }
 	if launch.args[0] == "--setup" { prefs_page.install_open(&app.install); return true }

@@ -35,7 +35,7 @@ history_shell_marks :: proc(t: ^testing.T) {
 	defer { l.pwd = "" }
 	data := "not a command\r\n\x1b]133;A\a$ \x1b]133;B\aecho hello\r\n\x1b]133;C\ahello\r\n\x1b]133;D;7\a"
 	termview.screen_feed(&pv.screen, transmute([]u8) data)
-	if !testing.expect(t, l.history != nil, "command observed") { return }
+	if !testing.expect(t, l.history != nil, "command observed") do return
 	testing.expect_value(t, l.history.count, 1)
 	e := l.history.entries[0]
 	testing.expect_value(t, e.text, "echo hello")
@@ -90,7 +90,7 @@ search_inactive_remote_pane :: proc(t: ^testing.T) {
 	search_build(app)
 
 	for response, i in ([]string { `{"content":"other"}`, `{"content":"a Needle here"}` }) {
-		if !testing.expect(t, c.outbox.count == i + 2, "one request per pane") { return }
+		if !testing.expect(t, c.outbox.count == i + 2, "one request per pane") do return
 		o := c.outbox.data[i + 1]
 		testing.expect_value(t, o.method, "com.superlogical.terminal.format")
 		o.done(o.user, response, "", "")
@@ -99,7 +99,7 @@ search_inactive_remote_pane :: proc(t: ^testing.T) {
 
 	for st in collections.to_slice(&app.palette.states) {
 		if st.snap == nil || st.snap.source != &app.palette_state.sources.search.output { continue }
-		if !testing.expect(t, len(st.snap.items) == 1, "only matching panes") { return }
+		if !testing.expect(t, len(st.snap.items) == 1, "only matching panes") do return
 		testing.expect_value(t, st.snap.items[0].id, "studio\x00session:b\x00block:b")
 		testing.expect_value(t, st.snap.items[0].title, "a Needle here")
 		return

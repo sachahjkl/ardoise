@@ -29,27 +29,27 @@ Outcome :: enum u8 {
 event :: proc(v: ^View, e: platform.Event) -> Outcome {
 	#partial switch e.kind {
 	case .Key_Press:
-		if v.mark.active { return mark_key(v, e) }
+		if v.mark.active do return mark_key(v, e)
 		return key_event(v, e)
 	case .Key_Release:
 		v.hover_ctrl = .Ctrl in e.mods && e.key != .Ctrl
-		if v.mark.active { return .Taken }
-		if !typed(v) { return .Ignored }
+		if v.mark.active do return .Taken
+		if !typed(v) do return .Ignored
 		// (the kitty keyboard protocol reports a key let go, when the program asked: its encoder says nothing else)
 		if v.source.encode_key != nil && !modifier_key(e.key) {
 			if s := encode_key(v, { key = e.key, mods = e.mods, release = true }); s != "" { write(v, s) }
 		}
 		return .Taken
 	case .Text:
-		if v.mark.active { return .Taken }
-		if !typed(v) { return .Ignored }
+		if v.mark.active do return .Taken
+		if !typed(v) do return .Ignored
 		if e.text >= ' ' && e.text != 127 {
 			b, n := utf8.encode_rune(e.text)
 			text := string(b[:n])
 			// (the character goes through the source's encoder with the key that typed it: under the kitty protocol a
 			// program may ask every key as an escape code, text included)
 			if v.source.encode_key != nil && v.last_key != .None {
-				if s := encode_key(v, { key = v.last_key, mods = v.last_mods, text = text }, any_key = true); s != "" { send_typed(v, s) }
+				if s := encode_key(v, { key = v.last_key, mods = v.last_mods, .text }, any_key = true); s != "" { send_typed(v, s) }
 			} else {
 				send_typed(v, text)
 			}
@@ -57,7 +57,7 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 		return .Taken
 	case .Scroll:
 		// (Ctrl+wheel zooms: the interface's, which routes it to the grid's zone under the pointer)
-		if .Ctrl in e.mods { return .Ignored }
+		if .Ctrl in e.mods do return .Ignored
 		if tracks_mouse(v) {
 			button := e.delta.y > 0 ?Mouse_Button.Wheel_Down: Mouse_Button.Wheel_Up
 			mouse_send(v, .Press, button, e.pos, e.mods, false)
@@ -88,7 +88,7 @@ event :: proc(v: ^View, e: platform.Event) -> Outcome {
 				v.link_uri  = plain_link_at(v, c, context.temp_allocator)
 				v.link_path = !strings.contains(v.link_uri, "://")
 			}
-			if v.link_uri != "" { return .Open_Link }
+			if v.link_uri != "" do return .Open_Link
 		case e.button == .Left && v.press == .None:
 			if v.mark.active { mark_exit(v, true) }
 			cell      := cell_at(v, e.pos)
@@ -138,7 +138,7 @@ key_event :: proc(v: ^View, e: platform.Event) -> Outcome {
 	v.last_key, v.last_mods = e.key, e.mods
 	v.hover_ctrl = .Ctrl in e.mods || e.key == .Ctrl
 	// (the zoom keys are never the shell's: the interface routes them to the grid's zone, which has the keyboard)
-	if ui.zoom_key_action(e.key, e.mods) != .None { return .Ignored }
+	if ui.zoom_key_action(e.key, e.mods) != .None do return .Ignored
 	switch {
 	// (Ctrl+C alone is the program's: an interrupt. Ctrl+Insert: the terminals' other copy.)
 	case (e.key == .C && (e.mods == {.Ctrl, .Shift} || (v.read_only && e.mods == {.Ctrl}))) || (e.key == .Insert && e.mods == {.Ctrl}):
@@ -173,7 +173,7 @@ send_typed :: proc(v: ^View, s: string) {
 
 // Bytes for the program behind the screen (nothing when it reads only).
 write :: proc(v: ^View, s: string) {
-	if len(s) == 0 || v.source.write == nil { return }
+	if len(s) == 0 || v.source.write == nil do return
 	v.source.write(v.source.data, s)
 }
 
@@ -196,8 +196,8 @@ encode_key :: proc(v: ^View, k: Key_Input, any_key: bool = false) -> string {
 	if v.source.encode_key != nil {
 		n = v.source.encode_key(v.source.data, k, buf)
 	} else {
-		if k.release { return "" }
-		if k.text != "" { return k.text }
+		if k.release do return ""
+		if k.text != "" do return k.text
 		n = len(xterm_key(k, .App_Cursor in modes(v), buf))
 	}
 	return string(buf[:clamp(n, 0, len(buf))])
@@ -212,7 +212,7 @@ xterm_key :: proc(k: Key_Input, app_cursor: bool, buf: []u8) -> string {
 	if .Ctrl in k.mods { m += 4 }
 	alt := .Alt in k.mods ?"\x1b": ""
 	letter :: proc(final: u8, m: int, app_cursor: bool, buf: []u8) -> string {
-		ch := [1]u8 {final}
+		ch := [final]
 		if m > 1 { s, _ := fmt.to_buffer(buf, "\x1b[1;{}{}", m, string(ch[:])); return s }
 		s, _ := fmt.to_buffer(buf, "{}{}", app_cursor ?"\x1bO": "\x1b[", string(ch[:]))
 		return s
@@ -241,7 +241,7 @@ xterm_key :: proc(k: Key_Input, app_cursor: bool, buf: []u8) -> string {
 		if m > 1 { s, _ := fmt.to_buffer(buf, "\x1b[1;{}{}", m, string(ch[:])); return s }
 		s, _ := fmt.to_buffer(buf, "\x1bO{}", string(ch[:])); return s
 	case .F5..=.F12:
-		NUMBERS := [8]int {15, 17, 18, 19, 20, 21, 23, 24}
+		NUMBERS := [15, 17, 18, 19, 20, 21, 23, 24]
 		return tilde(NUMBERS[int(k.key) - int(platform.Key.F5)], m, buf)
 	case .Insert: return tilde(2, m, buf)
 	case .Delete: return tilde(3, m, buf)
@@ -254,10 +254,10 @@ xterm_key :: proc(k: Key_Input, app_cursor: bool, buf: []u8) -> string {
 			s, _ := fmt.to_buffer(buf, "{}{}", alt, string(ch[:])); return s
 		}
 		if .Shift in k.mods { c -= 'a' - 'A' }
-		ch := [1]u8 {c}
+		ch := [c]
 		s, _ := fmt.to_buffer(buf, "{}{}", alt, string(ch[:])); return s
 	case .N0..=.N9:
-		if .Ctrl in k.mods { return "" }
+		if .Ctrl in k.mods do return ""
 		ch := [1]u8 {u8('0' + int(k.key) - int(platform.Key.N0))}
 		s, _ := fmt.to_buffer(buf, "{}{}", alt, string(ch[:])); return s
 	case .Space:
@@ -281,19 +281,19 @@ paste_text :: proc(v: ^View, s: string, allocator: Allocator = context.temp_allo
 
 // Check the mode once. A change between checking and encoding must not turn a paste into returns.
 paste_direct :: proc(v: ^View, s: string) -> bool {
-	if !typed(v) || s == "" { return true }
+	if !typed(v) || s == "" do return true
 	if !strings.contains_rune(s, '\r') && !strings.contains_rune(s, '\n') {
 		paste(v, s)
 		return true
 	}
-	if .Bracketed_Paste not_in modes(v) { return false }
+	if .Bracketed_Paste not_in modes(v) do return false
 	send_typed(v, fmt.temp("\x1b[200~{}\x1b[201~", s))
 	return true
 }
 
 // The clipboard's text, typed in (Outcome.Paste).
 paste :: proc(v: ^View, s: string) {
-	if !typed(v) || s == "" { return }
+	if !typed(v) || s == "" do return
 	send_typed(v, paste_text(v, s))
 }
 
@@ -328,7 +328,7 @@ scroll_pixels :: proc(v: ^View, px: f32) {
 }
 
 scrollbar :: proc(v: ^View) -> (bar: Scrollbar, ok: bool) {
-	if v.source.scrollbar == nil { return }
+	if v.source.scrollbar == nil do return
 	return v.source.scrollbar(v.source.data)
 }
 
@@ -347,7 +347,7 @@ has_selection :: proc(v: ^View) -> bool {
 
 // The text selected, wherever it is now (out of the rows shown too). "": none.
 selection_text :: proc(v: ^View, allocator: Allocator = context.temp_allocator) -> string {
-	if v.source.selection_text == nil || !has_selection(v) { return "" }
+	if v.source.selection_text == nil || !has_selection(v) do return ""
 	return v.source.selection_text(v.source.data, allocator)
 }
 
@@ -370,8 +370,8 @@ select_begin :: proc(v: ^View, cell: [2]int) {
 
 // The drag is over `cell`: from where it began to there, once it has left the cell it began on.
 select_to :: proc(v: ^View, cell: [2]int) {
-	if v.source.select == nil { return }
-	if cell == v.press_cell && !has_selection(v) { return }
+	if v.source.select == nil do return
+	if cell == v.press_cell && !has_selection(v) do return
 	_ = v.source.select(v.source.data, .Extend, cell_clamp(v, cell))
 }
 
@@ -398,12 +398,12 @@ cell_at :: proc(v: ^View, p: [2]f32) -> [2]int {
 
 // The hyperlink under `p` (0: none).
 link_under :: proc(v: ^View, p: [2]f32) -> u32 {
-	if !contains(v, p) { return 0 }
+	if !contains(v, p) do return 0
 	c := cell_at(v, p)
 	r := row_shown(v, c.y)
-	if r == nil { return 0 }
+	if r == nil do return 0
 
-	for l in collections.to_slice(&r.links) { if c.x >= int(l.from) && c.x < int(l.to) { return l.id } }
+	for l in collections.to_slice(&r.links) { if c.x >= int(l.from) && c.x < int(l.to) do return l.id }
 
 	return 0
 }
@@ -411,11 +411,11 @@ link_under :: proc(v: ^View, p: [2]f32) -> u32 {
 // The grid got or lost the keyboard: told to a program that asked (mode 1004), once per change.
 focus_tell :: proc(v: ^View) {
 	now := v.focused ?2: 1
-	if now == v.focus_told { return }
+	if now == v.focus_told do return
 	first       := v.focus_told == 0
 	v.focus_told = now
-	if first && !v.focused { return }
-	if v.source.encode_focus == nil || .Focus_Events not_in modes(v) { return }
+	if first && !v.focused do return
+	if v.source.encode_focus == nil || .Focus_Events not_in modes(v) do return
 	buf: [16]u8
 	n := v.source.encode_focus(v.source.data, v.focused, buf[:])
 	if n > 0 { write(v, string(buf[:n])) }
@@ -446,12 +446,12 @@ mouse_button_of :: proc(b: platform.Mouse_Button) -> Mouse_Button {
 
 @(private)
 mouse_send :: proc(v: ^View, action: Mouse_Action, button: Mouse_Button, at: [2]f32, mods: platform.Modifiers, held: bool) {
-	if v.source.encode_mouse == nil { return }
+	if v.source.encode_mouse == nil do return
 	r := v.rect
 	// (a position outside the grid is not one an encoder can say: the nearest in it)
 	pos := [2]f32 {clamp(at.x, r.min.x, r.max.x - 1), clamp(at.y, r.min.y, r.max.y - 1)}
 	m := Mouse_Input {
-		action = action, button = button, mods = mods, held = held,
+		.action, .button, .mods, .held,
 		pos = pos - r.min, size = r.max - r.min, cell = {v.metrics.cell_w, v.metrics.cell_h},
 		pad_lo = v.origin - r.min, pad_hi = r.max - v.origin - {f32(v.cols) * v.metrics.cell_w, f32(v.rows) * v.metrics.cell_h},
 	}
@@ -462,9 +462,9 @@ mouse_send :: proc(v: ^View, action: Mouse_Action, button: Mouse_Button, at: [2]
 
 // Whether `p` is on the grid's scroll bar (where the toolkit takes a press on it): that press is the interface's.
 on_bar :: proc(v: ^View, p: [2]f32) -> bool {
-	if v.box == 0 { return false }
+	if v.box == 0 do return false
 	b := ui.box_from_key(v.box)
-	if b == nil { return false }
+	if b == nil do return false
 	_, on := ui.scrollbar_under(b, p)
 	return on
 }
@@ -486,7 +486,7 @@ zoom_set :: proc(v: ^View, zoom: f32) {
 @(private)
 zoom_follow :: proc(v: ^View) {
 	z := ui.zoom_zone_value(&v.zone)
-	if z == v.zoom { return }
+	if z == v.zoom do return
 	v.zoom    = z
 	v.zoom_ms = ui.now_ms()
 }

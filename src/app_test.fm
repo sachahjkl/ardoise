@@ -67,7 +67,7 @@ test_rex_start :: proc(t: ^testing.T, tcp_port: int = 0, name: string = "ardoise
 		_ = collections.append(&command, "--allow-anonymous")
 	}
 	p, err := process.start({command = collections.to_slice(&command), env = collections.to_slice(&env)})
-	if err != .None { return tr }
+	if err != .None do return tr
 	tr.child = p
 	tr.has   = true
 	began   := time.monotonic_now()
@@ -90,7 +90,7 @@ test_rex_start :: proc(t: ^testing.T, tcp_port: int = 0, name: string = "ardoise
 }
 
 test_rex_stop :: proc(tr: ^Test_Rex) {
-	if tr == nil { return }
+	if tr == nil do return
 	if tr.has {
 		if c, why := rex.control_connect(tr.sock, "stop", "0.2.0", {}, autostart = false); why == "" {
 			_, _, _ = rex.control_call_wait(c, "server.stop", "{}", timeout = 2 * time.Second, allocator = context.temp_allocator)
@@ -124,7 +124,7 @@ start_live :: proc(t: ^testing.T, size: [2]int = { 1000, 640 }, prefs: []string 
 		return nil, nil, false
 	}
 	conn := conn_start([]string {tr.sock}, folder_requested = folder != "")
-	app   = app_open({conn = conn, headless = true, headless_gpu = HEADLESS_GPU_TEST, size = size, pref_args = test_prefs(prefs)})
+	app   = app_open({.conn, headless = true, headless_gpu = HEADLESS_GPU_TEST, .size, pref_args = test_prefs(prefs)})
 	if !testing.expect(t, app != nil, "ardoise opens", loc = loc) {
 		conn_stop(conn)
 		test_rex_stop(tr)
@@ -148,7 +148,7 @@ start_live :: proc(t: ^testing.T, size: [2]int = { 1000, 640 }, prefs: []string 
 // Opens a headless Ardoise window with no server connection (for pure UI tests: palette, About modal, themes).
 start_ui :: proc(t: ^testing.T, size: [2]int = { 1000, 640 }, prefs: []string = nil, loc := #caller_location) -> (s: ^session.Session, app: ^App) {
 	heap := os.heap_allocator()
-	app   = app_open({conn = nil, headless = true, headless_gpu = HEADLESS_GPU_TEST, size = size, pref_args = test_prefs(prefs)})
+	app   = app_open({conn = nil, headless = true, headless_gpu = HEADLESS_GPU_TEST, .size, pref_args = test_prefs(prefs)})
 	if !testing.expect(t, app != nil, "ardoise opens", loc = loc) { session.stop_test(t, "no application", loc) }
 	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app)
 	s = session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = heap,
@@ -162,13 +162,13 @@ start :: proc(t: ^testing.T, size: [2]int = { 1000, 640 }, prefs: []string = nil
 	return start_ui(t, size, prefs, loc)
 }
 
-pane_says :: proc(s: ^session.Session, app: ^App, what: string) -> bool {
+pane_says :: proc(_: ^session.Session, app: ^App, what: string) -> bool {
 	pv := focused_pane(app)
-	if pv == nil || !pv.loaded.load(.Acquire) { return false }
+	if pv == nil || !pv.loaded.load(.Acquire) do return false
 	return strings.contains(termview.screen_text(&pv.screen, context.temp_allocator), what)
 }
 
-shell_ready :: proc(s: ^session.Session, app: ^App) -> bool {
+shell_ready :: proc(_: ^session.Session, app: ^App) -> bool {
 	pv := focused_pane(app)
 	return pv != nil && pv.loaded.load(.Acquire)
 }
@@ -199,7 +199,7 @@ about_opens_shared_about_modal :: proc(t: ^testing.T) {
 @(test)
 a_window_shows_a_rex_shell_and_its_echo :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	session.type_text(s, "echo hel''lo")
 	session.key(s, .Return)
@@ -217,7 +217,7 @@ a_window_shows_a_rex_shell_and_its_echo :: proc(t: ^testing.T) {
 @(test)
 the_debug_key_opens_the_debug_window_over_a_shell :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	session.key(s, .D, {.Ctrl, .Alt, .Shift})
 	session.frames(s, 3)
@@ -227,7 +227,7 @@ the_debug_key_opens_the_debug_window_over_a_shell :: proc(t: ^testing.T) {
 @(test)
 a_split_makes_a_second_pane_that_takes_the_keyboard :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	first := app.focus
 	session.key(s, .D, {.Ctrl, .Shift})
@@ -245,7 +245,7 @@ a_split_makes_a_second_pane_that_takes_the_keyboard :: proc(t: ^testing.T) {
 @(test)
 a_program_title_names_its_tab :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	session.type_text(s, "printf '\\033]0;ardoise-title\\007'; sleep 20")
 	session.key(s, .Return)
@@ -259,13 +259,13 @@ a_program_title_names_its_tab :: proc(t: ^testing.T) {
 @(test)
 the_foreground_program_is_the_panes :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	session.type_text(s, "sleep 20")
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			t := shown_tab(app)
-			if t == nil { return false }
+			if t == nil do return false
 			p := tab_pane(t, app.focus)
 			return p != nil && p.program == "sleep"
 		}, "sleep as the pane's program")
@@ -275,7 +275,7 @@ the_foreground_program_is_the_panes :: proc(t: ^testing.T) {
 first_launch_in_a_folder_has_one_local_shell :: proc(t: ^testing.T) {
 	dir        := testkit.temp_folder(t, "cold folder")
 	s, app, ok := start_live(t, folder = dir)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "the first local shell")
 	session.type_text(s, "pwd")
 	session.key(s, .Return)
@@ -287,7 +287,7 @@ first_launch_in_a_folder_has_one_local_shell :: proc(t: ^testing.T) {
 @(test)
 tabs_open_and_switch :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	session.key(s, .T, {.Ctrl, .Shift})
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
@@ -303,7 +303,7 @@ tabs_open_and_switch :: proc(t: ^testing.T) {
 @(test)
 the_interface_never_waits :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	before := base.blocking_count_here()
 	session.type_text(s, "echo x''y")
@@ -320,7 +320,7 @@ the_interface_never_waits :: proc(t: ^testing.T) {
 @(test)
 a_host_of_the_list_shows_its_sessions :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	port := 20000 + (os.pid() + 7) % 20000
 	far  := test_rex_start(t, port, "ardoise-rex-far")
 	defer test_rex_stop(far)
@@ -335,7 +335,7 @@ a_host_of_the_list_shows_its_sessions :: proc(t: ^testing.T) {
 	add_ok, add_err := host_add(app, fmt.temp("127.0.0.1:{}", port), "far")
 	testing.expectf(t, add_ok, "the host is asked: {}", add_err)
 	Far :: proc(app: ^App) -> ^Host {
-		for h in hosts_shown(app.hosts) { if h.label == "far" { return h } }
+		for h in hosts_shown(app.hosts) { if h.label == "far" do return h }
 
 		return nil
 	}
@@ -385,7 +385,7 @@ ctrl_shift_k_opens_the_sessions :: proc(t: ^testing.T) {
 the_shells_face_keeps_the_grid :: proc(t: ^testing.T) {
 	s, app := start_ui(t)
 	session.frames(s, 2)
-	if !testing.expect(t, app.term_font != 0, "the shells' face") { return }
+	if !testing.expect(t, app.term_font != 0, "the shells' face") do return
 
 	for face in ([]font.Font_Id { app.term_font, app.term_bold, app.term_italic, app.term_bold_italic }) {
 		cell := font.text_width(&app.shared.fonts, face, 14, "M")
@@ -402,7 +402,7 @@ the_shells_face_keeps_the_grid :: proc(t: ^testing.T) {
 @(test)
 tabs_have_a_menu_and_close_on_a_middle_click :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	two :: proc(s: ^session.Session, app: ^App) -> bool { ss_ := shown_session(app); return ss_ != nil && len(ss_.tabs) == 2 }
 
@@ -430,11 +430,11 @@ tabs_have_a_menu_and_close_on_a_middle_click :: proc(t: ^testing.T) {
 @(test)
 another_client_opens_a_url_here :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return app.conn.ctrl != nil && app.conn.ctrl.client_id != "" }, "this window's client id")
 	other, why := rex.control_connect(conn_endpoint(app.conn), "rex", "0", {}, autostart = false)
-	if !testing.expect(t, why == "", why) { return }
+	if !testing.expect(t, why == "", why) do return
 	defer rex.control_destroy(other)
 	Answer :: struct { done: Atomic(bool), code: string }
 	heap      := os.heap_allocator()
@@ -463,19 +463,19 @@ another_client_opens_a_url_here :: proc(t: ^testing.T) {
 a_session_asked_offline_is_made_once :: proc(t: ^testing.T) {
 	tr := test_rex_start(t)
 	defer test_rex_stop(tr)
-	if !tr.has { return }
+	if !tr.has do return
 	c := conn_start([]string {tr.sock}, "far", local = false)
 	defer conn_stop(c)
 	conn_call_safe(c, "session.create", `{"label":"asked-offline","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`)
 	probe, why := rex.control_connect(tr.sock, "probe", "0", {}, autostart = false)
-	if !testing.expect(t, why == "", why) { return }
+	if !testing.expect(t, why == "", why) do return
 	defer rex.control_destroy(probe)
 	count := 0
 
 	for tries := 0; tries < 400; tries += 1 {
 		res, _, _ := rex.control_call_wait(probe, "session.list", "{}", allocator = context.temp_allocator)
 		count      = strings.count(res, "asked-offline")
-		if count > 0 { break }
+		if count > 0 do break
 		thread.sleep(10 * time.Millisecond)
 	}
 
@@ -498,7 +498,7 @@ tab_pointer :: proc(s: ^session.Session, id: u32) -> [2]f32 {
 @(test)
 tab_and_session_switching_renders_non_black_content :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	session.type_text(s, "echo TAB_A_''VISIBLE_MARKER_XYZ")
 	session.key(s, .Return)
@@ -569,7 +569,7 @@ tab_and_session_switching_renders_non_black_content :: proc(t: ^testing.T) {
 @(test)
 terminal_resize_updates_grid_sends_to_rex_and_renders :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t, size = {1000, 640})
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	session.type_text(s, "echo RESIZE_VISIBLE_OK")
 	session.key(s, .Return)
@@ -718,7 +718,7 @@ no_local_server_shows_empty_state_and_adds_persisted_computer :: proc(t: ^testin
 
 	// Reopen a second Ardoise instance with the same hosts_path: house-desktop is restored in the sidebar
 	app2 := app_open({conn = nil, headless = true, size = {1000, 640}, pref_args = test_prefs(nil), hosts_path = hfile})
-	if !testing.expect(t, app2 != nil, "second ardoise opens") { return }
+	if !testing.expect(t, app2 != nil, "second ardoise opens") do return
 	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app2)
 	s2 := session.attach(t, {win = app2.main.win, state = &app2.main.state, renderer = &app2.shared.r, user = app2, allocator = heap,
 			frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) } })
@@ -736,7 +736,7 @@ no_local_server_shows_empty_state_and_adds_persisted_computer :: proc(t: ^testin
 @(test)
 split_panes_keep_independent_zooms :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			return shell_ready(s, app) && app.focus_built == app.focus
 		}, "first pane has focus")
@@ -765,13 +765,13 @@ split_panes_keep_independent_zooms :: proc(t: ^testing.T) {
 pane_zoom_survives_reopen_and_reset :: proc(t: ^testing.T) {
 	tr := test_rex_start(t, name = "ardoise-zoom")
 	defer test_rex_stop(tr)
-	if !tr.has { return }
+	if !tr.has do return
 	path := fmt.to_string("{}/zooms.txt", testkit.temp_folder(t, "ardoise-zoom-state"), allocator = os.heap_allocator())
 	defer memory.free(path, os.heap_allocator())
 
 	for expected, i in ([3]f32 { 1, 1.5, 1 }) {
 		conn := conn_start([]string {tr.sock})
-		app  := app_open({conn = conn, headless = true, size = {900, 600}, pref_args = test_prefs(nil), zoom_path = path})
+		app  := app_open({.conn, headless = true, size = {900, 600}, pref_args = test_prefs(nil), zoom_path = path})
 		if !testing.expect(t, app != nil, "window opens") { conn_stop(conn); return }
 		defer app_close(app)
 		began := time.monotonic_now()
@@ -794,7 +794,7 @@ pane_zoom_survives_reopen_and_reset :: proc(t: ^testing.T) {
 last_focused_session_restores_across_restarts :: proc(t: ^testing.T) {
 	tr := test_rex_start(t, name = "ardoise-restore")
 	testing.cleanup(t, proc(p: rawptr) { test_rex_stop((^Test_Rex)(p)) }, tr)
-	if !tr.has { return }
+	if !tr.has do return
 	heap  := os.heap_allocator()
 	dir   := testkit.temp_folder(t, "ardoise-last-session")
 	lfile := fmt.temp("{}/last_session.json", dir)
@@ -879,7 +879,7 @@ brand_icons_and_status_badges_resolve_cleanly :: proc(t: ^testing.T) {
 	panes := [2]Pane_M {{id = 1, program = "claude", status = "working", progress = -1}, {id = 2, program = "pi", status = "blocked", progress = -1}}
 	tab   := Tab_M {id = 1, active = 1, panes = panes[:]}
 	testing.expect_value(t, tab_status(&tab), Tab_Status.Blocked)
-	tabs := [1]Tab_M {tab}
+	tabs := [tab]
 	sess := Session_M {id = 1, name = "work", tabs = tabs[:]}
 	testing.expect_value(t, session_status(&sess), Tab_Status.Blocked)
 }

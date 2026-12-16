@@ -14,7 +14,7 @@ termview :: #import "termview"
 @(test)
 first_tab_follows_the_terminal_edge :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 
 	for width in ([2]f32 { 13, 19.5 }) {
@@ -53,7 +53,7 @@ first_tab_follows_the_terminal_edge :: proc(t: ^testing.T) {
 @(test)
 cancel_then_detach_only_tab_and_close_window :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	id, pane := shown_tab(app).id, focused_pane(app)
 	source   := session.get(s, "tabs_0")
@@ -81,10 +81,10 @@ cancel_then_detach_only_tab_and_close_window :: proc(t: ^testing.T) {
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil && app.tab_windows.data[0].win.active
 		}, "last tab detached")
-	if !testing.expect_value(t, app.tab_windows.count, 1) { return }
+	if !testing.expect_value(t, app.tab_windows.count, 1) do return
 	testing.expect(t, shown_tab(app) == nil && focused_pane(app) == nil)
 	other := session.view_window(s, &app.views, TAB_VIEW, tab_instance(app.tab_windows.data[0].address))
-	if !testing.expect(t, other != nil) { return }
+	if !testing.expect(t, other != nil) do return
 	session.system_close(other)
 	session.wait_until(s, pane, proc(s: ^session.Session, pane: ^Pane_View) -> bool {
 			app := (^App)(s.user)
@@ -95,7 +95,7 @@ cancel_then_detach_only_tab_and_close_window :: proc(t: ^testing.T) {
 @(test)
 drag_terminal_to_window_and_back :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	first := shown_tab(app).id
 	session.key(s, .T, {.Ctrl, .Alt})
@@ -114,9 +114,9 @@ drag_terminal_to_window_and_back :: proc(t: ^testing.T) {
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil && app.tab_windows.data[0].win.active
 		}, "native window shown")
-	if !testing.expect_value(t, app.tab_windows.count, 1) { return }
+	if !testing.expect_value(t, app.tab_windows.count, 1) do return
 	other := session.view_window(s, &app.views, TAB_VIEW, tab_instance(app.tab_windows.data[0].address))
-	if !testing.expect(t, other != nil && other.win != s.win) { return }
+	if !testing.expect(t, other != nil && other.win != s.win) do return
 	testing.expect_value(t, shown_tab(app).id, first)
 	original := app.session
 	session_new(app, "another")
@@ -124,7 +124,7 @@ drag_terminal_to_window_and_back :: proc(t: ^testing.T) {
 			app := (^App)(s.user)
 			return app.session != id && shell_ready(s, app)
 		}, "main window changes session")
-	if !testing.expect(t, pane_view_of(app, pane.id) == pane) { return }
+	if !testing.expect(t, pane_view_of(app, pane.id) == pane) do return
 	session.type_text(other, "echo $MARKER-outside")
 	session.key(other, .Return)
 	session.wait_until(s, pane, proc(_: ^session.Session, pv: ^Pane_View) -> bool {
@@ -193,7 +193,7 @@ drag_terminal_to_window_and_back :: proc(t: ^testing.T) {
 @(test)
 return_detached_tab_at_end_of_narrow_strip :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	label := "dusty-narrows"
 	conn_call(app.conn, "session.set_label", fmt.temp(
@@ -212,9 +212,9 @@ return_detached_tab_at_end_of_narrow_strip :: proc(t: ^testing.T) {
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil && app.tab_windows.data[0].win.active
 		}, "first tab detached")
-	if !testing.expect_value(t, app.tab_windows.count, 1) { return }
+	if !testing.expect_value(t, app.tab_windows.count, 1) do return
 	other := session.view_window(s, &app.views, TAB_VIEW, tab_instance(app.tab_windows.data[0].address))
-	if !testing.expect(t, other != nil) { return }
+	if !testing.expect(t, other != nil) do return
 	session.resize(s, {512, 460})
 	session.set_dpi(s, 1.875)
 	session.set_dpi(other, 1.875)
@@ -265,16 +265,16 @@ return_detached_tab_at_end_of_narrow_strip :: proc(t: ^testing.T) {
 @(test)
 return_detached_tab_to_empty_strip :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	id := shown_tab(app).id
 	session.drag(s, tab_pointer(s, id), {1100, 340})
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil && app.tab_windows.data[0].win.active
 		}, "last tab detached")
-	if !testing.expect_value(t, app.tab_windows.count, 1) { return }
+	if !testing.expect_value(t, app.tab_windows.count, 1) do return
 	other := session.view_window(s, &app.views, TAB_VIEW, tab_instance(app.tab_windows.data[0].address))
-	if !testing.expect(t, other != nil) { return }
+	if !testing.expect(t, other != nil) do return
 	testing.expect(t, shown_tab(app) == nil && session.find(s, "tabs_0") == nil)
 	room    := session.get(s, "title_room").rect
 	caption := session.get(s, "titlebar").rect
@@ -295,7 +295,7 @@ return_detached_tab_to_empty_strip :: proc(t: ^testing.T) {
 @(test)
 reorder_sessions_on_server :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	session_new(app, "another")
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
@@ -311,7 +311,7 @@ reorder_sessions_on_server :: proc(t: ^testing.T) {
 @(test)
 duplicate_split_in_reported_folder :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	session.type_text(s, "cd /; printf '\\033]7;file:///\\007'")
 	session.key(s, .Return)
@@ -344,7 +344,7 @@ duplicate_split_in_reported_folder :: proc(t: ^testing.T) {
 @(test)
 drag_tabs_and_undo_close :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	first := shown_tab(app).id
 	session.key(s, .T, {.Ctrl, .Alt})
@@ -386,7 +386,7 @@ drag_tabs_and_undo_close :: proc(t: ^testing.T) {
 @(test)
 transfer_keeps_the_shell_and_routes_new_input :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	target := app.session
 	session_new(app, "source")
@@ -404,7 +404,7 @@ transfer_keeps_the_shell_and_routes_new_input :: proc(t: ^testing.T) {
 	start := tab_pointer(s, tab)
 	session.press(s, start)
 	session.move(s, start + {0, 24})
-	if !testing.expect_value(t, app.tab_drag.tab, tab) { return }
+	if !testing.expect_value(t, app.tab_drag.tab, tab) do return
 	dest := session.wait_box(s, fmt.temp("sess_{:x}_{}", uintptr(app.host), target))
 	session.move(s, session.center(dest))
 	session.release(s, session.center(dest))
@@ -428,7 +428,7 @@ transfer_keeps_the_shell_and_routes_new_input :: proc(t: ^testing.T) {
 @(test)
 resize_reset_and_move_running_pane :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	first := app.focus
 	session.key(s, .D, {.Ctrl, .Shift})
@@ -467,7 +467,7 @@ resize_reset_and_move_running_pane :: proc(t: ^testing.T) {
 @(test)
 preview_search_and_notification_reach_an_inactive_tab :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	tab, first := shown_tab(app).id, app.focus
 	session.type_text(s, "echo UNIQUE''MARKER")

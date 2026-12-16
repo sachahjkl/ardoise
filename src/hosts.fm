@@ -130,7 +130,7 @@ hosts_set_wake :: proc(hs: ^Hosts, wake: proc(user: rawptr), user: rawptr) {
 	list := collections.to_slice(&hs.list)
 
 	for h in list {
-		if h.conn == nil { continue }
+		if h.conn == nil do continue
 		sync.mutex_lock(&h.conn.lock)
 		h.conn.wake, h.conn.wake_user = wake, user
 		sync.mutex_unlock(&h.conn.lock)
@@ -156,7 +156,7 @@ hosts_ssh_mode_locked :: proc(hs: ^Hosts, label: string) -> Ssh_Mode {
 hosts_set_mode_locked :: proc(hs: ^Hosts, label: string, mode: Ssh_Mode) {
 	heap := os.heap_allocator()
 	key  := hosts_mode_key(label)
-	if key == "" { return }
+	if key == "" do return
 	if mode == .Default {
 		if old_k, _, existed := collections.remove_kv(&hs.ssh_modes, key); existed {
 			memory.free(old_k, heap)
@@ -173,7 +173,7 @@ hosts_set_mode_locked :: proc(hs: ^Hosts, label: string, mode: Ssh_Mode) {
 
 // Updates the global SSH transport preference and reconnects any remote host whose effective transport changed.
 hosts_set_ssh_transport :: proc(hs: ^Hosts, transport: rex.Ssh_Transport) {
-	if hs == nil { return }
+	if hs == nil do return
 	sync.mutex_lock(&hs.lock)
 	hs.ssh_transport = transport
 
@@ -186,7 +186,7 @@ hosts_set_ssh_transport :: proc(hs: ^Hosts, transport: rex.Ssh_Transport) {
 
 // Sets a per-host SSH transport override, persists it to `hosts.json`, and reconnects the host if needed.
 host_set_ssh_mode :: proc(app: ^App, h: ^Host, mode: Ssh_Mode) {
-	if app == nil || app.hosts == nil || h == nil || h == app.hosts.local { return }
+	if app == nil || app.hosts == nil || h == nil || h == app.hosts.local do return
 	hs := app.hosts
 	sync.mutex_lock(&hs.lock)
 	hosts_set_mode_locked(hs, h.label, mode)
@@ -200,24 +200,24 @@ host_set_ssh_mode :: proc(app: ^App, h: ^Host, mode: Ssh_Mode) {
 
 // Loads saved remote computers and per-host SSH overrides from `hs.saved_path` (called once at startup before the window is shown).
 hosts_load_saved :: proc(hs: ^Hosts) {
-	if hs == nil || hs.saved_path == "" { return }
+	if hs == nil || hs.saved_path == "" do return
 	data, err := os.read_entire_file(hs.saved_path, context.temp_allocator)
-	if err != .None || len(data) == 0 { return }
+	if err != .None || len(data) == 0 do return
 	v, jerr := json.parse(data, allocator = context.temp_allocator)
-	if jerr.kind != .None { return }
+	if jerr.kind != .None do return
 	heap := os.heap_allocator()
 	sync.mutex_lock(&hs.lock)
 	defer sync.mutex_unlock(&hs.lock)
 
 	for entry in hs.ssh_modes.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		memory.free(entry.key, heap)
 	}
 
 	collections.clear(&hs.ssh_modes)
 	if modes_obj, mok := json_field(v, "ssh_modes").(json.Object); mok && modes_obj.members != nil {
 		for entry in modes_obj.members.entries {
-			if entry.state != .Occupied { continue }
+			if entry.state != .Occupied do continue
 			if s, is := entry.value.(json.String); is {
 				hosts_set_mode_locked(hs, entry.key, ssh_mode_parse(s))
 			}
@@ -230,7 +230,7 @@ hosts_load_saved :: proc(hs: ^Hosts) {
 	if arr, ok := json.as_array(json_field(v, "hosts")); ok {
 		for hv in arr {
 			label := strings.trim_space(json_text(hv, "label"))
-			if label == "" { continue }
+			if label == "" do continue
 			eps := collections.array_make(string, 0, context.temp_allocator)
 			if earr, eok := json.as_array(json_field(hv, "endpoints")); eok {
 				for ev in earr {
@@ -239,7 +239,7 @@ hosts_load_saved :: proc(hs: ^Hosts) {
 					}
 				}
 			}
-			if eps.count == 0 { continue }
+			if eps.count == 0 do continue
 			id := json_text(hv, "id")
 			if id == "" { id = fmt.temp("local:{}", label) }
 			if mstr := json_text(hv, "ssh_mode"); mstr != "" {
@@ -262,7 +262,7 @@ hosts_load_saved :: proc(hs: ^Hosts) {
 @(private = "file")
 hosts_save_async :: proc(app: ^App) {
 	hs := app.hosts
-	if hs == nil || hs.saved_path == "" { return }
+	if hs == nil || hs.saved_path == "" do return
 	heap := os.heap_allocator()
 	sync.mutex_lock(&hs.lock)
 	b   := strings.builder_make(256, heap)
@@ -286,7 +286,7 @@ hosts_save_async :: proc(app: ^App) {
 		first := true
 
 		for entry in hs.ssh_modes.entries {
-			if entry.state != .Occupied || entry.value == .Default { continue }
+			if entry.state != .Occupied || entry.value == .Default do continue
 			if !first { _ = strings.builder_write_byte(&b, ',') }
 			first = false
 			_, _  = fmt.write(&b, `{}:{}`, json_quoted(entry.key), json_quoted(ssh_mode_name(entry.value)))
@@ -345,7 +345,7 @@ hosts_refresh :: proc(c: ^Conn) {
 				}
 			}
 			conn_call(c, "hosts.list", "{}", proc(user: rawptr, res, ec, _em: string) {
-					if ec != "" { return }
+					if ec != "" do return
 					c := (^Conn)(user)
 					if v, err := json.parse(res, allocator = context.temp_allocator); err.kind == .None { hosts_apply(c, v) }
 				}, c)
@@ -375,7 +375,7 @@ hosts_apply :: proc(local: ^Conn, v: json.Value) {
 			for e in arr { if s, is := e.(json.String); is && s != "" { _ = collections.append(&eps, s) } }
 		}
 		eps_slice := collections.to_slice(&eps)
-		if len(eps_slice) == 0 { continue }
+		if len(eps_slice) == 0 do continue
 		label         := json_text(hv, "label")
 		entry         := Host_Entry {from_rex = true}
 		entry.id, _    = strings.clone(id, heap)
@@ -519,7 +519,7 @@ hosts_free :: proc(hs: ^Hosts) {
 	collections.destroy(&hs.saved_list)
 
 	for entry in hs.ssh_modes.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		memory.free(entry.key, heap)
 	}
 
@@ -532,7 +532,7 @@ hosts_free :: proc(hs: ^Hosts) {
 
 // The window shows `h`'s session `session` (0: the one it shows, else its first).
 host_show :: proc(app: ^App, h: ^Host, session: u32, user_action: bool = true) {
-	if h == nil { return }
+	if h == nil do return
 	if session != 0 {
 		if w := window_for(collections.to_slice(&app.tab_windows), h, session, 0); w != nil {
 			if w.win != nil { platform.raise_window(w.win) }
@@ -563,7 +563,7 @@ host_show :: proc(app: ^App, h: ^Host, session: u32, user_action: bool = true) {
 // The host that holds the session `id`.
 host_of_session :: proc(app: ^App, id: u32) -> ^Host {
 	for h in hosts_shown(app.hosts) {
-		if model_session(h.model, id) != nil { return h }
+		if model_session(h.model, id) != nil do return h
 	}
 
 	return nil
@@ -621,7 +621,7 @@ host_validate_endpoint :: proc(ep: string) -> string {
 	if s == "" { return i18n.tr("Enter a hostname or IP address") }
 	if strings.has_prefix(s, "[") {
 		close := strings.index_byte(s, ']')
-		if close <= 1 { return i18n.tr("Invalid host address") }
+		if close <= 1 do return i18n.tr("Invalid host address")
 		after := s[close + 1:]
 		if after != "" {
 			if len(after) < 2 || after[0] != ':' { return i18n.tr("Invalid port in host address") }
@@ -707,7 +707,7 @@ hosts_local_add :: proc(app: ^App, label: string, endpoints: []string) -> ^Host 
 // connects immediately via Ardoise's local host list.
 host_add :: proc(app: ^App, host_raw, name_raw: string, ssh_mode: Ssh_Mode = .Default) -> (ok: bool, err: string) {
 	label, endpoints, perr := host_parse_input(host_raw, name_raw, context.temp_allocator)
-	if perr != "" { return false, perr }
+	if perr != "" do return false, perr
 
 	for h in hosts_shown(app.hosts) {
 		if h != app.hosts.local && ascii.equal_fold(h.label, label) {
@@ -791,7 +791,7 @@ host_edit :: proc(app: ^App, target: ^Host, host_raw, name_raw: string, ssh_mode
 		return false, i18n.tr("This computer cannot be edited here")
 	}
 	label, endpoints, perr := host_parse_input(host_raw, name_raw, context.temp_allocator)
-	if perr != "" { return false, perr }
+	if perr != "" do return false, perr
 
 	for h in hosts_shown(app.hosts) {
 		if h != app.hosts.local && h != target && ascii.equal_fold(h.label, label) {
@@ -830,7 +830,7 @@ host_edit :: proc(app: ^App, target: ^Host, host_raw, name_raw: string, ssh_mode
 }
 
 host_remove :: proc(app: ^App, h: ^Host) {
-	if h == nil || h == app.hosts.local { return }
+	if h == nil || h == app.hosts.local do return
 	if h.from_rex && h.id != "" {
 		conn_call(app.hosts.local.conn, "hosts.remove", fmt.temp(
 				`{{"id":{}}}`, json_quoted(h.id)), proc(user: rawptr, _res, ec, em: string) {
