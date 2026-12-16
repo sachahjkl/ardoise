@@ -30,8 +30,8 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	abs, err := os.absolute_path(out, context.temp_allocator)
 	if err != .None { fmt.eprintln("shots: {} cannot be made", out); return .Failed }
 	o := build_options()
-	if !toolbox.build_native(o.project) { return .Failed }
-	if o.prepare != nil && !o.prepare(o.project) { return .Failed }
+	if !toolbox.build_native(o.project) do return .Failed
+	if o.prepare != nil && !o.prepare(o.project) do return .Failed
 	exe  := fmt.temp("build/test_shots{}", toolbox.EXE_SUFFIX)
 	defs := collections.array_make(string, 8, context.temp_allocator)
 	_     = collections.append_slice(&defs, toolbox.project_defines(o.project, target.OS, linked = false))
@@ -47,7 +47,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 		link_vt     = .Vt in o.features,
 		link_fontconfig = target.OS == .Linux,
 	}
-	if !toolbox.formula_build_exe(opts, { echo = true }) { return .Failed }
+	if !toolbox.formula_build_exe(opts, { echo = true }) do return .Failed
 	env: []string
 	#if target.OS == .Linux {
 		given, _ := os.lookup_env("VK_DRIVER_FILES", context.temp_allocator)
@@ -58,17 +58,16 @@ run_shots :: proc(args: []string) -> cli.Exit {
 			}
 		}
 	}
-	if !toolbox.run({ exe }, { echo = true, env = env }) { return .Failed }
+	if !toolbox.run({ exe }, { echo = true, .env }) do return .Failed
 	// (the site shows the same pictures)
 	if out == SHOTS_OUT {
 		_         = os.make_directory_all(SHOTS_SITE)
 		files, _ := os.read_directory(out, context.temp_allocator)
 
 		for f in files {
-			if filepath.extension(f.name) != ".png" { continue }
-			data, ok := read_bytes(context.temp_allocator, f.fullpath)
-			if !ok { continue }
-			_ = os.write_entire_file(fmt.temp("{}/{}", SHOTS_SITE, f.name), data)
+			if filepath.extension(f.name) != ".png" do continue
+			data := read_bytes(context.temp_allocator, f.fullpath) or_continue
+			_     = os.write_entire_file(fmt.temp("{}/{}", SHOTS_SITE, f.name), data)
 		}
 	}
 	fmt.println("shots: {}", out)

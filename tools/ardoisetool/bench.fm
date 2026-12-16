@@ -38,7 +38,7 @@ run_bench :: proc(args: []string) -> cli.Exit {
 	}
 
 	o := build_options()
-	if !toolbox.build_native(o.project, release = true) { return .Failed }
+	if !toolbox.build_native(o.project, release = true) do return .Failed
 	cols := toolbox.project_collections(o.project)
 	gt   := toolbox.toolkit_dir(o.project)
 

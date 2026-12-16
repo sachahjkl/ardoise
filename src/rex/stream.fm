@@ -13,7 +13,6 @@
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
-#import "std:sync"
 thread :: #import "std:threads"
 
 DATA_PATH :: "/api/data"
@@ -49,7 +48,7 @@ Stream :: struct {
 decode_ticket :: proc(b64url: string) -> (out: [16]u8, ok: bool) {
 	buf: [32]u8
 	written, err := base.base64url_decode_into(buf[:], b64url)
-	if err != .None || len(written) != 16 { return {}, false }
+	if err != .None || len(written) != 16 do return {}, false
 	copy(out[:], written)
 	return out, true
 }
@@ -58,7 +57,7 @@ decode_ticket :: proc(b64url: string) -> (out: [16]u8, ok: bool) {
 // When `ssh_sess` is non-nil, multiplexes the stream over a new `direct-streamlocal@openssh.com` channel on that session.
 stream_open :: proc(endpoint, ticket_b64: string, hooks: Stream_Hooks, ssh_sess: ^Ssh_Session = nil) -> (st: ^Stream, why: string) {
 	ticket, tok_ok := decode_ticket(ticket_b64)
-	if !tok_ok { return nil, "malformed Rex data ticket" }
+	if !tok_ok do return nil, "malformed Rex data ticket"
 	ws: ^WS
 	wwhy: string
 	if ssh_sess != nil {
@@ -66,12 +65,12 @@ stream_open :: proc(endpoint, ticket_b64: string, hooks: Stream_Hooks, ssh_sess:
 	} else {
 		ws, wwhy = ws_connect_endpoint(endpoint, DATA_PATH, DATA_SUBPROTOCOL)
 	}
-	if ws == nil { return nil, wwhy }
+	if ws == nil do return nil, wwhy
 
 	hello: [17]u8
 	hello[0] = 0x01
 	copy(hello[1:17], ticket[:])
-	if !ws_send(ws, .Binary, hello[:]) {
+	if !ws_send(ws, .Binary, hello) {
 		ws_destroy(ws)
 		return nil, "failed to send Rex data HELLO"
 	}
@@ -101,7 +100,7 @@ stream_open :: proc(endpoint, ticket_b64: string, hooks: Stream_Hooks, ssh_sess:
 }
 
 stream_close :: proc(st: ^Stream) {
-	if st == nil { return }
+	if st == nil do return
 	st.stopping.store(true, .Release)
 	ws_send_close(st.ws, 1000)
 	ws_close(st.ws)
@@ -151,7 +150,7 @@ stream_reader :: proc(st: ^Stream) {
 				continue
 			}
 			// Wait for the APC terminator (ESC \)
-			st_end := bytes_index(pending.data[idx + len(prefix):pending.count], apc_end[:])
+			st_end := bytes_index(pending.data[idx + len(prefix):pending.count], apc_end)
 			if st_end < 0 {
 				memory.clear(&scratch)
 				continue
@@ -188,7 +187,7 @@ stream_reader :: proc(st: ^Stream) {
 				break
 			}
 			if idx > 0 && st.hooks.output != nil { st.hooks.output(st.hooks.user, pending.data[:idx]) }
-			st_end := bytes_index(pending.data[idx + len(prefix):pending.count], apc_end[:])
+			st_end := bytes_index(pending.data[idx + len(prefix):pending.count], apc_end)
 			if st_end < 0 {
 				// Shift so the incomplete APC starts at index 0 and wait for the next chunk.
 				rem := pending.count - idx
@@ -213,7 +212,7 @@ stream_reader :: proc(st: ^Stream) {
 @(private = "file")
 handle_rex_apc :: proc(st: ^Stream, raw: []u8) {
 	v, err := json.parse(raw, allocator = context.temp_allocator)
-	if err.kind != .None { return }
+	if err.kind != .None do return
 	switch jstr(v, "type") {
 	case "resize":
 		if st.hooks.resize != nil {
@@ -228,19 +227,19 @@ handle_rex_apc :: proc(st: ^Stream, raw: []u8) {
 
 @(private)
 bytes_index :: proc(hay, needle: []u8) -> int {
-	if len(needle) == 0 || len(needle) > len(hay) { return -1 }
+	if len(needle) == 0 || len(needle) > len(hay) do return -1
 	first := needle[0]
 	limit := len(hay) - len(needle)
 
 	for i := 0; i <= limit; i += 1 {
-		if hay[i] != first { continue }
+		if hay[i] != first do continue
 		match := true
 
 		for j := 1; j < len(needle); j += 1 {
 			if hay[i + j] != needle[j] { match = false; break }
 		}
 
-		if match { return i }
+		if match do return i
 	}
 
 	return -1
@@ -255,11 +254,11 @@ partial_prefix_tail :: proc(buf, needle: []u8) -> int {
 		ok  := true
 		off := len(buf) - k
 
-		for j := 0; j < k; j += 1 {
+		for j in 0..<k {
 			if buf[off + j] != needle[j] { ok = false; break }
 		}
 
-		if ok { return k }
+		if ok do return k
 	}
 
 	return 0

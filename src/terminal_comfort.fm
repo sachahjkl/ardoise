@@ -28,7 +28,7 @@ pane_extras :: proc(app: ^App, pv: ^Pane_View, _: ^ui.Box) {
 
 quick_select :: proc(app: ^App) {
 	pv := focused_pane(app)
-	if pv == nil { return }
+	if pv == nil do return
 	if termview.quick_start(&pv.view) {
 		say(app, i18n.tr("Letter: copy · Shift+letter: open · Esc: cancel"))
 	} else {
@@ -40,11 +40,11 @@ quick_select :: proc(app: ^App) {
 quick_input :: proc(app: ^App, pv: ^Pane_View, e: platform.Event) -> bool {
 	// A key press can deliver its character in a later batch.
 	if app.quick_key != .None {
-		if e.kind == .Text { return true }
+		if e.kind == .Text do return true
 		if e.kind == .Key_Release && e.key == app.quick_key { app.quick_key = .None; return true }
 		if e.kind == .Key_Press { app.quick_key = .None }
 	}
-	if pv == nil || pv.view.quick.count == 0 { return false }
+	if pv == nil || pv.view.quick.count == 0 do return false
 	#partial switch e.kind {
 	case .Mouse_Press, .Scroll:
 		pv.view.quick.count = 0
@@ -55,7 +55,7 @@ quick_input :: proc(app: ^App, pv: ^Pane_View, e: platform.Event) -> bool {
 		if e.key < .A || e.key > .Z || (e.mods != {} && e.mods != { .Shift }) { return true }
 		app.quick_key = e.key
 		index        := int(e.key) - int(platform.Key.A)
-		if index >= pv.view.quick.count { return true }
+		if index >= pv.view.quick.count do return true
 		text, kind := termview.quick_take(&pv.view, index)
 		if text != "" {
 			if .Shift in e.mods && kind != .Copy {
@@ -79,9 +79,9 @@ drive_path :: proc(p: string) -> bool {
 
 editor_uri :: proc(text, dir: string) -> string {
 	path, pos := termview.path_position(text)
-	if path == "" { return "" }
+	if path == "" do return ""
 	if path[0] != '/' && !drive_path(path) {
-		if dir == "" || (dir[0] != '/' && !drive_path(dir)) { return "" }
+		if dir == "" || (dir[0] != '/' && !drive_path(dir)) do return ""
 		path = fmt.temp("{}/{}", strings.trim_right(dir, "/\\"), path)
 	}
 	if strings.has_prefix(path, "//") || strings.has_prefix(path, "\\\\") { return "" }
@@ -94,7 +94,7 @@ editor_uri :: proc(text, dir: string) -> string {
 	for i in 0..<len(path) {
 		c := path[i]
 		if c == '\\' { c = '/' }
-		if c < 32 || c == 127 || (c == ':' && !(drive && i == 1)) { return "" }
+		if c < 32 || c == 127 || (c == ':' && !(drive && i == 1)) do return ""
 		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
 		c == '/' || c == '.' || c == '-' || c == '_' || c == ':' {
 			_ = strings.builder_write_byte(&b, c)
@@ -132,8 +132,8 @@ PASTE_CONFIRM :: "ardoise_paste"
 Paste_Preview :: struct { target: ^Pane_View, text: string, opened: bool }
 
 paste_request :: proc(app: ^App, pv: ^Pane_View, text: string) {
-	if text == "" || app.paste_preview.text != "" { return }
-	if termview.paste_direct(&pv.view, text) { return }
+	if text == "" || app.paste_preview.text != "" do return
+	if termview.paste_direct(&pv.view, text) do return
 	copy, _ := strings.clone(text, os.heap_allocator())
 	app.paste_preview = {target = pv, text = copy}
 }
@@ -146,23 +146,23 @@ paste_excerpt :: proc(text: string) -> string {
 	s, _ := strings.replace_all(text[:n], "\r\n", "\n", context.temp_allocator)
 	s, _  = strings.replace_all(s, "\r", "\n", context.temp_allocator)
 	s, _  = strings.replace_all(s, "\n", " ↵\n", context.temp_allocator)
-	if n < len(text) { return fmt.temp("{}…", s) }
+	if n < len(text) do return fmt.temp("{}…", s)
 	return s
 }
 
 extras_build :: proc(app: ^App) {
 	p := &app.paste_preview
-	if p.text == "" { return }
+	if p.text == "" do return
 	if !p.opened {
 		lines := strings.split(paste_excerpt(p.text), "\n", context.temp_allocator) or_else nil
 		if len(lines) > 0 && lines[len(lines) - 1] == "" { lines = lines[:len(lines) - 1] }
 		ui.confirm_open(PASTE_CONFIRM, {title = i18n.tr("Paste multiple lines?"),
-				note = i18n.tr("Line breaks can run commands immediately."), lines = lines, act = i18n.tr("Paste")})
+				note = i18n.tr("Line breaks can run commands immediately."), .lines, act = i18n.tr("Paste")})
 		p.opened = true
 		return
 	}
 	answer := ui.confirm_answer(PASTE_CONFIRM)
-	if answer == .None { return }
+	if answer == .None do return
 	if answer == .Confirmed {
 		if pv := focused_pane(app); pv != nil && pv == p.target && pane_shown(app, pv.id) {
 			termview.paste(&pv.view, p.text)

@@ -8,10 +8,10 @@ fmt :: #import "std:format"
 
 // Tab zero denotes the session itself. Its selected tab can change without replacing the view.
 window_for :: proc(windows: []Tab_Window, h: ^Host, session, tab: u32) -> ^Tab_Window {
-	if len(windows) == 0 || h == nil { return nil }
+	if len(windows) == 0 || h == nil do return nil
 	a := Tab_Address {rex_id_u32(h.id), session, tab}
 
-	for &w in windows { if w.address == a { return &w } }
+	for &w in windows { if w.address == a do return &w }
 
 	return nil
 }
@@ -43,8 +43,8 @@ sidebar_window_drag :: proc(app: ^App, item: Sidebar_Item, sig: ui.Signal) {
 		ui.tab_out_signal(m, app.main.win, bar, 0, u64(item.tab), sig)
 	}
 	a := app.tab_source
-	if a.session == 0 || a.host != h { return }
-	if a.tab != 0 && item.session == 0 { return }
+	if a.session == 0 || a.host != h do return
+	if a.tab != 0 && item.session == 0 do return
 	r := sig.box.rect
 	ui.tab_out_bar(m, app.main.win, bar, r, []f32 {r.min.y, r.max.y}, true)
 	if ui.tab_out_lifted(m, app.main.win, bar, 0) {
@@ -74,10 +74,10 @@ session_window_end :: proc(app: ^App, h: ^Host, s: ^Session_M, e: ui.Tab_Out_End
 		if len(s.tabs) == 0 { conn_attach_session(h.conn, s.rex_id) }
 		window_open(app, h, w)
 	case .Moved:
-		if e.to.window != app.main.win || e.to.bar == TITLE_BAR { return }
+		if e.to.window != app.main.win || e.to.bar == TITLE_BAR do return
 		if e.to.bar != HOST_RETURN {
 			target := u32(e.to.bar >> 32)
-			if model_session(h.model, target) == nil { return }
+			if model_session(h.model, target) == nil do return
 			sidebar_move_session(app, h, s.id, target, e.to.gap > 0 || u32(e.to.bar) != 0)
 		}
 
@@ -96,7 +96,7 @@ session_window_follow :: proc(app: ^App, i: int, h: ^Host, s: ^Session_M, open: 
 	if s == nil || !open {
 		selected, focus, zoomed := w.selected, w.focus, w.zoomed
 		tab_forget(app, i)
-		if s == nil { return }
+		if s == nil do return
 		if t := session_tab(s, selected); t != nil {
 			s.active = selected
 			if tab_pane(t, focus) != nil { t.active = focus }
@@ -111,7 +111,7 @@ session_window_follow :: proc(app: ^App, i: int, h: ^Host, s: ^Session_M, open: 
 		t = nil
 
 		for &candidate in s.tabs {
-			if window_for(windows, h, s.id, candidate.id) != nil { continue }
+			if window_for(windows, h, s.id, candidate.id) != nil do continue
 			if t == nil || candidate.id == s.active { t = &candidate }
 		}
 
@@ -123,7 +123,7 @@ session_window_follow :: proc(app: ^App, i: int, h: ^Host, s: ^Session_M, open: 
 
 session_window_build :: proc(app: ^App, w: ^Tab_Window, v: ^ui.View) {
 	s := shown_session(app)
-	if s == nil { return }
+	if s == nil do return
 	w.win = ui.current_state().window
 	defer ui.tab_out_card(&app.tab_out, w.win)
 	ui.view_title(v, s.name)
@@ -165,7 +165,7 @@ session_window_tabs :: proc(app: ^App, w: ^Tab_Window, s: ^Session_M) {
 	}
 
 	Strip :: struct { app: ^App, w: ^Tab_Window, s: ^Session_M, tabs: []^Tab_M, edges: []f32, rect: ui.Rect }
-	strip := Strip {app = app, w = w, s = s, tabs = tabs, edges = edges}
+	strip := Strip {.app, .w, .s, .tabs, .edges}
 	ui.next({height = ui.pct(1)})
 	res := ui.tabs_ex("###session_tabs", labels, nil, &selected, {style = .Folder, framed = true, user = &strip,
 			content = proc(user: rawptr, it: ui.Tab_Content) {

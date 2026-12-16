@@ -31,14 +31,14 @@ preview_lines :: proc(text: string) -> string {
 
 	for i := 0; i < 5; i += 1 {
 		at := strings.last_index_byte(rest, '\n')
-		if at < 0 { return trimmed }
+		if at < 0 do return trimmed
 		rest = rest[:at]
 	}
 
 	return trimmed[len(rest) + 1:]
 }
 
-preview_reply :: proc(user: rawptr, result, code, message: string) {
+preview_reply :: proc(user: rawptr, result, code, _: string) {
 	req  := (^Preview_Request)(user)
 	c    := req.conn
 	heap := os.heap_allocator()
@@ -69,16 +69,16 @@ preview_reply :: proc(user: rawptr, result, code, message: string) {
 
 review_preview_take :: proc(app: ^App, serial: i64, text: string) {
 	p := &app.review.preview
-	if p.serial != serial { return }
+	if p.serial != serial do return
 	memory.free(p.text, os.heap_allocator())
 	p.text, _ = strings.clone(text, os.heap_allocator())
 	p.pending = false
 }
 
 tab_preview :: proc(app: ^App, h: ^Host, s: ^Session_M, t: ^Tab_M, box: ^ui.Box) {
-	if h == nil || h.conn == nil || !ui.hovered_box_for(box) { return }
+	if h == nil || h.conn == nil || !ui.hovered_box_for(box) do return
 	pane := tab_pane(t, t.active)
-	if pane == nil { return }
+	if pane == nil do return
 	p       := &app.review.preview
 	changed := p.conn != h.conn || p.block != pane.rex_id
 	age     := ui.now_ms() - p.requested

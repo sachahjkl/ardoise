@@ -17,9 +17,9 @@ Layout :: struct { c: string, size: int, fields: []Layout_Field }
 // GHOSTTY_MODE_*: a mode's number, and whether it is an ANSI mode (else a DEC private one). (modes.h's ghostty_mode_new.)
 mode_new :: proc "contextless" (value: u16, ansi: bool) -> Mode { return Mode(value & 0x7FFF | (ansi ?0x8000: 0)) }
 
-mode_value :: proc "contextless" (m: Mode) -> u16 { return u16(m) & 0x7FFF }
+mode_value :: proc "contextless" (m: Mode) -> u16 { return m & 0x7FFF }
 
-mode_ansi :: proc "contextless" (m: Mode) -> bool { return u16(m) & 0x8000 != 0 }
+mode_ansi :: proc "contextless" (m: Mode) -> bool { return m & 0x8000 != 0 }
 
 // A sized struct ready to be given: its `size` field set, as the library asks of every struct that may grow.
 sized :: proc "contextless" ($T: typeid) -> (t: T) {

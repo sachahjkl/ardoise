@@ -67,7 +67,7 @@ Rex_Session_Entry :: struct {
 
 // Deterministic non-zero u32 ID from a Rex string ID (FNV-1a 32-bit).
 rex_id_u32 :: proc(s: string) -> u32 {
-	if s == "" { return 0 }
+	if s == "" do return 0
 	h: u32 = 2166136261
 
 	for i := 0; i < len(s); i += 1 {
@@ -111,14 +111,14 @@ model_from_rex :: proc(list: []Rex_Session_Entry, views: ^collections.Map(string
 					// Use the tiled layer (kind == "tiled", or first layer)
 					for lv in layer_slice {
 						kind := json_text(lv, "kind")
-						if kind != "tiled" && len(layer_slice) > 1 { continue }
+						if kind != "tiled" && len(layer_slice) > 1 do continue
 						t.layout        = rex_node_parse(alloc, json_field(lv, "layout"))
 						block_slice, _ := json.as_array(json_field(lv, "blocks"))
 						panes := collections.array_make(Pane_M, len(block_slice), alloc)
 
 						for bv in block_slice {
 							bid := json_text(bv, "block_id")
-							if bid == "" { continue }
+							if bid == "" do continue
 							bid_copy, _   := strings.clone(bid, alloc)
 							title_copy, _ := strings.clone(json_text(bv, "label"), alloc)
 							p := Pane_M {
@@ -154,7 +154,7 @@ model_from_rex :: proc(list: []Rex_Session_Entry, views: ^collections.Map(string
 
 @(private = "file")
 rex_node_parse :: proc(alloc: Allocator, v: json.Value) -> ^Node_M {
-	if v == nil { return nil }
+	if v == nil do return nil
 	n, _ := memory.new(Node_M, alloc)
 	if sp := json_field(v, "split"); sp != nil {
 		dir := json_text(sp, "direction")
@@ -166,60 +166,60 @@ rex_node_parse :: proc(alloc: Allocator, v: json.Value) -> ^Node_M {
 		return n
 	}
 	bid := json_text(v, "block_id")
-	if bid == "" { return nil }
+	if bid == "" do return nil
 	n.pane = rex_id_u32(bid)
 	return n
 }
 
 model_free :: proc(m: ^Model) {
-	if m == nil { return }
+	if m == nil do return
 	memory.destroy(&m.arena)
 	memory.free(m, os.heap_allocator())
 }
 
 model_session :: proc(m: ^Model, id: u32) -> ^Session_M {
-	if m == nil { return nil }
+	if m == nil do return nil
 
-	for &s in m.sessions { if s.id == id { return &s } }
+	for &s in m.sessions { if s.id == id do return &s }
 
 	return nil
 }
 
 model_session_by_rex :: proc(m: ^Model, rex_id: string) -> ^Session_M {
-	if m == nil || rex_id == "" { return nil }
+	if m == nil || rex_id == "" do return nil
 
-	for &s in m.sessions { if s.rex_id == rex_id { return &s } }
+	for &s in m.sessions { if s.rex_id == rex_id do return &s }
 
 	return nil
 }
 
 session_tab :: proc(s: ^Session_M, id: u32) -> ^Tab_M {
-	if s == nil { return nil }
+	if s == nil do return nil
 
-	for &t in s.tabs { if t.id == id { return &t } }
+	for &t in s.tabs { if t.id == id do return &t }
 
 	return nil
 }
 
 tab_pane :: proc(t: ^Tab_M, id: u32) -> ^Pane_M {
-	if t == nil { return nil }
+	if t == nil do return nil
 
-	for &p in t.panes { if p.id == id { return &p } }
+	for &p in t.panes { if p.id == id do return &p }
 
 	return nil
 }
 
 // The panes of a layout, left to right and top to bottom.
 node_panes_m :: proc(n: ^Node_M, out: ^collections.Array(u32)) {
-	if n == nil { return }
+	if n == nil do return
 	if n.a == nil { if n.pane != 0 { _ = collections.append(out, n.pane) }; return }
 	node_panes_m(n.a, out)
 	node_panes_m(n.b, out)
 }
 
 node_first_pane :: proc(n: ^Node_M) -> u32 {
-	if n == nil { return 0 }
-	if n.a == nil { return n.pane }
+	if n == nil do return 0
+	if n.a == nil do return n.pane
 	if id := node_first_pane(n.a); id != 0 { return id }
 	return node_first_pane(n.b)
 }
@@ -227,18 +227,18 @@ node_first_pane :: proc(n: ^Node_M) -> u32 {
 // A tab's title: the window's label if the person set one, else what its active pane says: the title its program set,
 // the program in the foreground, the folder; else "Shell".
 tab_label :: proc(t: ^Tab_M) -> string {
-	if t.title != "" && !strings.has_prefix(t.title, "Window ") { return t.title }
+	if t.title != "" && !strings.has_prefix(t.title, "Window ") do return t.title
 	p := tab_pane(t, t.active)
 	if p == nil && len(t.panes) > 0 { p = &t.panes[0] }
 	if p != nil {
-		if p.title != "" && p.title != "shell" { return p.title }
-		if p.program != "" { return p.program }
+		if p.title != "" && p.title != "shell" do return p.title
+		if p.program != "" do return p.program
 		dir := p.pwd != "" ?p.pwd: p.dir
 		if dir != "" {
 			base := dir[strings.last_index_any(dir, "/\\") + 1:]
-			if base != "" { return base }
+			if base != "" do return base
 		}
-		if p.title != "" { return p.title }
+		if p.title != "" do return p.title
 	}
 	return t.title != "" ?t.title: "Shell"
 }
@@ -248,7 +248,7 @@ tab_label :: proc(t: ^Tab_M) -> string {
 
 json_field :: proc(v: json.Value, key: string) -> json.Value {
 	obj, is := v.(json.Object)
-	if !is { return nil }
+	if !is do return nil
 	val, _ := json.object_get(&obj, key)
 	return val
 }

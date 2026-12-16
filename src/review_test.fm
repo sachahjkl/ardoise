@@ -72,7 +72,7 @@ review_preview_rejects_late_replies :: proc(t: ^testing.T) {
 @(test)
 review_shows_waiting_agent :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	event, _ := json.parse(fmt.temp(`{{"block_id":{},"name":"program_status_changed","payload":{{"record":{{"state":"blocked","title":"Needs input"}}}}}}`,
 			json_quoted(focused_pane(app).rex_id)), allocator = context.temp_allocator)

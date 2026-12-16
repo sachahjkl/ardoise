@@ -36,7 +36,7 @@ palette_open_on :: proc(app: ^App, prefix: ui.Palette_Prefix) {
 NEW_SESSION_ID :: "new:"
 
 @(private = "file")
-sessions_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
+sessions_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
 	a: ui.Palette_Answer
 	al    := ui.palette_answer_allocator(&a)
@@ -46,7 +46,7 @@ sessions_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pal
 
 	for h in hosts_shown(app.hosts) {
 		m := h.model
-		if m == nil { continue }
+		if m == nil do continue
 
 		for &s in m.sessions {
 			if ascii.equal_fold(s.name, query) { exact = true }
@@ -64,7 +64,7 @@ sessions_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pal
 			if h != app.hosts.local { detail = fmt.temp("{} · {}", h.label, detail) }
 			_ = collections.append(&items, ui.palette_item_clone({
 						id = fmt.temp("{}", s.id),
-						title = s.name, detail = detail, icon = lucide.LAYERS_2,
+						title = s.name, .detail, icon = lucide.LAYERS_2,
 						act = fmt.temp("session:{}", s.id),
 					}, al))
 		}
@@ -90,7 +90,7 @@ sessions_mark :: proc(src: ^ui.Palette_Source, id: string) -> bool {
 }
 
 @(private = "file")
-sessions_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
+sessions_poll :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 	app := (^App)(src.user)
 	ps  := &app.palette_state.sources
 	// (any host's newer model, or a host that came or went)
@@ -105,7 +105,7 @@ sessions_poll :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 }
 
 @(private = "file")
-sessions_act :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
+sessions_act :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
 	app := (^App)(src.user)
 	if strings.has_prefix(c.id, NEW_SESSION_ID) {
 		session_new(app, c.id[len(NEW_SESSION_ID):])

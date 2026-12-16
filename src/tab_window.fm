@@ -43,9 +43,9 @@ tab_drag_card :: proc(user: rawptr, tab: u64) {
 	app := (^App)(user)
 	a   := app.tab_source
 	h   := tab_host(app, a)
-	if h == nil { return }
+	if h == nil do return
 	s := model_session(h.model, a.session)
-	if s == nil { return }
+	if s == nil do return
 	em := ui.font_size()
 	ui.parent_box().ink = color_of(app.colors.foreground)
 	ui.spacer(ui.px(em * 0.6))
@@ -78,13 +78,13 @@ terminal_frame :: proc(app: ^App) {
 }
 
 tab_host :: proc(app: ^App, a: Tab_Address) -> ^Host {
-	for h in hosts_shown(app.hosts) { if rex_id_u32(h.id) == a.host { return h } }
+	for h in hosts_shown(app.hosts) { if rex_id_u32(h.id) == a.host do return h }
 
 	return nil
 }
 
 tab_window :: proc(app: ^App, session, tab: u32) -> ^Tab_Window {
-	if app.tab_windows.count == 0 || app.host == nil { return nil }
+	if app.tab_windows.count == 0 || app.host == nil do return nil
 	return window_for(collections.to_slice(&app.tab_windows), app.host, session, tab)
 }
 
@@ -108,7 +108,7 @@ window_tabs :: proc(app: ^App, h: ^Host, s: ^Session_M) -> []^Tab_M {
 // Rex reports the last tab focused by any client, including a detached one.
 main_tab_follow :: proc(app: ^App) {
 	s := shown_session(app)
-	if s == nil || tab_window(app, s.id, s.active) == nil { return }
+	if s == nil || tab_window(app, s.id, s.active) == nil do return
 	s.active = 0
 
 	for t in main_tabs(app, s) {
@@ -158,7 +158,7 @@ tab_windows_follow :: proc(app: ^App) {
 }
 
 tab_signal :: proc(app: ^App, win: ^platform.Window, h: ^Host, s: ^Session_M, t: ^Tab_M, i: int, b: ^ui.Box) {
-	if h == nil || app.pane_drag.from.block != 0 { return }
+	if h == nil || app.pane_drag.from.block != 0 do return
 	sig := ui.signal(b)
 	if sig.pointer_pressed && app.tab_out.phase == .Idle {
 		app.tab_source = {rex_id_u32(h.id), s.id, t.id}
@@ -174,14 +174,14 @@ tab_source_fade :: proc(m: ^ui.Tab_Out, win: ^platform.Window, i: int, box: ^ui.
 
 main_tab_bar :: proc(app: ^App, rect: ui.Rect, edges: []f32, caption, room: ui.Rect) {
 	m := &app.tab_out
-	if app.tab_source.session != 0 && app.tab_source.tab == 0 { return }
+	if app.tab_source.session != 0 && app.tab_source.tab == 0 do return
 	target := rect
 	if m.from.window != nil && m.from.window != app.main.win {
 		target.min.y = caption.min.y
 		target.max   = {room.max.x, caption.max.y}
 	}
 	ui.tab_out_bar(m, app.main.win, TITLE_BAR, target, edges)
-	if m.phase != .Lifted { return }
+	if m.phase != .Lifted do return
 	a := app.tab_source
 	app.tab_drag = {a.host, a.session, a.tab, app.main.state.active_key[.Left]}
 	if m.from.window != app.main.win || m.place.window != app.main.win || m.place.bar != TITLE_BAR { return }
@@ -194,7 +194,7 @@ main_tab_bar :: proc(app: ^App, rect: ui.Rect, edges: []f32, caption, room: ui.R
 // A sidebar row is also a native drop target when the pointer leaves the title bar.
 sidebar_tab_target :: proc(app: ^App, h: ^Host, s: ^Session_M, tab: u32, box: ^ui.Box) {
 	a := app.tab_source
-	if a.tab == 0 || a.host != rex_id_u32(h.id) { return }
+	if a.tab == 0 || a.host != rex_id_u32(h.id) do return
 	id := (u64(s.id) << 32) | u64(tab)
 	r  := box.rect
 	ui.tab_out_bar(&app.tab_out, app.main.win, id, r, []f32 {r.min.y, r.max.y}, true)
@@ -207,14 +207,14 @@ tab_ended :: proc(user: rawptr, e: ui.Tab_Out_End) {
 	app.tab_drag = {}
 	a := app.tab_source
 	h := tab_host(app, a)
-	if h == nil || a.tab != u32(e.tab) { return }
+	if h == nil || a.tab != u32(e.tab) do return
 	s := model_session(h.model, a.session)
 	if a.tab == 0 {
 		if s != nil { session_window_end(app, h, s, e) }
 		return
 	}
 	t := session_tab(s, a.tab)
-	if t == nil { return }
+	if t == nil do return
 	switch e.kind {
 	case .Cancelled, .Taken: return
 	case .New_Window:
@@ -239,7 +239,7 @@ tab_ended :: proc(user: rawptr, e: ui.Tab_Out_End) {
 		} else if e.to.bar != TITLE_BAR {
 			dest = model_session(h.model, u32(e.to.bar >> 32))
 		} else if h != app.host { return }
-		if dest == nil { return }
+		if dest == nil do return
 		if dest != s {
 			transfer_tab(app, h, s, t, dest)
 			return
@@ -255,7 +255,7 @@ tab_ended :: proc(user: rawptr, e: ui.Tab_Out_End) {
 		}
 
 		for w, i in collections.to_slice(&app.tab_windows) {
-			if w.address != a { continue }
+			if w.address != a do continue
 			if session_owner != nil {
 				session_owner.selected, session_owner.focus, session_owner.built, session_owner.zoomed = t.id, w.focus, 0, w.zoomed
 				if session_owner.win != nil { platform.raise_window(session_owner.win) }
@@ -301,9 +301,9 @@ tab_window_build :: proc(v: ^ui.View, app: ^App) {
 	if v.presentation != .External { ui.view_end(v, 0); return }
 
 	for &w in collections.to_slice(&app.tab_windows) {
-		if tab_instance(w.address) != v.instance { continue }
+		if tab_instance(w.address) != v.instance do continue
 		h := tab_host(app, w.address)
-		if h == nil { return }
+		if h == nil do return
 		old := tab_enter(app, &w, h)
 		defer tab_leave(app, &w, old)
 		if w.address.tab == 0 {
@@ -311,7 +311,7 @@ tab_window_build :: proc(v: ^ui.View, app: ^App) {
 			return
 		}
 		t := shown_tab(app)
-		if t == nil { return }
+		if t == nil do return
 		w.win = ui.current_state().window
 		defer ui.tab_out_card(&app.tab_out, w.win)
 		extras_build(app)

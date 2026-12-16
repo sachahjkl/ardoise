@@ -277,7 +277,7 @@ View :: struct {
 
 // `cols` and `rows`: the size the source starts with, until the grid is laid out.
 init :: proc(v: ^View, source: Source, cols, rows: int, allocator: Allocator = context.allocator) {
-	v^         = {source = source, zoom = 1, cols = cols, rows = rows, zone = {min = ZOOM_MIN, max = ZOOM_MAX}}
+	v^         = {.source, zoom = 1, .cols, .rows, zone = {min = ZOOM_MIN, max = ZOOM_MAX}}
 	v.lines    = collections.array_make(Row, 0, allocator) // (its rows take its allocator: they are built in a frame, never in its temp one)
 	v.pictures = collections.map_make(u64, Row_Picture, 0, allocator)
 	v.spare    = collections.array_make(^draw.Picture, 0, allocator)
@@ -289,7 +289,7 @@ destroy :: proc(v: ^View) {
 	images_destroy(v)
 
 	for entry in v.pictures.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		picture_free(v, entry.value.pic)
 	}
 
@@ -309,16 +309,16 @@ recolour :: proc(v: ^View) { v.stale = true }
 // Takes the source's picture and builds again the rows it says changed: none when nothing changed, and then the source
 // reads none of its cells. (The draw does it; a test, out of a frame.) False: no picture.
 refresh :: proc(v: ^View) -> bool {
-	if (v.hold || v.quick.count > 0) && v.drawn { return true }
-	if v.source.picture == nil { return false }
+	if (v.hold || v.quick.count > 0) && v.drawn do return true
+	if v.source.picture == nil do return false
 	p, ok := v.source.picture(v.source.data)
-	if !ok { return false }
+	if !ok do return false
 	v.refreshes += 1
-	if p.held && v.drawn { return true } // (a synchronized update: the last picture until the program ends it)
+	if p.held && v.drawn do return true // (a synchronized update: the last picture until the program ends it)
 	v.picture, v.drawn = p, true
 	every := v.stale || p.dirty == .All || v.lines.count == 0
 	if every || p.dirty != .None {
-		sink := Sink {view = v, every = every}
+		sink := Sink {view = v, .every}
 		v.source.rows(v.source.data, &sink)
 		sink_end(&sink)
 	}
@@ -367,7 +367,7 @@ sink_row :: proc(s: ^Sink, changed: bool) -> bool {
 				links = collections.array_make(Link_Span, 0, a),
 			})
 	}
-	if !s.every && !fresh && !changed { return false }
+	if !s.every && !fresh && !changed do return false
 	r := &v.lines.data[y]
 	collections.clear(&r.text)
 	collections.clear(&r.runs)
@@ -383,7 +383,7 @@ sink_row :: proc(s: ^Sink, changed: bool) -> bool {
 // face gives it.
 sink_cell :: proc(s: ^Sink, c: Cell) {
 	r := s.row
-	if r == nil { return }
+	if r == nil do return
 	x   := s.x
 	s.x += 1
 	p   := &s.view.picture
@@ -451,23 +451,23 @@ row_ascii :: proc(r: ^Row) -> []u8 {
 	max_col := 0
 
 	for run in collections.to_slice(&r.runs) {
-		if run.wide { continue }
+		if run.wide do continue
 		end_c := int(run.col) + int(run.to - run.from)
 		if end_c > max_col { max_col = end_c }
 	}
 
-	if max_col == 0 { return nil }
+	if max_col == 0 do return nil
 	if max_col > 4096 { max_col = 4096 }
 	cols, _ := memory.make_slice(u8, max_col, context.temp_allocator)
 
 	for i in 0..<max_col { cols[i] = ' ' }
 
 	for run in collections.to_slice(&r.runs) {
-		if run.wide { continue }
+		if run.wide do continue
 		col := int(run.col)
 
 		for b in r.text.data[run.from:run.to] {
-			if col >= max_col { break }
+			if col >= max_col do break
 			cols[col] = b < 0x80 ?b: ' '
 			col      += 1
 		}
@@ -480,14 +480,14 @@ row_ascii :: proc(r: ^Row) -> []u8 {
 row_detect_urls :: proc(r: ^Row, cols: []u8) {
 	max_col := len(cols)
 	url_char :: proc(b: u8) -> bool {
-		if b <= 0x20 || b >= 0x7F { return false }
+		if b <= 0x20 || b >= 0x7F do return false
 		switch b {
 		case '<', '>', '"', '`', '{', '}', '|', '\\', '^': return false
 		}
 		return true
 	}
 
-	schemes := [5]string {"https://", "http://", "wss://", "ws://", "file://"}
+	schemes := ["https://", "http://", "wss://", "ws://", "file://"]
 	col     := 0
 
 	for col < max_col {
@@ -536,7 +536,7 @@ row_detect_urls :: proc(r: ^Row, cols: []u8) {
 
 				trim = closes > opens
 			}
-			if !trim { break }
+			if !trim do break
 			end -= 1
 		}
 
@@ -562,7 +562,7 @@ row_detect_urls :: proc(r: ^Row, cols: []u8) {
 @(private)
 plain_link_at :: proc(v: ^View, cell: [2]int, allocator: Allocator) -> string {
 	y := cell.y + v.picture.above
-	if y < 0 || y >= v.lines.count || cell.x < 0 { return "" }
+	if y < 0 || y >= v.lines.count || cell.x < 0 do return ""
 	r := &v.lines.data[y]
 	span: Link_Span
 	found := false
@@ -575,9 +575,9 @@ plain_link_at :: proc(v: ^View, cell: [2]int, allocator: Allocator) -> string {
 		}
 	}
 
-	if !found || span.to <= span.from { return "" }
+	if !found || span.to <= span.from do return ""
 	cols := row_ascii(r)
-	if int(span.to) > len(cols) { return "" }
+	if int(span.to) > len(cols) do return ""
 	out, _ := memory.make_slice(u8, int(span.to - span.from), allocator)
 
 	for i in 0..<len(out) { out[i] = cols[int(span.from) + i] }
@@ -641,7 +641,7 @@ sink_end :: proc(s: ^Sink) {
 
 @(private)
 run_close :: proc(r: ^Row, from: int, col: u16, color: Color, bold, italic: bool, wide: bool = false) {
-	if from > r.text.count { return }
+	if from > r.text.count do return
 	end := r.text.count
 
 	for end > from && r.text.data[end - 1] == ' ' { end -= 1 } // (the spaces after a run's last letter draw nothing)
@@ -692,14 +692,14 @@ row_delete :: proc(r: ^Row) {
 // The row shown at `y` (0: the first row of the grid, whatever the overscan above it).
 row_shown :: proc(v: ^View, y: int) -> ^Row {
 	i := y + v.picture.above
-	if i < 0 || i >= v.lines.count { return nil }
+	if i < 0 || i >= v.lines.count do return nil
 	return &v.lines.data[i]
 }
 
 // The text of a row's runs as drawn, its gaps as spaces: what a test reads. `y`: a row shown.
 row_text :: proc(v: ^View, y: int, allocator: Allocator = context.temp_allocator) -> string {
 	r := row_shown(v, y)
-	if r == nil { return "" }
+	if r == nil do return ""
 	out := collections.array_make(u8, 64, allocator)
 	col := 0
 

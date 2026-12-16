@@ -53,7 +53,7 @@ act_about :: proc(app: ^App) {
 }
 
 about_modal_build :: proc(app: ^App) {
-	if !app.about_open { return }
+	if !app.about_open do return
 	links := [1]ui.About_Link {
 		{label = i18n.tr("Repository"), url = REPOSITORY_URL, icon = lucide.GIT_BRANCH},
 	}
@@ -109,7 +109,7 @@ act_theme_previous :: proc(app: ^App) { theme_step(app, -1) }
 theme_step :: proc(app: ^App, by: int) {
 	list := collections.to_slice(&app.themes_file.all)
 	n    := len(list)
-	if n == 0 { return }
+	if n == 0 do return
 	at := 0
 
 	for t, i in list { if t.name == app.settings.look.theme { at = i } }
@@ -156,7 +156,7 @@ act_text_reset :: proc(app: ^App) {
 @(private = "file")
 text_size_step :: proc(app: ^App, by: f32) {
 	size := clamp(app.settings.look.font_size + by, prefs_page.FONT_SIZE_MIN, prefs_page.FONT_SIZE_MAX)
-	if size == app.settings.look.font_size { return }
+	if size == app.settings.look.font_size do return
 	pref_set_string(app, prefs_page.FONT_SIZE_PREF, fmt.temp("{}", size))
 	say(app, i18n.tr("Text size: {}"), app.settings.look.font_size)
 }

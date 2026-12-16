@@ -159,9 +159,9 @@ actions_known :: proc() -> []ui.Command { return slice.enumerated_array(&ACTIONS
 
 // Whether a key event is one of the window's (its default keys): such a key never goes to a pane.
 action_key :: proc(key: platform.Key, mods: platform.Modifiers, app: ^App = nil) -> bool {
-	if mods == { .Alt } && key >= .N1 && key <= .N9 { return true }
+	if mods == { .Alt } && key >= .N1 && key <= .N9 do return true
 	if app != nil {
-		if app.main.state.key_pending.key != .None { return true }
+		if app.main.state.key_pending.key != .None do return true
 		if id, ok := collections.get(&app.keymap.taken, ui.Chord { key, mods }); ok {
 			return id != ACTIONS[.Rename_Sidebar].id || sidebar_row_focused(app)
 		}
@@ -169,8 +169,8 @@ action_key :: proc(key: platform.Key, mods: platform.Modifiers, app: ^App = nil)
 
 	for a in Action {
 		for k in ACTIONS[a].keys {
-			if k.key != key || k.mods != mods { continue }
-			if a == .Rename_Sidebar && (app == nil || !sidebar_row_focused(app)) { continue }
+			if k.key != key || k.mods != mods do continue
+			if a == .Rename_Sidebar && (app == nil || !sidebar_row_focused(app)) do continue
 			if app != nil && collections.has(&app.keymap.bindings, ACTIONS[a].id) { continue }
 			return true
 		}
@@ -212,7 +212,7 @@ action_on :: proc(app: ^App, a: Action) -> bool {
 }
 
 action_run :: proc(app: ^App, a: Action) {
-	if !action_enabled(app, a) { return }
+	if !action_enabled(app, a) do return
 	switch a {
 	case .Duplicate_Tab: duplicate_tab(app, shown_tab(app))
 	case .Reopen: reopen_last(app)
@@ -293,7 +293,7 @@ action_run :: proc(app: ^App, a: Action) {
 // The window's keys, read in every page before anything else; the palette's first.
 window_keys :: proc(app: ^App) {
 	if ui.key_press(.K, { .Ctrl }) && !ui.palette_is_open(&app.palette) { action_run(app, .Commands); return }
-	if palette_keys(app) { return }
+	if palette_keys(app) do return
 
 	for k := platform.Key.N1; k <= .N9; k = platform.Key(int(k) + 1) {
 		if ui.key_press(k, { .Alt }) {
@@ -342,7 +342,7 @@ palette_give :: proc(app: ^App) {
 }
 
 palette_keys :: proc(app: ^App) -> bool {
-	if !ui.palette_keys(&app.palette) { return false }
+	if !ui.palette_keys(&app.palette) do return false
 	palette_give(app)
 	return true
 }

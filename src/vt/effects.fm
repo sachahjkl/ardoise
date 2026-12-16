@@ -52,21 +52,21 @@ effects_install :: proc(t: Terminal, e: ^Effects) {
 // The terminal's title now ("": none). Valid until the terminal next changes.
 title_of :: proc(t: Terminal) -> string {
 	s: String
-	if terminal_get(t, TERMINAL_DATA_TITLE, &s) != SUCCESS { return "" }
+	if terminal_get(t, TERMINAL_DATA_TITLE, &s) != SUCCESS do return ""
 	return text(s)
 }
 
 // The folder the program said it is in (OSC 7) ("": none). Valid until the terminal next changes.
 pwd_of :: proc(t: Terminal) -> string {
 	s: String
-	if terminal_get(t, TERMINAL_DATA_PWD, &s) != SUCCESS { return "" }
+	if terminal_get(t, TERMINAL_DATA_PWD, &s) != SUCCESS do return ""
 	return text(s)
 }
 
 // Whether a mode is set (vt.MODE_BRACKETED_PASTE, mode_new(2026, false)).
 mode_is :: proc(t: Terminal, m: Mode) -> bool {
 	c := Terminal_Mode_Config {mode = m}
-	if terminal_get(t, TERMINAL_DATA_MODE, &c) != SUCCESS { return false }
+	if terminal_get(t, TERMINAL_DATA_MODE, &c) != SUCCESS do return false
 	return c.value
 }
 

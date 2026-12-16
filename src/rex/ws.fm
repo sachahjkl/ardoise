@@ -66,7 +66,7 @@ ws_fill :: proc(ws: ^WS, need: int) -> bool {
 
 	for ws.rbuf.count - ws.rpos < need {
 		n, ok := ws.tr.read(ws.tr, tmp[:])
-		if !ok || n <= 0 { return false }
+		if !ok || n <= 0 do return false
 		_ = collections.append_slice(&ws.rbuf, tmp[:n])
 	}
 
@@ -75,7 +75,7 @@ ws_fill :: proc(ws: ^WS, need: int) -> bool {
 
 @(private = "file")
 ws_take :: proc(ws: ^WS, n: int) -> ([]u8, bool) {
-	if !ws_fill(ws, n) { return nil, false }
+	if !ws_fill(ws, n) do return nil, false
 	out     := ws.rbuf.data[ws.rpos:ws.rpos + n]
 	ws.rpos += n
 	return out, true
@@ -83,12 +83,12 @@ ws_take :: proc(ws: ^WS, n: int) -> ([]u8, bool) {
 
 // Performs an HTTP/1.1 WebSocket upgrade on `tr` to `path` requesting `subprotocol`. Takes ownership of `tr`.
 ws_open :: proc(tr: ^Transport, host, path, subprotocol: string) -> (ws: ^WS, why: string) {
-	if tr == nil { return nil, "no transport" }
+	if tr == nil do return nil, "no transport"
 	heap := os.heap_allocator()
 	nonce: [16]u8
-	crypto.rand_bytes(nonce[:])
+	crypto.rand_bytes(nonce)
 	key_buf: [32]u8
-	key_bytes, _ := base.base64_encode_into(key_buf[:], nonce[:])
+	key_bytes, _ := base.base64_encode_into(key_buf, nonce)
 	key := string(key_bytes)
 	req := fmt.temp(
 		"GET {} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {}\r\n\r\n",
@@ -134,21 +134,21 @@ ws_open :: proc(tr: ^Transport, host, path, subprotocol: string) -> (ws: ^WS, wh
 }
 
 ws_close :: proc(ws: ^WS) {
-	if ws == nil { return }
-	if ws.closed.exchange(true, .Acq_Rel) { return }
+	if ws == nil do return
+	if ws.closed.exchange(true, .Acq_Rel) do return
 	if ws.net != nil { http.ws_stop(ws.net); return }
 	ws.tr.close(ws.tr)
 }
 
 ws_send_close :: proc(ws: ^WS, code: u16 = 1000) {
-	if ws == nil || ws.closed.load(.Acquire) { return }
+	if ws == nil || ws.closed.load(.Acquire) do return
 	payload: [2]u8
-	put_u16_be(payload[:], code)
-	_ = ws_send(ws, .Close, payload[:])
+	put_u16_be(payload, code)
+	_ = ws_send(ws, .Close, payload)
 }
 
 ws_destroy :: proc(ws: ^WS) {
-	if ws == nil { return }
+	if ws == nil do return
 	ws_close(ws)
 	if ws.net != nil { http.ws_close(ws.net) } else { ws.tr.free(ws.tr) }
 	collections.destroy(&ws.rbuf)
@@ -157,7 +157,7 @@ ws_destroy :: proc(ws: ^WS) {
 
 // Thread-safe masked client WebSocket frame write.
 ws_send :: proc(ws: ^WS, op: WS_Opcode, payload: []u8) -> bool {
-	if ws == nil || ws.closed.load(.Acquire) { return false }
+	if ws == nil || ws.closed.load(.Acquire) do return false
 	if ws.net != nil {
 		// (the system's client answers pings and closes: only the messages are ours)
 		#partial switch op {
@@ -168,9 +168,9 @@ ws_send :: proc(ws: ^WS, op: WS_Opcode, payload: []u8) -> bool {
 	}
 	sync.mutex_lock(&ws.write_lock)
 	defer sync.mutex_unlock(&ws.write_lock)
-	if ws.closed.load(.Acquire) { return false }
+	if ws.closed.load(.Acquire) do return false
 	mask: [4]u8
-	crypto.rand_bytes(mask[:])
+	crypto.rand_bytes(mask)
 	hdr: [14]u8
 	hlen  := 0
 	hdr[0] = 0x80 | u8(op)
@@ -202,10 +202,10 @@ ws_send :: proc(ws: ^WS, op: WS_Opcode, payload: []u8) -> bool {
 // Reads one complete WebSocket message (reassembling continuations and automatically answering Pings with Pong).
 // Returns payload allocated in `allocator`.
 ws_recv :: proc(ws: ^WS, allocator: Allocator = context.temp_allocator) -> (op: WS_Opcode, payload: []u8, ok: bool) {
-	if ws == nil { return }
+	if ws == nil do return
 	if ws.net != nil {
 		m, err := http.ws_recv(ws.net)
-		if err != .None || m.kind == .Close { return .Close, nil, false }
+		if err != .None || m.kind == .Close do return .Close, nil, false
 		out, _ := memory.make_slice(u8, len(m.data), allocator)
 		copy(out, m.data)
 		return m.kind == .Binary ? .Binary: .Text, out, true

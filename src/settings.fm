@@ -118,7 +118,7 @@ server_state_dir :: proc(allocator: Allocator = context.allocator) -> string {
 prefs_open :: proc(p: ^config.Prefs, args: []string, read_file: bool = true, descriptions: Allocator = context.allocator) -> (rest: collections.Array(string), problems: collections.Array(string)) {
 	p^ = config.prefs_make()
 	prefs_page.standard_register(p, prefs_page.STANDARD_ALL, standard_defaults(), descriptions)
-	config.register(p, PREF_DEFS[:])
+	config.register(p, PREF_DEFS)
 	prefs_page.changelog_register(p)
 	file_problems: collections.Array(string)
 	if read_file { _, file_problems = config.load_file(p, prefs_file(), .User) }

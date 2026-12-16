@@ -71,7 +71,7 @@ metrics_set :: proc(v: ^View) {
 	st := &v.style
 	m  := &v.metrics
 	m.font_size = math.round(st.font_size * v.zoom)
-	if st.fonts == nil { return }
+	if st.fonts == nil do return
 	advance       := font.text_width(st.fonts, st.font, m.font_size, "M")
 	m.cell_w       = math.ceiling(advance)
 	m.spacing      = m.cell_w - advance
@@ -88,7 +88,7 @@ metrics_set :: proc(v: ^View) {
 @(private)
 fit :: proc(v: ^View, r: draw.Rect) {
 	m := &v.metrics
-	if m.cell_w <= 0 || r.max.x - r.min.x < 1 || r.max.y - r.min.y < 1 { return }
+	if m.cell_w <= 0 || r.max.x - r.min.x < 1 || r.max.y - r.min.y < 1 do return
 	v.zoom_ms   = 0
 	cols, rows := fits(v, r)
 	size_set(v, cols, rows, {int(m.cell_w), int(m.cell_h)})
@@ -134,7 +134,7 @@ scroll_height :: proc(v: ^View, b: ^ui.Box) -> f32 {
 	if h < 1 { h = v.rect.max.y - v.rect.min.y }
 	h        = max(h, 1)
 	bar, ok := scrollbar(v)
-	if !ok || bar.total <= bar.len || bar.len == 0 { return h }
+	if !ok || bar.total <= bar.len || bar.len == 0 do return h
 	return h * f32(bar.total) / f32(bar.len)
 }
 
@@ -145,7 +145,7 @@ scroll_sync :: proc(v: ^View, b: ^ui.Box, laid: bool) {
 	bar, ok := scrollbar(v)
 	if !ok || bar.total <= bar.len { v.bar_at = 0; v.bar_limit = 0; v.fine = 0; v.bar_set = false; return }
 	limit := ui.view_limit(b)
-	if limit <= 0 { return }
+	if limit <= 0 do return
 	room := f32(bar.total - bar.len)
 	// A new box starts at view_target.y = 0, and a resize or rewrap changes `limit` (which .View_Clamp_Y can clamp
 	// view_target.y against): only treat view_target.y != bar_at as a user scrollbar drag when `limit` is unchanged.
@@ -164,7 +164,7 @@ scroll_sync :: proc(v: ^View, b: ^ui.Box, laid: bool) {
 // Whether the cursor blinks now: asked for by the program, allowed by the style, with the keyboard.
 @(private)
 blinks :: proc(v: ^View) -> bool {
-	if v.mark.active { return false }
+	if v.mark.active do return false
 	c := v.picture.cursor
 	return v.style.blink && c.blinking && c.shown && v.focused
 }
@@ -180,7 +180,7 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		v.rect = b.rect
 		fit(v, b.rect)
 	}
-	if !refresh(v) { return }
+	if !refresh(v) do return
 	// Snap a newly laid-out or resized box's scroll offset before draw_box paints its scrollbar, so switching sessions
 	// never flashes the thumb at the top and resizing never detaches the thumb from the terminal's current row.
 	if !v.bar_set || abs(ui.view_limit(b) - v.bar_limit) > 0.5 { scroll_sync(v, b, laid = false) }
@@ -203,9 +203,9 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 
 	for y in 0..<v.lines.count {
 		r := &v.lines.data[y]
-		if r.runs.count == 0 && r.fills.count == 0 && r.marks.count == 0 { continue }
+		if r.runs.count == 0 && r.fills.count == 0 && r.marks.count == 0 do continue
 		row_top := whole.y + f32(y) * m.cell_h
-		if row_top >= clip.max.y || row_top + m.cell_h <= clip.min.y { continue }
+		if row_top >= clip.max.y || row_top + m.cell_h <= clip.min.y do continue
 		if v.direct {
 			row_paint(v, dc, r, {origin.x, top + f32(y) * m.cell_h})
 			continue
@@ -229,7 +229,7 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	gone := collections.array_make(u64, 16, context.temp_allocator)
 
 	for entry in v.pictures.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		if entry.value.used != v.draws { _ = collections.append(&gone, entry.key) }
 	}
 
@@ -255,14 +255,14 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 // pointer that moves would record them at each step).
 @(private)
 link_draw :: proc(v: ^View, dc: ^draw.Context, left, top: f32) {
-	if v.hover_link == 0 { return }
+	if v.hover_link == 0 do return
 	m := &v.metrics
 
 	for y in 0..<v.lines.count {
 		r := &v.lines.data[y]
 
 		for l in collections.to_slice(&r.links) {
-			if l.id != v.hover_link { continue }
+			if l.id != v.hover_link do continue
 			lo := top + f32(y) * m.cell_h + m.underline_at
 			draw.rect(dc, {{left + f32(l.from) * m.cell_w, lo}, {left + f32(l.to) * m.cell_w, lo + m.thickness}}, v.style.link)
 		}
@@ -446,8 +446,8 @@ paint_run_blocks :: proc(dc: ^draw.Context, face: font.Font_Id, m: ^Metrics, ori
 			continue
 		}
 		// Advance one UTF-8 code point (single-width cell in a non-wide run).
-		b    := text[i]
-		step := 1
+		b := text[i]
+		step: int
 		switch {
 		case b < 0x80: step = 1
 		case b < 0xE0: step = 2
@@ -523,7 +523,7 @@ draw_cursor :: proc(v: ^View, dc: ^draw.Context, origin: [2]f32) {
 		return
 	}
 	c := v.picture.cursor
-	if !c.shown { return }
+	if !c.shown do return
 	if c.x != v.blink_at.x || c.y != v.blink_at.y { v.blink_at, v.blink_ms = { c.x, c.y }, ui.now_ms() } // (it moved: shown at once)
 	if blinks(v) && math.mod(ui.now_ms() - v.blink_ms, 2 * BLINK_MS) >= BLINK_MS { return }
 	m         := &v.metrics

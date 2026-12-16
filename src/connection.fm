@@ -144,7 +144,7 @@ conn_start :: proc(endpoints: []string, label: string = "", local: bool = true, 
 }
 
 conn_stop :: proc(c: ^Conn) {
-	if c == nil { return }
+	if c == nil do return
 	c.stopping.store(true, .Release)
 	conn_out(c, {kind = .Stop})
 	thread.join(c.sender)
@@ -160,7 +160,7 @@ conn_stop :: proc(c: ^Conn) {
 	first_live := c.graveyard.count
 
 	for entry in c.panes.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		pv := entry.value
 		pv.gone.store(true, .Release)
 		_ = collections.append(&c.graveyard, pv)
@@ -220,7 +220,7 @@ conn_stop :: proc(c: ^Conn) {
 	collections.destroy(&c.sessions)
 
 	for entry in c.views.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		memory.free(entry.key, heap)
 		memory.free(entry.value, heap)
 	}
@@ -228,21 +228,21 @@ conn_stop :: proc(c: ^Conn) {
 	collections.destroy(&c.views)
 
 	for entry in c.revisions.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		memory.free(entry.key, heap)
 	}
 
 	collections.destroy(&c.revisions)
 
 	for entry in c.attached_sids.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		memory.free(entry.key, heap)
 	}
 
 	collections.destroy(&c.attached_sids)
 
 	for entry in c.tickets.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		memory.free(entry.key, heap)
 		memory.free(entry.value, heap)
 	}
@@ -250,7 +250,7 @@ conn_stop :: proc(c: ^Conn) {
 	collections.destroy(&c.tickets)
 
 	for entry in c.lanes.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		l := entry.value
 		memory.free(l.session_rex_id, heap)
 		memory.free(l.block_rex_id, heap)
@@ -284,7 +284,7 @@ out_free :: proc(o: Out) {
 
 // Why the connection is not ready ("": `otherwise`), for a tip. Read under its lock.
 conn_why :: proc(c: ^Conn, otherwise: string) -> string {
-	if c == nil { return otherwise }
+	if c == nil do return otherwise
 	sync.mutex_lock(&c.lock)
 	defer sync.mutex_unlock(&c.lock)
 	return c.why != "" ?fmt.temp("{}: {}", otherwise, c.why): otherwise
@@ -296,14 +296,14 @@ CLIENT_ACTIONS_JSON :: `{"server_actions":"none","actions":[{"name":"client.url.
 
 // Updates the SSH transport mode for a remote connection and triggers a reconnect when changed.
 conn_set_ssh_transport :: proc(c: ^Conn, transport: rex.Ssh_Transport) {
-	if c == nil || c.local { return }
-	if c.ssh_transport.exchange(transport, .Acq_Rel) == transport { return }
+	if c == nil || c.local do return
+	if c.ssh_transport.exchange(transport, .Acq_Rel) == transport do return
 	conn_reconnect_now(c)
 }
 
 // Forces an immediate reconnect attempt (cancelling any backoff sleep or closing the active control connection).
 conn_reconnect_now :: proc(c: ^Conn) {
-	if c == nil { return }
+	if c == nil do return
 	c.reconnect_now.store(true, .Release)
 	if ctrl := c.ctrl; ctrl != nil { rex.ws_close(ctrl.ws) }
 }
@@ -329,7 +329,7 @@ conn_endpoint :: proc(c: ^Conn, allocator: Allocator = context.temp_allocator) -
 }
 
 conn_wake :: proc(c: ^Conn) {
-	if c.wake == nil || c.wake_owed.exchange(true, .Acq_Rel) { return }
+	if c.wake == nil || c.wake_owed.exchange(true, .Acq_Rel) do return
 	c.wake(c.wake_user)
 }
 
@@ -341,9 +341,9 @@ conn_out :: proc(c: ^Conn, o: Out) {
 }
 
 conn_call :: proc(c: ^Conn, method: string, params: string = "", done: rex.Reply_Proc = nil, user: rawptr = nil) {
-	if c == nil { return }
+	if c == nil do return
 	data, _ := strings.clone(params, os.heap_allocator())
-	conn_out(c, {kind = .Request, method = method, data = data, done = done, user = user})
+	conn_out(c, {kind = .Request, .method, .data, .done, .user})
 }
 
 conn_input :: proc(c: ^Conn, session_rex_id, block_rex_id, bytes: string) {
@@ -356,12 +356,12 @@ conn_input :: proc(c: ^Conn, session_rex_id, block_rex_id, bytes: string) {
 			kind = .Input,
 			session_rex_id = sid,
 			block_rex_id   = bid,
-			data = data,
+			.data,
 		})
 }
 
 conn_size :: proc(c: ^Conn, session_rex_id, block_rex_id: string, size: Pane_Size) {
-	if c == nil || session_rex_id == "" || block_rex_id == "" { return }
+	if c == nil || session_rex_id == "" || block_rex_id == "" do return
 	heap   := os.heap_allocator()
 	sid, _ := strings.clone(session_rex_id, heap)
 	bid, _ := strings.clone(block_rex_id, heap)
@@ -369,7 +369,7 @@ conn_size :: proc(c: ^Conn, session_rex_id, block_rex_id: string, size: Pane_Siz
 			kind = .Size,
 			session_rex_id = sid,
 			block_rex_id   = bid,
-			size = size,
+			.size,
 		})
 }
 
@@ -431,18 +431,18 @@ conn_send :: proc(c: ^Conn) {
 // A call that makes something, safe to send again: its payload (a JSON object) gets an idempotency_key, and a failure
 // of the connection (offline, closed, timeout) keeps it for the next connection instead of losing it.
 conn_call_safe :: proc(c: ^Conn, method, payload: string, done: rex.Reply_Proc = nil, user: rawptr = nil) {
-	if c == nil { return }
+	if c == nil do return
 	heap := os.heap_allocator()
 	key: [16]u8
-	crypto.rand_bytes(key[:])
+	crypto.rand_bytes(key)
 	hex_buf: [32]u8
-	hex_out, _ := base.hex_encode_into(hex_buf[:], key[:])
+	hex_out, _ := base.hex_encode_into(hex_buf, key)
 	body       := strings.trim_left_space(payload)
-	if !strings.has_prefix(body, "{") { return }
+	if !strings.has_prefix(body, "{") do return
 	sep       := strings.trim_space(body[1:]) == "}" ?"": ","
 	r, _      := memory.new(Retry, heap)
 	m_copy, _ := strings.clone(method, heap)
-	r^         = {conn = c, method = m_copy, done = done, user = user}
+	r^         = {conn = c, method = m_copy, .done, .user}
 	r.payload = fmt.to_string(`{{"idempotency_key":"{}"{}{}`,
 		string(hex_out), sep, body[1:], allocator = heap)
 	retry_send(r)
@@ -570,7 +570,7 @@ conn_run :: proc(c: ^Conn) {
 		for ep, i in c.endpoints {
 			ctrl, why = rex.control_connect(ep, APP_TITLE, APP_VERSION, conn_hooks(c), c.reconnect_tok, autostart = c.local && i == 0, ssh_transport = c.ssh_transport.load(.Acquire))
 			if ctrl != nil { c.at.store(i, .Release); break }
-			if c.stopping.load(.Acquire) { return }
+			if c.stopping.load(.Acquire) do return
 		}
 
 		if ctrl == nil {
@@ -614,7 +614,7 @@ conn_run :: proc(c: ^Conn) {
 
 		for c.state.load(.Acquire) == .Ready && !c.stopping.load(.Acquire) { thread.sleep(20 * time.Millisecond) }
 
-		if c.stopping.load(.Acquire) { return }
+		if c.stopping.load(.Acquire) do return
 		c.ctrl = nil
 		sync.mutex_lock(&c.lock)
 		lost_sess := c.ssh_sess
@@ -630,23 +630,23 @@ conn_run :: proc(c: ^Conn) {
 conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 	req        := `{"event_scope":"session","data_tickets":[{"creator_name":"com.superlogical.terminal","data_ref_id":"terminal","subprotocol":"rex.data.terminal.v1"}]}`
 	res, ec, _ := rex.control_call_wait(ctrl, "session.bootstrap", req, allocator = context.temp_allocator)
-	if ec != "" { return }
+	if ec != "" do return
 	v, err := json.parse(res, allocator = context.temp_allocator)
-	if err.kind != .None { return }
+	if err.kind != .None do return
 
 	heap := os.heap_allocator()
 	sync.mutex_lock(&c.lock)
 
 	// Reset connection-scoped attachment state
 	for entry in c.attached_sids.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		memory.free(entry.key, heap)
 	}
 
 	collections.clear(&c.attached_sids)
 
 	for entry in c.tickets.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		memory.free(entry.key, heap)
 		memory.free(entry.value, heap)
 	}
@@ -696,7 +696,7 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 	kept := collections.array_make(^Pane_View, c.panes.count, context.temp_allocator)
 
 	for entry in c.panes.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		_ = collections.append(&kept, entry.value)
 	}
 
@@ -722,10 +722,10 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 
 	if ask {
 		rex.control_call(ctrl, "session.create", `{"initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`, proc(user: rawptr, res, ec, _em: string) {
-				if ec != "" { return }
+				if ec != "" do return
 				c      := (^Conn)(user)
 				v, err := json.parse(res, allocator = context.temp_allocator)
-				if err.kind != .None { return }
+				if err.kind != .None do return
 				if sid := json_text(v, "session_id"); sid != "" { conn_attach_session(c, sid) }
 			}, c)
 	} else if !has_selected && c.sessions.count > 0 {
@@ -739,19 +739,19 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 
 // Attaches to `sid` (if not yet attached) and fetches its view.
 conn_attach_session :: proc(c: ^Conn, sid: string) {
-	if c == nil || sid == "" { return }
+	if c == nil || sid == "" do return
 	payload := fmt.temp(`{{"session_id":{}}}`, json_quoted(sid))
 	conn_call(c, "session.attach", payload, proc(user: rawptr, res, ec, _em: string) {
-			if ec != "" { return }
+			if ec != "" do return
 			c      := (^Conn)(user)
 			v, err := json.parse(res, allocator = context.temp_allocator)
-			if err.kind != .None { return }
+			if err.kind != .None do return
 			view_v := json_field(v, "view")
-			if view_v == nil { return }
+			if view_v == nil do return
 			sid      := json_text(view_v, "session_id")
 			rev      := json_int(view_v, "revision")
 			raw_view := extract_view_json(res)
-			if sid == "" || raw_view == "" { return }
+			if sid == "" || raw_view == "" do return
 			sync.mutex_lock(&c.lock)
 			if !collections.has(&c.attached_sids, sid) {
 				sid_copy, _ := strings.clone(sid, os.heap_allocator())
@@ -767,16 +767,16 @@ conn_attach_session :: proc(c: ^Conn, sid: string) {
 
 @(private = "file")
 conn_fetch_view :: proc(c: ^Conn, sid: string) {
-	if sid == "" { return }
+	if sid == "" do return
 	payload := fmt.temp(`{{"session_id":{}}}`, json_quoted(sid))
 	conn_call(c, "session.view", payload, proc(user: rawptr, res, ec, _em: string) {
-			if ec != "" { return }
+			if ec != "" do return
 			c      := (^Conn)(user)
 			v, err := json.parse(res, allocator = context.temp_allocator)
-			if err.kind != .None { return }
+			if err.kind != .None do return
 			sid := json_text(v, "session_id")
 			rev := json_int(v, "revision")
-			if sid == "" { return }
+			if sid == "" do return
 			sync.mutex_lock(&c.lock)
 			conn_view_set_locked(c, sid, rev, res)
 			conn_rebuild_model_locked(c)
@@ -790,7 +790,7 @@ conn_fetch_view :: proc(c: ^Conn, sid: string) {
 // status dots populate on startup without attaching PTY streams.
 @(private = "file")
 conn_probe_view_blocks :: proc(c: ^Conn, sid: string, view_v: json.Value) {
-	if c == nil || sid == "" || view_v == nil { return }
+	if c == nil || sid == "" || view_v == nil do return
 	win_slice, _ := json.as_array(json_field(view_v, "windows"))
 
 	for wv in win_slice {
@@ -811,10 +811,10 @@ conn_probe_view_blocks :: proc(c: ^Conn, sid: string, view_v: json.Value) {
 @(private = "file")
 conn_refresh_sessions :: proc(c: ^Conn) {
 	conn_call(c, "session.list", "", proc(user: rawptr, res, ec, _em: string) {
-			if ec != "" { return }
+			if ec != "" do return
 			c      := (^Conn)(user)
 			v, err := json.parse(res, allocator = context.temp_allocator)
-			if err.kind != .None { return }
+			if err.kind != .None do return
 			sync.mutex_lock(&c.lock)
 			conn_sessions_replace_locked(c, json_field(v, "sessions"))
 			conn_rebuild_model_locked(c)
@@ -877,7 +877,7 @@ conn_sessions_replace_locked :: proc(c: ^Conn, arr_val: json.Value) {
 
 	collections.clear(&c.sessions)
 	arr, ok := json.as_array(arr_val)
-	if !ok { return }
+	if !ok do return
 
 	for sv in arr {
 		sid := json_text(sv, "session_id")
@@ -912,7 +912,7 @@ conn_view_set_locked :: proc(c: ^Conn, sid: string, rev: i64, raw_view: string) 
 
 conn_rebuild_model_locked :: proc(c: ^Conn) {
 	m := model_from_rex(collections.to_slice(&c.sessions), &c.views, &c.live, c.label)
-	if m == nil { return }
+	if m == nil do return
 	c.serial += 1
 	m.serial  = c.serial
 	old      := c.model
@@ -925,12 +925,12 @@ conn_rebuild_model_locked :: proc(c: ^Conn) {
 extract_view_json :: proc(raw: string) -> string {
 	needle := `"view":`
 	idx    := strings.index_string(raw, needle)
-	if idx < 0 { return "" }
+	if idx < 0 do return ""
 	i := idx + len(needle)
 
 	for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r') { i += 1 }
 
-	if i >= len(raw) || raw[i] != '{' { return "" }
+	if i >= len(raw) || raw[i] != '{' do return ""
 	start := i
 	d, in_str, esc := 0, false, false
 
@@ -942,7 +942,7 @@ extract_view_json :: proc(raw: string) -> string {
 		}
 		if ch == '"' { in_str = true } else if ch == '{' { d += 1 } else if ch == '}' {
 			d -= 1
-			if d == 0 { return raw[start:j + 1] }
+			if d == 0 do return raw[start:j + 1]
 		}
 	}
 
@@ -952,7 +952,7 @@ extract_view_json :: proc(raw: string) -> string {
 // The interface's side: each host's newer model; for the host shown, attaches every tab's panes of the shown session,
 // detaches the ones that went. When the local server is away and no session is shown, switches to a ready remote host.
 model_take :: proc(app: ^App) {
-	if app.hosts == nil { return }
+	if app.hosts == nil do return
 	hosts_follow(app)
 	list := hosts_shown(app.hosts)
 
@@ -976,7 +976,7 @@ model_take :: proc(app: ^App) {
 			}
 		}
 		if target != nil && target.model != nil {
-			found_id: u32 = 0
+			found_id: u32
 
 			for &cand in target.model.sessions {
 				if cand.rex_id == app.restore_session { found_id = cand.id; break }
@@ -1000,7 +1000,7 @@ model_take :: proc(app: ^App) {
 		local_ready := app.hosts.local.conn != nil && app.hosts.local.conn.state.load(.Acquire) == .Ready
 		if !local_ready {
 			for h in list {
-				if h == app.hosts.local || h.conn == nil { continue }
+				if h == app.hosts.local || h.conn == nil do continue
 				if h.conn.state.load(.Acquire) == .Ready && h.model != nil && len(h.model.sessions) > 0 {
 					host_show(app, h, h.model.sessions[0].id, user_action = false)
 					break
@@ -1013,7 +1013,7 @@ model_take :: proc(app: ^App) {
 @(private = "file")
 host_take :: proc(app: ^App, h: ^Host) {
 	c := h.conn
-	if c == nil { return }
+	if c == nil do return
 	c.wake_owed.store(false, .Release)
 	sync.mutex_lock(&c.lock)
 	if c.model != nil && c.model.serial != h.model_serial {
@@ -1058,7 +1058,7 @@ host_take :: proc(app: ^App, h: ^Host) {
 
 model_reconcile :: proc(app: ^App) {
 	m := app.model
-	if m == nil || app.conn == nil { return }
+	if m == nil || app.conn == nil do return
 	s := model_session(m, app.session)
 	if s != nil && tab_window(app, s.id, 0) != nil { s = nil }
 	if s == nil {
@@ -1079,7 +1079,7 @@ model_reconcile :: proc(app: ^App) {
 		if s == nil {
 			// Prefer a session that already has tabs loaded (the bootstrapped/attached one), else the first session.
 			for &cand in m.sessions {
-				if tab_window(app, cand.id, 0) != nil { continue }
+				if tab_window(app, cand.id, 0) != nil do continue
 				if s == nil { s = &cand }
 				if len(cand.tabs) > 0 { s = &cand; break }
 			}
@@ -1118,16 +1118,16 @@ model_reconcile :: proc(app: ^App) {
 
 // A host can own visible panes even when the main window shows another computer.
 window_panes :: proc(app: ^App, h: ^Host, c: ^Conn, m: ^Model, s: ^Session_M) {
-	if c == nil { return }
+	if c == nil do return
 	live := collections.map_make(u32, bool, 16, context.temp_allocator)
 	tabs := collections.array_make(^Tab_M, 8, context.temp_allocator)
 	if s != nil { for &tab in s.tabs { collections.append(&tabs, &tab) } }
 	windows := collections.to_slice(&app.tab_windows)
 
 	for w in windows {
-		if h == nil || w.address.host != rex_id_u32(h.id) { continue }
+		if h == nil || w.address.host != rex_id_u32(h.id) do continue
 		other := model_session(m, w.address.session)
-		if other == nil || other == s { continue }
+		if other == nil || other == s do continue
 		if w.address.tab == 0 {
 			for &tab in other.tabs { collections.append(&tabs, &tab) }
 		} else if window_for(windows, h, other.id, 0) == nil {

@@ -21,9 +21,9 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	app := (^App)(h.user)
 	if h != &app.main {
 		for &w in collections.to_slice(&app.tab_windows) {
-			if w.win != h.win { continue }
+			if w.win != h.win do continue
 			source := tab_host(app, w.address)
-			if source == nil { return events }
+			if source == nil do return events
 			old := tab_enter(app, &w, source)
 			defer tab_leave(app, &w, old)
 			return terminal_input(h, events)
@@ -44,14 +44,14 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Ev
 	keyboard      := (covered || find_has_keys || (h == &app.main && sidebar_filter_focused(app))) ? nil: focused_pane(app)
 
 	for e in events {
-		if review_notification_event(app, e) { continue }
-		if quick_input(app, keyboard, e) { continue }
+		if review_notification_event(app, e) do continue
+		if quick_input(app, keyboard, e) do continue
 		if app.tab_out.phase != .Idle && e.kind == .Key_Press && e.key == .Escape {
 			ui.tab_out_cancel(&app.tab_out)
 			app.tab_drag = {}
 			continue
 		}
-		if h == &app.main && pane_drag_event(app, e, covered) { continue }
+		if h == &app.main && pane_drag_event(app, e, covered) do continue
 		if (app.tab_out.phase != .Idle || app.tab_drag.tab != 0) && (e.kind == .Mouse_Move || e.kind == .Mouse_Release) {
 			_ = collections.append(&kept, e)
 			continue
@@ -69,11 +69,11 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Ev
 				continue
 			}
 		case .Key_Press:
-			if h == &app.main && action_key(e.key, e.mods, app) { break }
+			if h == &app.main && action_key(e.key, e.mods, app) do break
 			// (while the find bar is open, F3 / Shift+F3 step matches even when the terminal has focus)
 			if find_open_now && e.key == .F3 && (e.mods == {} || e.mods == { .Shift }) { break }
 			// (the toolkit's debug window: its key is read at the end of the build, so a shell must not take it first)
-			if ui.DEBUG_WINDOW && e.key == .D && e.mods == { .Ctrl, .Alt, .Shift } { break }
+			if ui.DEBUG_WINDOW && e.key == .D && e.mods == { .Ctrl, .Alt, .Shift } do break
 			pv = keyboard
 			if pv != nil { out = termview.event(&pv.view, e) }
 		case .Drop_Enter, .Drop_Over:
@@ -116,15 +116,15 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Ev
 			pv = keyboard
 			if pv != nil { out = termview.event(&pv.view, e) }
 		case .Scroll, .Mouse_Press:
-			if covered { break }
+			if covered do break
 			pv = pane_at(app, e.pos)
-			if pv == nil { break }
+			if pv == nil do break
 			if e.kind == .Mouse_Press && pv.id != app.focus { pane_focus(app, pv.id) }
 			out = termview.event(&pv.view, e)
 		case .Mouse_Release, .Mouse_Move:
 			pv = pane_pressed(app)
 			if pv == nil && !covered { pv = pane_at(app, e.pos) }
-			if pv == nil { break }
+			if pv == nil do break
 			was := pv.view.press
 			out  = termview.event(&pv.view, e)
 			// (a selection made with the pointer: to the clipboard at once, when the settings say so)
@@ -141,7 +141,7 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Ev
 
 @(private = "file")
 outcome :: proc(app: ^App, pv: ^Pane_View, out: termview.Outcome, at: [2]f32) {
-	if pv == nil { return }
+	if pv == nil do return
 	switch out {
 	case .Ignored, .Taken:
 	case .Copy: copy_selection(app)
@@ -156,17 +156,17 @@ outcome :: proc(app: ^App, pv: ^Pane_View, out: termview.Outcome, at: [2]f32) {
 // The pane under `p` in the window, by the last frame's layout (nil: none).
 pane_at :: proc(app: ^App, p: [2]f32) -> ^Pane_View {
 	c := app.conn
-	if c == nil { return nil }
+	if c == nil do return nil
 	sync.mutex_lock(&c.lock)
 	defer sync.mutex_unlock(&c.lock)
 	t := shown_tab(app)
-	if t == nil { return nil }
+	if t == nil do return nil
 	ids := collections.array_make(u32, 0, context.temp_allocator)
 	node_panes_m(t.layout, &ids)
 
 	for id in collections.to_slice(&ids) {
 		pv, _ := collections.get(&c.panes, id)
-		if pv != nil && termview.contains(&pv.view, p) { return pv }
+		if pv != nil && termview.contains(&pv.view, p) do return pv
 	}
 
 	return nil
@@ -175,12 +175,12 @@ pane_at :: proc(app: ^App, p: [2]f32) -> ^Pane_View {
 // The pane that holds a press (its release comes wherever the pointer is).
 pane_pressed :: proc(app: ^App) -> ^Pane_View {
 	c := app.conn
-	if c == nil { return nil }
+	if c == nil do return nil
 	sync.mutex_lock(&c.lock)
 	defer sync.mutex_unlock(&c.lock)
 
 	for entry in c.panes.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		if entry.value.view.press != .None && tab_pane(shown_tab(app), entry.key) != nil { return entry.value }
 	}
 
@@ -192,7 +192,7 @@ pane_pressed :: proc(app: ^App) -> ^Pane_View {
 
 event_take :: proc(app: ^App, text: string, c: ^Conn) {
 	v, err := json.parse(text, allocator = context.temp_allocator)
-	if err.kind != .None { return }
+	if err.kind != .None do return
 	pane := u32(json_int(v, "pane"))
 	switch json_text(v, "event") {
 	case "perform":
@@ -240,7 +240,7 @@ perform :: proc(app: ^App, c: ^Conn, call_id, action, url: string) {
 // Whether a pane is in the tab shown.
 pane_shown :: proc(app: ^App, pane: u32) -> bool {
 	t := shown_tab(app)
-	if t == nil { return false }
+	if t == nil do return false
 	return tab_pane(t, pane) != nil
 }
 
@@ -248,11 +248,11 @@ PANE_MENU :: "###pane_menu"
 
 // Shell-quotes dropped file paths (space-separated) so dropping files onto a terminal inserts safe arguments.
 shell_quote_paths :: proc(paths: []string, allocator: Allocator = context.temp_allocator) -> string {
-	if len(paths) == 0 { return "" }
+	if len(paths) == 0 do return ""
 	b := strings.builder_make(64, allocator)
 
 	for p, i in paths {
-		if p == "" { continue }
+		if p == "" do continue
 		if i > 0 { _ = strings.builder_write_byte(&b, ' ') }
 		needs_quote := false
 

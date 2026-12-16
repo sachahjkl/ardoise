@@ -28,7 +28,7 @@ updates_init :: proc(app: ^App) {
 // At each turn of the loop: what changed is announced.
 app_updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates)
-	if !changed { return }
+	if !changed do return
 	host.host_settle(&app.main)
 	prev := app.update_phase
 	app.update_phase = st.phase
@@ -36,7 +36,7 @@ app_updates_follow :: proc(app: ^App) {
 		ui.announce(&app.announcer, bad ? .Bad: .Info, words)
 		return
 	}
-	if st.phase == prev { return }
+	if st.phase == prev do return
 	#partial switch st.phase {
 	case .Available:
 		if app.updates.mode != .Install {

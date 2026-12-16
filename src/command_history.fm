@@ -30,7 +30,7 @@ Command_Log :: struct {
 }
 
 history_release :: proc(log: ^Command_Log) {
-	if log == nil || log.refs.sub(1, .Acq_Rel) != 1 { return }
+	if log == nil || log.refs.sub(1, .Acq_Rel) != 1 do return
 	heap := os.heap_allocator()
 
 	for e in log.entries { memory.free(e.text, heap); memory.free(e.folder, heap) }
@@ -41,10 +41,10 @@ history_release :: proc(log: ^Command_Log) {
 // Ghostty calls this on the stream thread under the screen lock. Snapshot replay is not a new command.
 command_prompt :: proc(user: rawptr, event: ^vt.Terminal_Semantic_Prompt) {
 	pv := (^Pane_View)(user)
-	if !pv.loaded.load(.Acquire) || pv.gone.load(.Acquire) { return }
+	if !pv.loaded.load(.Acquire) || pv.gone.load(.Acquire) do return
 	start := event.kind == vt.SEMANTIC_PROMPT_OUTPUT_START
 	end   := event.kind == vt.SEMANTIC_PROMPT_COMMAND_END
-	if !start && !end && event.kind != vt.SEMANTIC_PROMPT_PROMPT_START { return }
+	if !start && !end && event.kind != vt.SEMANTIC_PROMPT_PROMPT_START do return
 	heap := os.heap_allocator()
 	text := vt.text(event.command)
 	b    := strings.builder_make(0, heap)
@@ -58,7 +58,7 @@ command_prompt :: proc(user: rawptr, event: ^vt.Terminal_Semantic_Prompt) {
 	defer sync.mutex_unlock(&c.lock)
 	l := live_of_locked(c, pv.rex_id)
 	if l.history == nil {
-		if !start { return }
+		if !start do return
 		l.history, _ = memory.new(Command_Log, heap)
 		l.history.refs.store(1, .Release)
 	}
@@ -71,7 +71,7 @@ command_prompt :: proc(user: rawptr, event: ^vt.Terminal_Semantic_Prompt) {
 		e.status, e.has_status = event.exit_code, event.has_exit_code
 	}
 	log.running = false
-	if !start || text == "" || len(text) > 8192 { return }
+	if !start || text == "" || len(text) > 8192 do return
 	e := &log.entries[log.next]
 	memory.free(e.text, heap)
 	memory.free(e.folder, heap)
@@ -94,11 +94,11 @@ command_cells :: proc(pv: ^Pane_View, b: ^strings.Builder) {
 
 	for first := last; first >= max(0, last - 16); first -= 1 {
 		point.value.coordinate = {y = u32(first)}
-		if vt.terminal_grid_ref(s.term, point, &ref) != vt.SUCCESS { return }
+		if vt.terminal_grid_ref(s.term, point, &ref) != vt.SUCCESS do return
 		row: vt.Row
 		prompt: u8
 		if vt.grid_ref_row(&ref, &row) != vt.SUCCESS || vt.row_get(row, vt.ROW_DATA_SEMANTIC_PROMPT, &prompt) != vt.SUCCESS { return }
-		if prompt != vt.ROW_SEMANTIC_PROMPT { continue }
+		if prompt != vt.ROW_SEMANTIC_PROMPT do continue
 
 		for y in first..<last + 1 {
 			for x in 0..<s.cols {
@@ -121,7 +121,7 @@ command_cells :: proc(pv: ^Pane_View, b: ^strings.Builder) {
 
 focused_history :: proc(app: ^App) -> ^Command_Log {
 	pv := focused_pane(app)
-	if pv == nil { return nil }
+	if pv == nil do return nil
 	c := pv.conn
 	sync.mutex_lock(&c.lock)
 	defer sync.mutex_unlock(&c.lock)
@@ -137,7 +137,7 @@ History_Job :: struct {
 	question: ui.Palette_Question,
 }
 
-history_read :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
+history_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palette_Question) {
 	app := (^App)(src.user)
 	log := focused_history(app)
 	if log == nil {
@@ -170,14 +170,14 @@ history_answer :: proc(data: rawptr) {
 			detail = fmt.temp("{} ms{}{}", i64(e.elapsed / time.Millisecond), detail != "" ?" · ": "", detail)
 		}
 		if e.has_status { detail = fmt.to_string("exit {} · {}", e.status, detail, allocator = al) }
-		it = ui.palette_item_clone({id = fmt.temp("{}\x00{}", i, e.text), title = e.text, detail = detail, last = detail}, al)
+		it = ui.palette_item_clone({id = fmt.temp("{}\x00{}", i, e.text), title = e.text, .detail, last = detail}, al)
 	}
 
 	sync.mutex_unlock(&log.lock)
 	ui.palette_answer(job.question, &a)
 }
 
-history_act :: proc(p: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
+history_act :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palette_Choice) {
 	command_to_clipboard((^App)(src.user), c.id[strings.index_byte(c.id, 0) + 1:])
 }
 

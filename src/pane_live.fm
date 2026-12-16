@@ -45,7 +45,7 @@ pane_live_free :: proc(c: ^Conn) {
 	heap := os.heap_allocator()
 
 	for entry in c.live.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		memory.free(entry.key, heap)
 		l := entry.value
 		history_release(l.history)
@@ -78,7 +78,7 @@ program_name :: proc(p: json.Value) -> string {
 // A folder as a program reports it: a file:// URL (OSC 7, with its host) or a path.
 @(private = "file")
 pwd_path :: proc(pwd: string) -> string {
-	if !strings.has_prefix(pwd, "file://") { return pwd }
+	if !strings.has_prefix(pwd, "file://") do return pwd
 	rest := pwd[len("file://"):]
 	if i := strings.index_byte(rest, '/'); i >= 0 { return location.percent_decode(rest[i:]) }
 	return rest
@@ -98,7 +98,7 @@ status_set :: proc(l: ^Pane_Live, rec: json.Value) {
 // bell, a notification, a copy, an exit) goes to the interface's events.
 pane_live_event :: proc(c: ^Conn, pl: json.Value) {
 	bid := json_text(pl, "block_id")
-	if bid == "" { return }
+	if bid == "" do return
 	p    := json_field(pl, "payload")
 	pane := rex_id_u32(bid)
 	heap := os.heap_allocator()
@@ -164,7 +164,7 @@ pane_live_probe :: proc(c: ^Conn, session_rex_id, block_rex_id: string) {
 	asked   := l.probed
 	l.probed = true
 	sync.mutex_unlock(&c.lock)
-	if asked { return }
+	if asked do return
 	args := fmt.temp(`{{"session_id":{},"block_id":{},"args":{{}}}}`,
 		json_quoted(session_rex_id), json_quoted(block_rex_id))
 	Probe :: struct { c: ^Conn, block: string, method: string }
@@ -189,9 +189,9 @@ pane_live_probe :: proc(c: ^Conn, session_rex_id, block_rex_id: string) {
 					memory.free(pr.block, h)
 					memory.free(pr, h)
 				}
-				if ec != "" { return }
+				if ec != "" do return
 				v, err := json.parse(res, allocator = context.temp_allocator)
-				if err.kind != .None { return }
+				if err.kind != .None do return
 				sync.mutex_lock(&c.lock)
 				l := live_of_locked(c, pr.block)
 				switch pr.method {
@@ -217,7 +217,7 @@ pane_live_probe :: proc(c: ^Conn, session_rex_id, block_rex_id: string) {
 
 // The live state of a pane into the model's copy of it (the model's allocator).
 pane_live_copy :: proc(alloc: Allocator, p: ^Pane_M, l: ^Pane_Live) {
-	if l == nil { return }
+	if l == nil do return
 	p.review = l.review
 	if l.title != "" { p.title, _ = strings.clone(l.title, alloc) }
 	p.pwd, _         = strings.clone(l.pwd, alloc)

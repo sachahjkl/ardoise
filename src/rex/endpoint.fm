@@ -18,9 +18,9 @@ REX_TAILSCALE_SERVE_PORT :: 7297
 // Parses `ssh://[user@]host[/remote/sock]`; defaults `remote_sock` to `/run/rex/server.sock`.
 parse_ssh_endpoint :: proc(endpoint: string) -> (dest, remote_sock: string, ok: bool) {
 	e := strings.trim_space(endpoint)
-	if !strings.has_prefix(e, "ssh://") { return }
+	if !strings.has_prefix(e, "ssh://") do return
 	rest := e[len("ssh://"):]
-	if rest == "" { return }
+	if rest == "" do return
 	if slash := strings.index_byte(rest, '/'); slash >= 0 {
 		dest        = rest[:slash]
 		remote_sock = rest[slash:]
@@ -29,22 +29,22 @@ parse_ssh_endpoint :: proc(endpoint: string) -> (dest, remote_sock: string, ok: 
 		dest        = rest
 		remote_sock = DEFAULT_REMOTE_REX_SOCK
 	}
-	if dest == "" { return }
+	if dest == "" do return
 	return dest, remote_sock, true
 }
 
 // Whether `endpoint` is a bare hostname (no scheme, no port, no path), eligible for SSH fallback if HTTPS does not answer.
 is_bare_host :: proc(endpoint: string) -> bool {
 	e := strings.trim_space(endpoint)
-	if e == "" { return false }
+	if e == "" do return false
 
 	for prefix in ([]string { "unix://", "ssh://", "ws://", "wss://", "http://", "https://", "npipe:", "/", "\\" }) {
-		if strings.has_prefix(e, prefix) { return false }
+		if strings.has_prefix(e, prefix) do return false
 	}
 
-	if strings.index_any(e, "/?#") >= 0 { return false }
-	if has_port(e) { return false }
-	if strings.count(e, ":") > 1 { return false }
+	if strings.index_any(e, "/?#") >= 0 do return false
+	if has_port(e) do return false
+	if strings.count(e, ":") > 1 do return false
 	return true
 }
 
@@ -90,28 +90,28 @@ parse_tcp_url :: proc(url: string) -> (host: string, port: u16, path: string, ok
 	authority := slash < 0 ?rest: rest[:slash]
 	path       = slash < 0 ?"/": rest[slash:]
 	if path == "" || path[0] != '/' { path = "/" }
-	if authority == "" || strings.contains_rune(authority, '@') { return }
+	if authority == "" || strings.contains_rune(authority, '@') do return
 	port = 80
 	if strings.has_prefix(authority, "[") {
 		close := strings.index_byte(authority, ']')
-		if close <= 1 { return }
+		if close <= 1 do return
 		host   = authority[1:close]
 		after := authority[close + 1:]
 		if after != "" {
-			if len(after) < 2 || after[0] != ':' { return }
+			if len(after) < 2 || after[0] != ':' do return
 			p, pok := strconv.parse_int(after[1:], 10)
-			if !pok || p <= 0 || p > 65535 { return }
+			if !pok || p <= 0 || p > 65535 do return
 			port = u16(p)
 		}
 		return host, port, path, true
 	}
 	if colon := strings.last_index_byte(authority, ':'); colon >= 0 {
 		// Multiple colons without brackets is not a valid host:port authority.
-		if strings.index_byte(authority[:colon], ':') >= 0 { return }
+		if strings.index_byte(authority[:colon], ':') >= 0 do return
 		host = authority[:colon]
-		if host == "" { return }
+		if host == "" do return
 		p, pok := strconv.parse_int(authority[colon + 1:], 10)
-		if !pok || p <= 0 || p > 65535 { return }
+		if !pok || p <= 0 || p > 65535 do return
 		port = u16(p)
 		return host, port, path, true
 	}
@@ -123,10 +123,10 @@ parse_tcp_url :: proc(url: string) -> (host: string, port: u16, path: string, ok
 @(private = "file")
 has_port :: proc(e: string) -> bool {
 	i := strings.last_index_byte(e, ':')
-	if i < 0 || i == len(e) - 1 || strings.index_byte(e, '/') >= 0 { return false }
-	if strings.count(e, ":") > 1 && !strings.has_prefix(e, "[") { return false }
+	if i < 0 || i == len(e) - 1 || strings.index_byte(e, '/') >= 0 do return false
+	if strings.count(e, ":") > 1 && !strings.has_prefix(e, "[") do return false
 
-	for c in e[i + 1:] { if c < '0' || c > '9' { return false } }
+	for c in e[i + 1:] { if c < '0' || c > '9' do return false }
 
 	return true
 }
@@ -138,14 +138,14 @@ ws_connect_endpoint :: proc(endpoint, path, subprotocol: string, autostart: bool
 	url := endpoint_url(endpoint, path)
 	if url == "" {
 		tr, dwhy := dial_endpoint(endpoint, autostart)
-		if tr == nil { return nil, dwhy }
+		if tr == nil do return nil, dwhy
 		return ws_open(tr, "rex", path, subprotocol)
 	}
 	if strings.has_prefix(url, "ws://") {
 		host, port, req_path, ok := parse_tcp_url(url)
 		if !ok { return nil, fmt.temp("invalid address: {}", endpoint) }
 		tr, dwhy := dial_tcp(host, port, 5 * time.Second)
-		if tr == nil { return nil, dwhy }
+		if tr == nil do return nil, dwhy
 		host_hdr: string
 		if strings.contains_rune(host, ':') {
 			host_hdr = port == 80 ?fmt.temp("[{}]", host): fmt.temp("[{}]:{}", host, int(port))

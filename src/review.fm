@@ -33,7 +33,7 @@ review_phase :: proc(status: string) -> Review_Phase {
 
 review_status :: proc(clock: ^Review_Clock, status: string) {
 	phase := review_phase(status)
-	if phase == clock.agent { return }
+	if phase == clock.agent do return
 	clock.agent, clock.since = phase, review_now()
 }
 
@@ -64,10 +64,10 @@ review_event :: proc(c: ^Conn, l: ^Pane_Live, pane: u32, name: string, p: json.V
 	case:
 		return
 	}
-	if clock.command != .Working { return }
+	if clock.command != .Working do return
 	clock.duration = review_now() - clock.started
 	clock.command  = code > 0 || l.progress_error ? .Failed: .Done
-	if clock.duration < LONG_COMMAND_MS { return }
+	if clock.duration < LONG_COMMAND_MS do return
 	if l.progress_error && code < 0 { code = 1 }
 	_ = collections.append(&c.events, fmt.to_string(`{{"event":"command_finished","pane":{},"elapsed_ms":{},"code":{}}}`,
 			pane, clock.duration, code, allocator = os.heap_allocator()))
@@ -152,7 +152,7 @@ review_open :: proc(app: ^App) {
 
 review_time :: proc(ms: i64) -> string {
 	seconds := ms / 1000
-	if seconds < 60 { return fmt.temp("{}s", seconds) }
+	if seconds < 60 do return fmt.temp("{}s", seconds)
 	return fmt.temp("{}m {}s", seconds / 60, seconds % 60)
 }
 
@@ -176,11 +176,11 @@ review_next :: proc(hosts: []^Host, current: ^Host, focus: u32) -> (^Host, Revie
 	past := false
 
 	for h in hosts {
-		if !review_ready(h) { continue }
+		if !review_ready(h) do continue
 
 		for row in h.model.review {
 			if row.phase == .Waiting {
-				if past { return h, row }
+				if past do return h, row
 				if first == nil { first, first_row = h, row }
 			}
 			if h == current && row.pane.id == focus { past = true }
@@ -204,7 +204,7 @@ review_jump :: proc(user: rawptr) {
 // The desktop can keep a click target long after the in-window toast has disappeared.
 review_target :: proc(app: ^App) -> ^Review_Target {
 	for &target in app.review.targets {
-		if target.pending || target.id != 0 { continue }
+		if target.pending || target.id != 0 do continue
 		used := false
 
 		for toast in app.main.state.toasts {
@@ -227,10 +227,10 @@ review_notification_done :: proc(user: rawptr, id: platform.Notification_Id, ok:
 
 review_notification_event :: proc(app: ^App, e: platform.Event) -> bool {
 	if e.kind != .Notification_Click && e.kind != .Notification_Closed { return false }
-	if e.notification.id == 0 { return false }
+	if e.notification.id == 0 do return false
 
 	for &target in app.review.targets {
-		if target.id != e.notification.id { continue }
+		if target.id != e.notification.id do continue
 		if e.kind == .Notification_Click {
 			if !app.headless { platform.raise_window(app.main.win) }
 			review_jump(&target)
@@ -243,19 +243,19 @@ review_notification_event :: proc(app: ^App, e: platform.Event) -> bool {
 }
 
 review_notify :: proc(app: ^App, c: ^Conn, pane: u32, title, body: string) {
-	if app.announcer.mode == .Off { return }
+	if app.announcer.mode == .Off do return
 	if app.main.win.active && app.conn == c && pane_shown(app, pane) && (app.pane_zoomed == 0 || app.pane_zoomed == pane) { return }
 	heading := title != "" ?title: APP_TITLE
 
 	for h in hosts_shown(app.hosts) {
-		if h.conn != c || h.model == nil { continue }
+		if h.conn != c || h.model == nil do continue
 
 		for s in h.model.sessions {
 			for &t in s.tabs {
 				p := tab_pane(&t, pane)
-				if p == nil { continue }
+				if p == nil do continue
 				target := review_target(app)
-				if target == nil { return }
+				if target == nil do return
 				heap      := os.heap_allocator()
 				target.app = app
 				target.host, _    = strings.clone(h.label, heap)

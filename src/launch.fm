@@ -45,7 +45,7 @@ launch :: proc(app: ^App, kind: Launch_Kind, path: string) {
 	}
 	l, _         := memory.new(Launch, alloc)
 	path_copy, _ := strings.clone(path, alloc)
-	l^ = {app = app, kind = kind, path = path_copy, headless = app.headless}
+	l^ = {.app, .kind, path = path_copy, headless = app.headless}
 	if !tasks.add(&app.pool, launch_run, l) { launch_free(l) }
 }
 

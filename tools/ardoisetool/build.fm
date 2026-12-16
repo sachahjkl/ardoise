@@ -37,7 +37,7 @@ check_vt_binding :: proc(_: toolbox.Project) -> bool {
 
 read_bytes :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
 	data, err := os.read_entire_file(path, allocator)
-	if err != .None { return nil, false }
+	if err != .None do return nil, false
 	return data, true
 }
 
@@ -49,7 +49,7 @@ read_text :: proc(path: string) -> string {
 // A folder, with its parents.
 make_folder :: proc(path: string) -> bool {
 	err := os.make_directory_all(path)
-	if err == .None || os.is_dir(path) { return true }
+	if err == .None || os.is_dir(path) do return true
 	fmt.eprintln("cannot make the folder {}: {}", path, int(err))
 	return false
 }
@@ -57,7 +57,7 @@ make_folder :: proc(path: string) -> bool {
 // Every file under `dir`.
 files_under :: proc(dir: string, out: ^collections.Array(string)) {
 	entries, err := os.read_directory(dir, context.temp_allocator)
-	if err != .None { return }
+	if err != .None do return
 
 	for e in entries {
 		if e.is_dir { files_under(e.fullpath, out); continue }

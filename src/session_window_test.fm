@@ -11,14 +11,14 @@ wait_sidebar_window :: proc(s: ^session.Session, app: ^App) -> ^session.Session 
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil && app.tab_windows.data[0].win.active
 		}, "sidebar item detached")
-	if app.tab_windows.count != 1 { return nil }
+	if app.tab_windows.count != 1 do return nil
 	return session.view_window(s, &app.views, TAB_VIEW, tab_instance(app.tab_windows.data[0].address))
 }
 
 @(test)
 sidebar_session_keeps_tabs_and_splits :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	id, first  := app.session, shown_tab(app).id
 	first_pane := focused_pane(app)
@@ -41,7 +41,7 @@ sidebar_session_keeps_tabs_and_splits :: proc(t: ^testing.T) {
 	testing.expect(t, row.transparency > 0 && row.transparency < 1)
 	session.release(s, {1100, 340})
 	other := wait_sidebar_window(s, app)
-	if !testing.expect(t, other != nil) { return }
+	if !testing.expect(t, other != nil) do return
 	testing.expect(t, shown_session(app) == nil && session.find(s, name) == nil)
 	session.click(other, fmt.temp("session_tab_{}", first))
 	session.frame(other)
@@ -57,9 +57,9 @@ sidebar_session_keeps_tabs_and_splits :: proc(t: ^testing.T) {
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.tab_windows.count == 2 && app.tab_windows.data[1].win != nil && app.tab_windows.data[1].win.active
 		}, "split tab detaches from its session window")
-	if !testing.expect_value(t, app.tab_windows.count, 2) { return }
+	if !testing.expect_value(t, app.tab_windows.count, 2) do return
 	child := session.view_window(s, &app.views, TAB_VIEW, tab_instance(app.tab_windows.data[1].address))
-	if !testing.expect(t, child != nil) { return }
+	if !testing.expect(t, child != nil) do return
 	dest  := session.center(session.wait_box(other, "session_tabs_0"))
 	delta := platform.client_origin(other.win) - platform.client_origin(child.win)
 	dest  += {f32(delta.x) + 10, f32(delta.y)}
@@ -80,7 +80,7 @@ sidebar_session_keeps_tabs_and_splits :: proc(t: ^testing.T) {
 @(test)
 sidebar_session_returns_to_pin_group :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	target := app.session
 	session.move(s, session.center(session.wait_box(s, fmt.temp("sess_{:x}_{}", uintptr(app.host), target))))
@@ -93,7 +93,7 @@ sidebar_session_returns_to_pin_group :: proc(t: ^testing.T) {
 	id := app.session
 	session.drag(s, session.center(session.wait_box(s, fmt.temp("sess_{:x}_{}", uintptr(app.host), id))), {1100, 340})
 	other := wait_sidebar_window(s, app)
-	if !testing.expect(t, other != nil) { return }
+	if !testing.expect(t, other != nil) do return
 	dest  := session.wait_box(s, fmt.temp("sess_{:x}_{}", uintptr(app.host), target))
 	delta := platform.client_origin(s.win) - platform.client_origin(other.win)
 	point := session.center(dest) + [2]f32 {f32(delta.x), f32(delta.y) - 5}
@@ -112,14 +112,14 @@ sidebar_session_returns_to_pin_group :: proc(t: ^testing.T) {
 @(test)
 sidebar_tab_returns_on_close :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
-	if !ok { return }
+	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	pane := focused_pane(app)
 	name := fmt.temp("stab_{:x}_{}_{}", uintptr(app.host), app.session, shown_tab(app).id)
 	session.click(s, fmt.temp("sess_chev_{:x}_{}", uintptr(app.host), app.session))
 	session.drag(s, session.center(session.wait_box(s, name)), {1100, 340})
 	other := wait_sidebar_window(s, app)
-	if !testing.expect(t, other != nil) { return }
+	if !testing.expect(t, other != nil) do return
 	testing.expect(t, shown_tab(app) == nil && session.find(s, name) == nil)
 	session.system_close(other)
 	session.wait_until(s, pane, proc(s: ^session.Session, pane: ^Pane_View) -> bool {

@@ -8,9 +8,9 @@ i18n :: #import "trame:i18n"
 Pane_Address :: struct { host, session, block: u32 }
 
 remember_pane :: proc(app: ^App) {
-	if app.host == nil || app.focus == 0 || app.session == 0 { return }
+	if app.host == nil || app.focus == 0 || app.session == 0 do return
 	next := Pane_Address {rex_id_u32(app.host.id), app.session, app.focus}
-	if next == app.current_pane { return }
+	if next == app.current_pane do return
 	app.previous_pane, app.current_pane = app.current_pane, next
 }
 
@@ -27,7 +27,7 @@ show_block :: proc(app: ^App, h: ^Host, s: ^Session_M, id: u32) -> bool {
 	if s == nil || h.conn == nil || h.conn.state.load(.Acquire) != .Ready { return false }
 
 	for &t in s.tabs {
-		if tab_pane(&t, id) == nil { continue }
+		if tab_pane(&t, id) == nil do continue
 		app.focus_asked   = 0
 		app.settings_open = false
 		if w := window_owner(app, h, s.id, t.id); w != nil {
@@ -62,8 +62,8 @@ return_to_pane :: proc(app: ^App) {
 
 // Match the innermost divider first. In a nested split the immediate parent can have the other axis.
 divider_for :: proc(n: ^Node_M, pane: u32, axis: Axis_M) -> (divider: ^Node_M, contains: bool) {
-	if n == nil { return nil, false }
-	if n.a == nil { return nil, n.pane == pane }
+	if n == nil do return nil, false
+	if n.a == nil do return nil, n.pane == pane
 	d, found := divider_for(n.a, pane, axis)
 	if !found { d, found = divider_for(n.b, pane, axis) }
 	if found && d == nil && n.axis == axis { d = n }
@@ -72,7 +72,7 @@ divider_for :: proc(n: ^Node_M, pane: u32, axis: Axis_M) -> (divider: ^Node_M, c
 
 resize_focused :: proc(app: ^App, axis: Axis_M, delta: f32) {
 	t := shown_tab(app)
-	if t == nil { return }
+	if t == nil do return
 	if n, _ := divider_for(t.layout, app.focus, axis); n != nil {
 		resize_divider(app, t, n, clamp(n.ratio + delta, 0.1, 0.9))
 	}
@@ -82,7 +82,7 @@ resize_divider :: proc(app: ^App, t: ^Tab_M, n: ^Node_M, size: f32) {
 	s      := shown_session(app)
 	before := tab_pane(t, node_first_pane(n.a))
 	after  := tab_pane(t, node_first_pane(n.b))
-	if s == nil || before == nil || after == nil { return }
+	if s == nil || before == nil || after == nil do return
 	dir := n.axis == .Right ?"horizontal": "vertical"
 	conn_call(app.conn, "session.resize_pane", fmt.temp(
 			`{{"session_id":{},"direction":{},"before_block_id":{},"after_block_id":{},"ratio":{:.4f}}}`,
