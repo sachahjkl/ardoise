@@ -20,7 +20,7 @@ utf8_to_wstring :: proc(s: string, allocator: Allocator = context.temp_allocator
 
 @(private = "file")
 wstring_to_utf8 :: proc(s: win.wstring, allocator: Allocator = context.temp_allocator) -> (string, memory.Allocator_Error) {
-	if s == nil do return "", .None
+	if s == nil do return ""
 	raw := ([^]u16)(s)
 	return utf16.decode_alloc(raw[:utf16.terminated_length(raw)], .Replace, allocator)
 }

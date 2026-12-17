@@ -80,7 +80,7 @@ sessions_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pal
 				}, al))
 	}
 	a.items = collections.to_slice(&items)
-	ui.palette_answer(q, &a)
+	ui.palette_answer_here(q, &a)
 }
 
 @(private = "file")
@@ -94,7 +94,7 @@ sessions_poll :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source) {
 	app := (^App)(src.user)
 	ps  := &app.palette_state.sources
 	// (any host's newer model, or a host that came or went)
-	sum := app.hosts.serial
+	sum := app.hosts.shown_serial
 
 	for h in hosts_shown(app.hosts) { sum += h.model_serial }
 

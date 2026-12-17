@@ -9,7 +9,6 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
-#import "std:sync"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
 #import "trame:platform"
@@ -31,8 +30,7 @@ focused_pane :: proc(app: ^App) -> ^Pane_View { return pane_view_of(app, app.foc
 
 pane_view_of :: proc(app: ^App, id: u32) -> ^Pane_View {
 	if app.conn == nil || id == 0 do return nil
-	sync.mutex_lock(&app.conn.lock)
-	defer sync.mutex_unlock(&app.conn.lock)
+	// Only the interface changes the pane map while this connection is shown.
 	pv, _ := collections.get(&app.conn.panes, id)
 	return pv
 }
@@ -114,9 +112,6 @@ session_show :: proc(app: ^App, id: u32) {
 	app.focus       = 0
 	app.focus_built = 0
 	app.pane_zoomed = 0
-	if len(s.tabs) == 0 {
-		conn_attach_session(app.conn, s.rex_id)
-	}
 	model_reconcile(app)
 	last_session_note(app)
 	host_settle(app)
@@ -241,10 +236,28 @@ pane_zoom_toggle :: proc(app: ^App) {
 find_open :: proc(app: ^App) {
 	pv := focused_pane(app)
 	if pv == nil || pv.view.box == 0 do return
+	pv.find_open_due = true
+	pv.find_window = {}
+	if app.drawing_tab != 0 {
+		for window in collections.to_slice(&app.tab_windows) {
+			if ui.view_window_state(&app.views, TAB_VIEW, tab_instance(window.address)) == ui.current_state() {
+				pv.find_window = window.address
+				break
+			}
+		}
+	}
+	host_settle(app)
+}
+
+find_open_apply :: proc(app: ^App, pv: ^Pane_View) {
+	pv.find_open_due = false
+	state := &app.main.state
+	if address, detached := pv.find_window.?; detached {
+		state = ui.view_window_state(&app.views, TAB_VIEW, tab_instance(address))
+		if state == nil do return
+	}
 	sel := termview.selection_text(&pv.view, context.temp_allocator)
 	if strings.contains_rune(sel, '\n') { sel = "" }
-	state := &app.main.state
-	if app.drawing_tab != 0 { state = ui.current_state() }
 	ui.find_open(state, pv.view.box, sel)
 	host_settle(app)
 }
@@ -253,13 +266,16 @@ find_open :: proc(app: ^App) {
 copy_last_output :: proc(app: ^App) {
 	pv := focused_pane(app)
 	if pv == nil do return
-	text := termview.screen_last_output_text(&pv.screen, context.temp_allocator)
+	pv.copy_output_due = true
+	host_settle(app)
+}
+
+copy_last_output_publish :: proc(app: ^App, text: string) {
 	if text == "" {
 		say(app, i18n.tr("No command output to copy"))
 		return
 	}
-	platform.set_clipboard(app.main.win, text)
-	ui.announce(&app.announcer, .Good, i18n.tr("Copied last command output"))
+	if platform.clipboard_set_later(app.main.win, {.text}) { ui.announce(&app.announcer, .Good, i18n.tr("Copied last command output")) }
 }
 
 pane_split :: proc(app: ^App, axis: string) {
@@ -337,13 +353,18 @@ focus_move :: proc(app: ^App, dir: [2]int) {
 prompt_jump :: proc(app: ^App, by: int) {
 	pv := focused_pane(app)
 	if pv == nil do return
-	termview.screen_prompt_jump(&pv.screen, by)
+	pv.prompt_jump += by
 	host_settle(app)
 }
 
 copy_selection :: proc(app: ^App) {
 	pv := focused_pane(app)
 	if pv == nil do return
+	pv.copy_selection_due = true
+	host_settle(app)
+}
+
+copy_selection_publish :: proc(app: ^App, pv: ^Pane_View) {
 	text := termview.selection_text(&pv.view, context.temp_allocator)
 	if termview.mark_active(&pv.view) {
 		termview.mark_exit(&pv.view, drop_selection = true)
@@ -352,8 +373,7 @@ copy_selection :: proc(app: ^App) {
 	}
 	host_settle(app)
 	if text == "" do return
-	platform.set_clipboard(app.main.win, text)
-	ui.announce(&app.announcer, .Good, i18n.tr("Copied"))
+	if platform.clipboard_set_later(app.main.win, {.text}) { ui.announce(&app.announcer, .Good, i18n.tr("Copied")) }
 }
 
 mark_mode_active :: proc(app: ^App) -> bool {
@@ -364,7 +384,7 @@ mark_mode_active :: proc(app: ^App) -> bool {
 mark_mode_toggle :: proc(app: ^App) {
 	pv := focused_pane(app)
 	if pv == nil do return
-	_ = termview.mark_toggle(&pv.view)
+	pv.mark_toggle_due = !pv.mark_toggle_due
 	host_settle(app)
 }
 
@@ -424,8 +444,25 @@ host_edit_ask :: proc(app: ^App, h: ^Host) {
 	ui.view_open(&app.views, HOST_ADD_VIEW, app)
 }
 
-@(private = "file")
-host_add_submit :: proc(app: ^App, v: ^ui.View) {
+host_dialogs_apply :: proc(app: ^App) {
+	if app.host_transport_due {
+		app.host_transport_due = false
+		hosts_set_ssh_transport(app.hosts, app.settings.ssh_transport)
+	}
+	if request, pending := app.host_mode_due.?; pending {
+		app.host_mode_due = {}
+		host_set_ssh_mode(app, request.host, request.mode)
+	}
+	if reconnect := app.host_reconnect_due; reconnect != nil {
+		app.host_reconnect_due = nil
+		conn_reconnect_now(reconnect.conn)
+	}
+	if remove := app.host_remove_due; remove != nil {
+		app.host_remove_due = nil
+		host_remove(app, remove)
+	}
+	if !app.host_save_due do return
+	app.host_save_due = false
 	addr := ui.line_edit_string(&app.host_addr_field)
 	name := ui.line_edit_string(&app.host_name_field)
 	ok: bool
@@ -441,7 +478,7 @@ host_add_submit :: proc(app: ^App, v: ^ui.View) {
 	}
 	app.host_edit_target = nil
 	host_add_set_error(app, "")
-	ui.view_end(v, 1)
+	ui.view_close(&app.views, HOST_ADD_VIEW)
 }
 
 @(private = "file")
@@ -516,7 +553,8 @@ host_add_view :: proc(v: ^ui.View, app: ^App) {
 		host_add_set_error(app, "")
 		ui.view_end(v, ui.VIEW_CANCELLED)
 	} else if submit {
-		host_add_submit(app, v)
+		app.host_save_due = true
+		host_settle(app)
 	}
 }
 
@@ -563,9 +601,12 @@ dialogs_follow :: proc(app: ^App) {
 	if ui.confirm_answer(LINK_CONFIRM) == .Confirmed && app.link_asked != "" { launch(app, .Url, app.link_asked) }
 	if ui.confirm_answer(HOST_REMOVE) == .Confirmed {
 		// (still in the list: a host that went meanwhile is not removed twice)
-		for h in hosts_shown(app.hosts) { if h == app.host_asked { host_remove(app, h) } }
+		for h in hosts_shown(app.hosts) {
+			if h == app.host_asked { app.host_remove_due = h }
+		}
 
 		app.host_asked = nil
+		host_settle(app)
 	}
 }
 

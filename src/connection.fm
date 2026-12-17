@@ -18,6 +18,7 @@ fmt :: #import "std:format"
 ascii :: #import "std:text/ascii"
 time :: #import "std:temporal"
 thread :: #import "std:threads"
+tasks :: #import "trame:tasks"
 rex :: #import "rex"
 termview :: #import "termview"
 
@@ -38,6 +39,12 @@ Out :: struct {
 	user: rawptr,
 }
 
+@(private = "file")
+Out_Node :: struct {
+	item: Out,
+	next: ^Out_Node,
+}
+
 Conn :: struct {
 	endpoints: []string, // where the host's server is, tried in order (owned; {""}: the local default)
 	at:        Atomic(int), // the endpoint that answered last
@@ -55,18 +62,27 @@ Conn :: struct {
 	ctrl:     ^rex.Control,
 	worker:   ^thread.Thread,
 	sender:   ^thread.Thread,
-	out_lock: sync.Mutex,
-	out_cond: sync.Cond,
-	outbox:   collections.Array(Out),
+	out_pending: Atomic(^Out_Node),
+	out_serial: sync.Futex,
+	out_stop: Out_Node,
+	references: Atomic(int),
+	theme_lock: sync.Mutex, // orders palette work against connection teardown
+	theme_applied: u64,
+	theme_requested: u64, // the window's latest successful submission
 
 	lock:      sync.Mutex,
 	dial_ep:   string, // active dialable endpoint (e.g. local SSH tunnel socket; owned, guarded by lock)
 	ssh_sess:  ^rex.Ssh_Session, // retained ref for multiplexed streams when connected via built-in SSH (guarded by lock)
 	why:       string, // last error/refusal (owned)
+	refusal:   Atomic(^string), // the next refusal text handed to the window
+	shown_refusal: string, // the window's copy
+	shown_endpoint: string,
+	shown_reason: string,
 	model:     ^Model, // latest parsed model (handed to interface via model_take)
 	serial:    u64,
 	events:    collections.Array(string), // JSON events for the interface (exit, bell, ...)
 	panes:     collections.Map(u32, ^Pane_View),
+	panes_due: bool, // the interface reconciles the panes before the next build
 	graveyard: collections.Array(^Pane_View),
 	estimate:  Pane_Size,
 
@@ -116,6 +132,7 @@ Write_Lane :: struct {
 conn_start :: proc(endpoints: []string, label: string = "", local: bool = true, ssh_transport: rex.Ssh_Transport = .Internal, folder_requested: bool = false) -> ^Conn {
 	heap := os.heap_allocator()
 	c, _ := memory.new(Conn, heap)
+	c.references.store(1, .Relaxed)
 	c.endpoints, _ = memory.make_slice(string, max(len(endpoints), 1), heap)
 
 	for e, i in endpoints { c.endpoints[i], _ = strings.clone(e, heap) }
@@ -124,7 +141,6 @@ conn_start :: proc(endpoints: []string, label: string = "", local: bool = true, 
 	c.local         = local
 	c.asked_session = folder_requested
 	c.ssh_transport.store(ssh_transport, .Release)
-	c.outbox        = collections.array_make(Out, 0, heap)
 	c.events        = collections.array_make(string, 0, heap)
 	c.panes         = collections.map_make(u32, ^Pane_View, 8, heap)
 	c.graveyard     = collections.array_make(^Pane_View, 0, heap)
@@ -145,8 +161,11 @@ conn_start :: proc(endpoints: []string, label: string = "", local: bool = true, 
 
 conn_stop :: proc(c: ^Conn) {
 	if c == nil do return
+	sync.mutex_lock(&c.theme_lock)
 	c.stopping.store(true, .Release)
-	conn_out(c, {kind = .Stop})
+	sync.mutex_unlock(&c.theme_lock)
+	c.out_stop.item.kind = .Stop
+	conn_out_publish(c, &c.out_stop)
 	thread.join(c.sender)
 	thread.destroy(c.sender)
 	if ctrl := c.ctrl; ctrl != nil { rex.ws_close(ctrl.ws) }
@@ -175,6 +194,9 @@ conn_stop :: proc(c: ^Conn) {
 		pv.stream = nil
 		sync.mutex_unlock(&pv.stream_lock)
 		if st != nil { rex.stream_close(st) }
+	}
+	for pv in collections.to_slice(&c.graveyard) {
+		for pv.inspection_busy.load(.Acquire) != 0 { sync.futex_wait(&pv.inspection_busy, 1) }
 	}
 
 	sync.mutex_lock(&c.lock)
@@ -208,9 +230,11 @@ conn_stop :: proc(c: ^Conn) {
 
 	collections.destroy(&c.events)
 
-	for o in collections.to_slice(&c.outbox) { out_free(o) }
-
-	collections.destroy(&c.outbox)
+	for node := conn_out_take(c); node != nil; {
+		next := node.next
+		conn_out_free(c, node)
+		node = next
+	}
 
 	for s in collections.to_slice(&c.sessions) {
 		memory.free(s.rex_id, heap)
@@ -265,13 +289,89 @@ conn_stop :: proc(c: ^Conn) {
 
 	collections.destroy(&c.retries)
 	memory.free(c.why, heap)
+	conn_refusal_free(c.refusal.exchange(nil, .Acq_Rel))
+	memory.free(c.shown_refusal, heap)
+	memory.free(c.shown_endpoint, heap)
+	memory.free(c.shown_reason, heap)
 
 	for e in c.endpoints { memory.free(e, heap) }
 
 	memory.free(c.endpoints, heap)
 	memory.free(c.label, heap)
 	memory.free(c.reconnect_tok, heap)
-	memory.free(c, heap)
+	conn_release(c)
+}
+
+@(private = "file")
+conn_release :: proc(c: ^Conn) {
+	if c.references.sub(1, .Acq_Rel) == 1 { memory.free(c, os.heap_allocator()) }
+}
+
+@(private = "file")
+conn_refusal_free :: proc(text: ^string) {
+	if text == nil do return
+	heap := os.heap_allocator()
+	memory.free(text^, heap)
+	memory.free(text, heap)
+}
+
+conn_refusal_take :: proc(c: ^Conn) -> string {
+	if text := c.refusal.exchange(nil, .Acq_Rel); text != nil {
+		heap := os.heap_allocator()
+		memory.free(c.shown_refusal, heap)
+		c.shown_refusal = text^
+		memory.free(text, heap)
+	}
+	return c.shown_refusal
+}
+
+@(private = "file")
+Theme_Request :: struct {
+	conn:    ^Conn,
+	serial:  u64,
+	colors:  Term_Colors,
+}
+
+@(nonblocking)
+conn_submit_theme :: proc(pool: ^tasks.Pool, c: ^Conn, serial: u64, colors: ^Term_Colors) -> bool {
+	if c.theme_requested == serial do return true
+	heap := os.heap_allocator()
+	request := memory.new(Theme_Request, heap) or { return false }
+	request^ = {c, serial, colors^}
+	_ = c.references.add(1, .Relaxed)
+	if !tasks.submit(pool, conn_apply_theme, request) {
+		conn_release(c)
+		memory.free(request, heap)
+		return false
+	}
+	c.theme_requested = serial
+	return true
+}
+
+@(private = "file")
+conn_apply_theme :: proc(data: rawptr) {
+	request := (^Theme_Request)(data)
+	c := request.conn
+	defer conn_release(c)
+	defer memory.free(request, os.heap_allocator())
+	sync.mutex_lock(&c.theme_lock)
+	defer sync.mutex_unlock(&c.theme_lock)
+	if c.stopping.load(.Acquire) || c.theme_applied >= request.serial do return
+	c.theme_applied = request.serial
+	colors := &request.colors
+	args := term_colors_rex_json(colors)
+	sync.mutex_lock(&c.lock)
+	for entry in c.panes.entries {
+		if entry.state != .Occupied do continue
+		pv := entry.value
+		termview.screen_colors(&pv.screen, colors.background, colors.foreground, colors.cursor, &colors.palette)
+		pv.theme_refresh.store(true, .Release)
+		payload := fmt.temp(`{{"session_id":{},"block_id":{},"args":{}}}`,
+			json_quoted(pv.session_rex_id), json_quoted(pv.rex_id), args)
+		conn_call(c, "com.superlogical.terminal.set_theme", payload)
+	}
+	sync.mutex_unlock(&c.lock)
+	conn_wake(c)
 }
 
 @(private = "file")
@@ -282,12 +382,10 @@ out_free :: proc(o: Out) {
 	memory.free(o.data, heap)
 }
 
-// Why the connection is not ready ("": `otherwise`), for a tip. Read under its lock.
+// The last reason published to the window.
 conn_why :: proc(c: ^Conn, otherwise: string) -> string {
 	if c == nil do return otherwise
-	sync.mutex_lock(&c.lock)
-	defer sync.mutex_unlock(&c.lock)
-	return c.why != "" ?fmt.temp("{}: {}", otherwise, c.why): otherwise
+	return c.shown_reason != "" ?fmt.temp("{}: {}", otherwise, c.shown_reason): otherwise
 }
 
 // The actions this window performs for other clients (client.perform), declared after each connection.
@@ -334,10 +432,40 @@ conn_wake :: proc(c: ^Conn) {
 }
 
 conn_out :: proc(c: ^Conn, o: Out) {
-	sync.mutex_lock(&c.out_lock)
-	_ = collections.append(&c.outbox, o)
-	sync.cond_signal(&c.out_cond)
-	sync.mutex_unlock(&c.out_lock)
+	node := memory.new(Out_Node, os.heap_allocator()) or { out_free(o); return }
+	node.item = o
+	conn_out_publish(c, node)
+}
+
+@(private = "file")
+conn_out_publish :: proc(c: ^Conn, node: ^Out_Node) {
+	first := c.out_pending.load(.Acquire)
+	for {
+		node.next = first
+		seen, stored := c.out_pending.compare_exchange(first, node, .Acq_Rel, .Acquire)
+		if stored do break
+		first = seen
+	}
+	if first == nil {
+		_ = c.out_serial.add(1, .Release)
+		sync.futex_signal(&c.out_serial)
+	}
+}
+
+conn_out_take :: proc(c: ^Conn) -> ^Out_Node {
+	first: ^Out_Node
+	for node := c.out_pending.exchange(nil, .Acq_Rel); node != nil; {
+		next := node.next
+		node.next = first
+		first = node
+		node = next
+	}
+	return first
+}
+
+conn_out_free :: proc(c: ^Conn, node: ^Out_Node) {
+	out_free(node.item)
+	if node != &c.out_stop { memory.free(node, os.heap_allocator()) }
 }
 
 conn_call :: proc(c: ^Conn, method: string, params: string = "", done: rex.Reply_Proc = nil, user: rawptr = nil) {
@@ -379,25 +507,24 @@ conn_send :: proc(c: ^Conn) {
 	scratch := memory.growing_arena_make(heap)
 	defer memory.destroy(&scratch)
 	context = Context {allocator = heap, temp_allocator = memory.allocator(&scratch)}
-	batch  := collections.array_make(Out, 0, heap)
-	defer collections.destroy(&batch)
-
 	for {
-		sync.mutex_lock(&c.out_lock)
-
-		for c.outbox.count == 0 { sync.cond_wait(&c.out_cond, &c.out_lock) }
-
-		collections.clear(&batch)
-		_ = collections.append_slice(&batch, collections.to_slice(&c.outbox))
-		collections.clear(&c.outbox)
-		sync.mutex_unlock(&c.out_lock)
-
-		for o in collections.to_slice(&batch) {
-			if o.kind == .Stop { out_free(o); return }
+		serial := c.out_serial.load(.Acquire)
+		batch  := conn_out_take(c)
+		if batch == nil {
+			sync.futex_wait(&c.out_serial, serial)
+			continue
+		}
+		stopped := false
+		for node := batch; node != nil; {
+			current := node
+			node = node.next
+			o := current.item
+			defer conn_out_free(c, current)
+			if o.kind == .Stop { stopped = true; continue }
+			if stopped do continue
 			ctrl := c.ctrl
 			if ctrl == nil || c.state.load(.Acquire) != .Ready {
 				if o.done != nil { o.done(o.user, "", "offline", "not connected") }
-				out_free(o)
 				continue
 			}
 			switch o.kind {
@@ -407,22 +534,21 @@ conn_send :: proc(c: ^Conn) {
 			case .Input:
 				lane_write(c, o.session_rex_id, o.block_rex_id, o.data)
 			case .Size:
-				payload: string
-				if o.size.cell_w > 0 && o.size.cell_h > 0 {
-					payload = fmt.temp(
+				payload: string = if o.size.cell_w > 0 && o.size.cell_h > 0 {
+					fmt.temp(
 						`{{"session_id":{},"block_id":{},"args":{{"columns":{},"rows":{},"cell_width_px":{},"cell_height_px":{}}}}}`,
 						rex.json_quote(o.session_rex_id), rex.json_quote(o.block_rex_id),
 						o.size.cols, o.size.rows, o.size.cell_w, o.size.cell_h)
 				} else {
-					payload = fmt.temp(
+					fmt.temp(
 						`{{"session_id":{},"block_id":{},"args":{{"columns":{},"rows":{}}}}}`,
 						rex.json_quote(o.session_rex_id), rex.json_quote(o.block_rex_id),
 						o.size.cols, o.size.rows)
 				}
 				rex.control_call(ctrl, "com.superlogical.terminal.resize", payload)
 			}
-			out_free(o)
 		}
+		if stopped do return
 
 		memory.clear(&scratch)
 	}
@@ -580,6 +706,12 @@ conn_run :: proc(c: ^Conn) {
 			sync.mutex_unlock(&c.lock)
 			tries   += 1
 			refused := strings.contains(why, " 403 ") || strings.contains(why, "refused")
+			if refused {
+				if text, err := memory.new(string, heap); err == .None {
+					text^, _ = strings.clone(why, heap)
+					conn_refusal_free(c.refusal.exchange(text, .Acq_Rel))
+				}
+			}
 			c.state.store(refused ?Conn_State.Refused: (tries == 1 ?Conn_State.Connecting: Conn_State.Lost), .Release)
 			conn_wake(c)
 
@@ -957,6 +1089,41 @@ model_take :: proc(app: ^App) {
 	list := hosts_shown(app.hosts)
 
 	for h in list { host_take(app, h) }
+	for h in list {
+		c := h.conn
+		if c == nil do continue
+		if c.panes_due {
+			session := h == app.host ?model_session(h.model, app.session): nil
+			window_panes(app, h, c, h.model, session)
+		}
+		for entry in c.panes.entries {
+			if entry.state != .Occupied do continue
+			pane := entry.value
+			if !pane.loaded.load(.Acquire) do continue
+			if !termview.screen_follow(&pane.screen) { host_settle(app) }
+			termview.selection_follow(&pane.view)
+			if pane.mark_toggle_due {
+				pane.mark_toggle_due = false
+				_ = termview.mark_toggle(&pane.view)
+			}
+			if pane.copy_selection_due {
+				pane.copy_selection_due = false
+				copy_selection_publish(app, pane)
+			}
+			if pane.find_open_due { find_open_apply(app, pane) }
+			if !pane.view.drawn || pane.view.stale || termview.screen_changed(&pane.screen) {
+				if !termview.refresh(&pane.view) { host_settle(app) }
+			}
+			if !termview.find_scroll(&pane.view, &pane.screen) { host_settle(app) }
+			pane_inspection_follow(app, pane)
+			if pane.prompt_jump == 0 do continue
+			if termview.screen_prompt_jump(&pane.screen, pane.prompt_jump) {
+				pane.prompt_jump = 0
+			} else {
+				host_settle(app)
+			}
+		}
+	}
 
 	if app.local_folders.count > 0 {
 		open_local_folders(app)
@@ -1014,24 +1181,29 @@ model_take :: proc(app: ^App) {
 host_take :: proc(app: ^App, h: ^Host) {
 	c := h.conn
 	if c == nil do return
+	if !sync.mutex_try_lock(&c.lock) {
+		host_settle(app)
+		return
+	}
 	c.wake_owed.store(false, .Release)
-	sync.mutex_lock(&c.lock)
+	heap := os.heap_allocator()
+	endpoint := c.dial_ep
+	if endpoint == "" && len(c.endpoints) > 0 { endpoint = c.endpoints[c.at.load(.Acquire)] }
+	if endpoint != c.shown_endpoint {
+		memory.free(c.shown_endpoint, heap)
+		c.shown_endpoint, _ = strings.clone(endpoint, heap)
+	}
+	if c.why != c.shown_reason {
+		memory.free(c.shown_reason, heap)
+		c.shown_reason, _ = strings.clone(c.why, heap)
+	}
+	old: ^Model
 	if c.model != nil && c.model.serial != h.model_serial {
-		old    := h.model
+		old    = h.model
 		h.model = c.model
 		c.model = nil
 		h.model_serial = h.model.serial
-		sync.mutex_unlock(&c.lock)
-		model_free(old)
-		if h != app.host && app.tab_windows.count > 0 { window_panes(app, h, c, h.model, nil) }
-		sync.mutex_lock(&c.lock)
-	}
-	if h == app.host && h.model_serial != app.model_serial {
-		app.model        = h.model
-		app.model_serial = h.model_serial
-		sync.mutex_unlock(&c.lock)
-		model_reconcile(app)
-		sync.mutex_lock(&c.lock)
+		if h != app.host && app.tab_windows.count > 0 { c.panes_due = true }
 	}
 	events: []string
 	if c.events.count > 0 {
@@ -1048,8 +1220,12 @@ host_take :: proc(app: ^App, h: ^Host) {
 	}
 
 	sync.mutex_unlock(&c.lock)
-	heap := os.heap_allocator()
-
+	model_free(old)
+	if h == app.host && h.model_serial != app.model_serial {
+		app.model        = h.model
+		app.model_serial = h.model_serial
+		model_reconcile(app)
+	}
 	for e in events {
 		event_take(app, e, c)
 		memory.free(e, heap)
@@ -1088,19 +1264,11 @@ model_reconcile :: proc(app: ^App) {
 		app.focus   = 0
 	}
 	if s != nil { last_session_note(app) }
-	if s != nil && len(s.tabs) == 0 {
-		// Selected session is not yet attached: attach it now.
-		need_attach := false
-		sync.mutex_lock(&app.conn.lock)
-		need_attach = !collections.has(&app.conn.attached_sids, s.rex_id)
-		sync.mutex_unlock(&app.conn.lock)
-		if need_attach { conn_attach_session(app.conn, s.rex_id) }
-	}
 	main_tab_follow(app)
 	if s == nil || len(s.tabs) == 0 {
 		app.focus, app.focus_built = 0, 0
 	}
-	window_panes(app, app.host, app.conn, m, s)
+	app.conn.panes_due = true
 	t := shown_tab(app)
 	if t != nil {
 		ids := collections.array_make(u32, 0, context.temp_allocator)
@@ -1119,9 +1287,15 @@ model_reconcile :: proc(app: ^App) {
 // A host can own visible panes even when the main window shows another computer.
 window_panes :: proc(app: ^App, h: ^Host, c: ^Conn, m: ^Model, s: ^Session_M) {
 	if c == nil do return
+	if !sync.mutex_try_lock(&c.lock) {
+		host_settle(app)
+		return
+	}
+	c.panes_due = false
+	need_attach := s != nil && len(s.tabs) == 0 && !collections.has(&c.attached_sids, s.rex_id)
 	live := collections.map_make(u32, bool, 16, context.temp_allocator)
 	tabs := collections.array_make(^Tab_M, 8, context.temp_allocator)
-	if s != nil { for &tab in s.tabs { collections.append(&tabs, &tab) } }
+	if s != nil { for &tab in s.tabs { _ = collections.append(&tabs, &tab) } }
 	windows := collections.to_slice(&app.tab_windows)
 
 	for w in windows {
@@ -1129,13 +1303,11 @@ window_panes :: proc(app: ^App, h: ^Host, c: ^Conn, m: ^Model, s: ^Session_M) {
 		other := model_session(m, w.address.session)
 		if other == nil || other == s do continue
 		if w.address.tab == 0 {
-			for &tab in other.tabs { collections.append(&tabs, &tab) }
+			for &tab in other.tabs { _ = collections.append(&tabs, &tab) }
 		} else if window_for(windows, h, other.id, 0) == nil {
-			if tab := session_tab(other, w.address.tab); tab != nil { collections.append(&tabs, tab) }
+			if tab := session_tab(other, w.address.tab); tab != nil { _ = collections.append(&tabs, tab) }
 		}
 	}
-
-	sync.mutex_lock(&c.lock)
 
 	for tab in collections.to_slice(&tabs) {
 		for &p in tab.panes {
@@ -1151,12 +1323,13 @@ window_panes :: proc(app: ^App, h: ^Host, c: ^Conn, m: ^Model, s: ^Session_M) {
 	stale := collections.array_make(^Pane_View, 0, context.temp_allocator)
 
 	for entry in c.panes.entries {
-		if entry.state == .Occupied && !collections.has(&live, entry.key) { collections.append(&stale, entry.value) }
+		if entry.state == .Occupied && !collections.has(&live, entry.key) { _ = collections.append(&stale, entry.value) }
 	}
 
 	for pv in collections.to_slice(&stale) { pane_view_detach(c, pv) }
 
 	sync.mutex_unlock(&c.lock)
+	if need_attach { conn_attach_session(c, s.rex_id) }
 
 	for tab in collections.to_slice(&tabs) { for &p in tab.panes { pane_live_probe(c, p.session_id, p.rex_id) } }
 }

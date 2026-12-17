@@ -39,7 +39,11 @@
 
 ## Tests
 
-`termview_test.odin`: the styles reach the rows (bold, italic, curly and double underlines with their colour, a wide
+The headless host prepares a picture before the first frame and between frames. Drawing reads that picture.
+Scroll requests take effect at the next refresh, when the rows and scrollbar change together.
+The host supplies a fixed cell advance so layout does not depend on font measurement during a build.
+
+`termview_test.fm`: the styles reach the rows (bold, italic, curly and double underlines with their colour, a wide
 grapheme); an echo builds one row, a frame at rest none; 100 MiB written in 1600 feeds cost one read of at most the
 visible rows; the fine scroll in pixels and its ends; a hyperlink found under its cells; a word selected; the kitty
 keyboard protocol; in a headless session, an echo records one row's picture and a frame at rest none.

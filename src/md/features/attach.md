@@ -8,14 +8,15 @@ attaches to the panes of the session it shows. Rendering and key encoding are lo
 - **Three threads, the interface never on the socket.** The connection's thread connects, retries with backoff, and
   re-attaches the panes from their offsets after a loss. The client's reader parses each pane's bytes into its screen
   (termview's `screen_feed`) and swaps the model. A sender thread writes what the interface asks (keys, sizes, requests)
-  from an outbox: the interface only appends to it.
+  from an atomic inbox. The sender reverses each batch to keep the submission order.
 - **One wake per burst.** The reader posts a wake to the interface once (`wake_owed`); the frame that runs takes it back.
   A flood of a hundred thousand blocks costs as many frames as the screen shows, never more.
 - **Attached early.** The first model arrives on the reader before the window's first frame; the panes of the session's
   active tab are attached at once, at an estimated size, so that the first frame finds their screens filled.
-- **Every tab of the session shown is attached**: `model_reconcile` attaches the panes of every tab in the shown
-  session, and `tab_select` / `session_show` reconcile immediately so switching tabs or sessions never leaves a pane
-  detached. Other sessions are detached.
+- **Every tab of the session shown is attached.** A session change marks the connection for reconciliation.
+  The window applies the change before its next build. Detached windows keep their panes attached.
+- **Search and clipboard output use snapshots.** A worker reads the terminal history. The search keeps its last
+  snapshot until the worker publishes a new one.
 - **A pane's size is laid out once before it is told.** A box new in a frame has no layout: the grid keeps its size
   until its box was laid out, and requests a follow-up frame when fresh so the laid-out rect is fitted immediately.
   In `draw_view`, if the laid-out rect changed on the current frame, the grid fits before clipping and drawing so window
@@ -32,5 +33,7 @@ attaches to the panes of the session it shows. Rendering and key encoding are lo
 
 ## Tests
 
-`app_test.odin` (headless, a server of the test's own folder): a prompt drawn and a key's echo; a split whose new pane
-takes the keyboard; a new tab and Ctrl+Tab. `shots_test.odin` (opt-in) draws the README's pictures.
+`src/app_test.fm` runs off screen with a Rex server in the test's folder. It checks prompt rendering, key echo,
+keyboard focus after a split, and tab switching. A fixture worker starts the server, waits for its control socket,
+and stops it at cleanup. The test runner joins the worker outside a frame because it also drives the interface.
+`src/shots_test.fm` (opt-in) draws the README's pictures.

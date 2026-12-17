@@ -77,6 +77,8 @@ Hosts :: struct {
 	lock:       sync.Mutex,
 	local:      ^Host, // this computer: never replaced (the interface reads it without the lock)
 	list:       collections.Array(^Host), // [0]: this computer
+	shown:      collections.Array(^Host), // the interface's list for the current frame
+	shown_serial: u64,
 	gone:       collections.Array(^Host), // dropped by the list, for the interface to let go
 	rex_list:   collections.Array(Host_Entry), // hosts reported by local Rex server
 	saved_list: collections.Array(Host_Entry), // hosts saved locally in hosts.json
@@ -105,6 +107,7 @@ hosts_make :: proc(local: ^Conn, saved_path: string = "") -> ^Hosts {
 	heap         := os.heap_allocator()
 	hs, _        := memory.new(Hosts, heap)
 	hs.list       = collections.array_make(^Host, 0, heap)
+	hs.shown      = collections.array_make(^Host, 0, heap)
 	hs.gone       = collections.array_make(^Host, 0, heap)
 	hs.rex_list   = collections.array_make(Host_Entry, 0, heap)
 	hs.saved_list = collections.array_make(Host_Entry, 0, heap)
@@ -115,6 +118,7 @@ hosts_make :: proc(local: ^Conn, saved_path: string = "") -> ^Hosts {
 	h.conn     = local
 	hs.local   = h
 	_ = collections.append(&hs.list, h)
+	_ = collections.append(&hs.shown, h)
 	if local != nil {
 		local.hosts = hs
 		memory.free(local.label, heap)
@@ -256,6 +260,7 @@ hosts_load_saved :: proc(hs: ^Hosts) {
 		}
 	}
 	hosts_rebuild_locked(hs)
+	hosts_publish_locked(hs)
 }
 
 // Serializes `hs.saved_list` and `hs.ssh_modes` to JSON and writes it asynchronously on `pool`.
@@ -317,12 +322,20 @@ hosts_save_async :: proc(app: ^App) {
 		}, job)
 }
 
-// The interface's copy of the list: the hosts shown this frame.
-hosts_shown :: proc(hs: ^Hosts, allocator: Allocator = context.temp_allocator) -> []^Host {
-	sync.mutex_lock(&hs.lock)
-	defer sync.mutex_unlock(&hs.lock)
-	res, _ := slice.clone(collections.to_slice(&hs.list), allocator)
-	return res
+// The list belongs to the interface. Workers change only the source list.
+hosts_shown :: proc(hs: ^Hosts) -> []^Host { return collections.to_slice(&hs.shown) }
+
+host_mode_ask :: proc(app: ^App, h: ^Host, mode: Ssh_Mode) {
+	app.host_mode_due = {h, mode}
+	host_settle(app)
+}
+
+@(private = "file")
+hosts_publish_locked :: proc(hs: ^Hosts) {
+	if hs.shown_serial == hs.serial do return
+	collections.clear(&hs.shown)
+	_ = collections.append_slice(&hs.shown, collections.to_slice(&hs.list))
+	hs.shown_serial = hs.serial
 }
 
 hosts_hash_differs :: proc(hs: ^Hosts, hash: string) -> bool {
@@ -478,7 +491,11 @@ hosts_rebuild_locked :: proc(hs: ^Hosts) {
 // task (a stop joins threads).
 hosts_follow :: proc(app: ^App) {
 	hs := app.hosts
-	sync.mutex_lock(&hs.lock)
+	if !sync.mutex_try_lock(&hs.lock) {
+		host_settle(app)
+		return
+	}
+	hosts_publish_locked(hs)
 	gone, _ := slice.clone(collections.to_slice(&hs.gone), context.temp_allocator)
 	collections.clear(&hs.gone)
 	sync.mutex_unlock(&hs.lock)
@@ -514,6 +531,7 @@ hosts_free :: proc(hs: ^Hosts) {
 	for e in collections.to_slice(&hs.saved_list) { host_entry_free(e) }
 
 	collections.destroy(&hs.list)
+	collections.destroy(&hs.shown)
 	collections.destroy(&hs.gone)
 	collections.destroy(&hs.rex_list)
 	collections.destroy(&hs.saved_list)

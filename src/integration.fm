@@ -129,7 +129,7 @@ local_folder :: proc(app: ^App, dir: string, token: string = "", activate := fal
 	launch         := Folder_Launch {.activate}
 	launch.dir, _   = strings.clone(dir, heap)
 	launch.token, _ = strings.clone(token, heap)
-	collections.append(&app.local_folders, launch)
+	_ = collections.append(&app.local_folders, launch)
 }
 
 open_local_folders :: proc(app: ^App) {

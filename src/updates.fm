@@ -41,7 +41,7 @@ app_updates_follow :: proc(app: ^App) {
 	case .Available:
 		if app.updates.mode != .Install {
 			ui.announce(&app.announcer, .Info, fmt.temp(i18n.tr("Update {} available"), st.version), i18n.tr("Click to install"), proc(user: rawptr) {
-					update.install_now((^App)(user).updates.updater)
+					prefs_page.update_install((^App)(user).updates.updater)
 				}, app)
 		}
 	case .Installed:

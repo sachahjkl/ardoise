@@ -232,11 +232,10 @@ control_call :: proc(c: ^Control, method: string, payload_json: string = "", don
 		_ = collections.set(&c.pending, id_str, Pending {.done, .user})
 	}
 	sync.mutex_unlock(&c.lock)
-	req: string
-	if payload_json != "" {
-		req = fmt.temp(`{{"type":"request","id":"{}","method":{},"payload":{}}}`, id_str, json_quote(method), payload_json)
+	req: string = if payload_json != "" {
+		fmt.temp(`{{"type":"request","id":"{}","method":{},"payload":{}}}`, id_str, json_quote(method), payload_json)
 	} else {
-		req = fmt.temp(`{{"type":"request","id":"{}","method":{}}}`, id_str, json_quote(method))
+		fmt.temp(`{{"type":"request","id":"{}","method":{}}}`, id_str, json_quote(method))
 	}
 	ok := ws_send(c.ws, .Text, transmute([]u8) req)
 	if !ok {
@@ -266,11 +265,10 @@ control_call_wait :: proc(c: ^Control, method: string, payload_json: string = ""
 	id_str    := fmt.to_string("{}", c.next_id, allocator = heap)
 	_ = collections.set(&c.pending, id_str, Pending {wait = w})
 	sync.mutex_unlock(&c.lock)
-	req: string
-	if payload_json != "" {
-		req = fmt.temp(`{{"type":"request","id":"{}","method":{},"payload":{}}}`, id_str, json_quote(method), payload_json)
+	req: string = if payload_json != "" {
+		fmt.temp(`{{"type":"request","id":"{}","method":{},"payload":{}}}`, id_str, json_quote(method), payload_json)
 	} else {
-		req = fmt.temp(`{{"type":"request","id":"{}","method":{}}}`, id_str, json_quote(method))
+		fmt.temp(`{{"type":"request","id":"{}","method":{}}}`, id_str, json_quote(method))
 	}
 	if !ws_send(c.ws, .Text, transmute([]u8) req) {
 		sync.mutex_lock(&c.lock)

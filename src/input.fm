@@ -10,7 +10,6 @@
 json :: #import "std:encoding/json"
 fmt :: #import "std:format"
 #import "std:strings"
-#import "std:sync"
 host :: #import "trame:host"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
@@ -129,7 +128,7 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Ev
 			out  = termview.event(&pv.view, e)
 			// (a selection made with the pointer: to the clipboard at once, when the settings say so)
 			if was == .Select && pv.view.press == .None && app.settings.copy_select {
-				if text := termview.selection_text(&pv.view, context.temp_allocator); text != "" { platform.set_clipboard(h.win, text) }
+				if text := termview.selection_text(&pv.view, context.temp_allocator); text != "" { ui.window_clipboard_set(text) }
 			}
 		}
 		outcome(app, pv, out, e.pos)
@@ -157,8 +156,6 @@ outcome :: proc(app: ^App, pv: ^Pane_View, out: termview.Outcome, at: [2]f32) {
 pane_at :: proc(app: ^App, p: [2]f32) -> ^Pane_View {
 	c := app.conn
 	if c == nil do return nil
-	sync.mutex_lock(&c.lock)
-	defer sync.mutex_unlock(&c.lock)
 	t := shown_tab(app)
 	if t == nil do return nil
 	ids := collections.array_make(u32, 0, context.temp_allocator)
@@ -176,8 +173,6 @@ pane_at :: proc(app: ^App, p: [2]f32) -> ^Pane_View {
 pane_pressed :: proc(app: ^App) -> ^Pane_View {
 	c := app.conn
 	if c == nil do return nil
-	sync.mutex_lock(&c.lock)
-	defer sync.mutex_unlock(&c.lock)
 
 	for entry in c.panes.entries {
 		if entry.state != .Occupied do continue
@@ -208,7 +203,7 @@ event_take :: proc(app: ^App, text: string, c: ^Conn) {
 		review_preview_take(app, json_int(v, "serial"), json_text(v, "text"))
 	case "clipboard":
 		if app.settings.clipboard {
-			platform.set_clipboard(app.main.win, json_text(v, "text"))
+			ui.window_clipboard_set(json_text(v, "text"))
 			say(app, i18n.tr("A program copied to the clipboard"))
 		}
 	case "exit":
