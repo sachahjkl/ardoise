@@ -1,6 +1,10 @@
 #module ardoise
 
+#import "std:collections"
+#import "std:os"
 #import "std:testing"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
 termview :: #import "termview"
 
 @(test)
@@ -35,4 +39,39 @@ bottom_button_counts_only_new_lines :: proc(t: ^testing.T) {
 	_ = termview.refresh(&pv.view)
 	pane_extras(&app, &pv, nil)
 	testing.expect_value(t, pv.view.bottom_text, "")
+}
+
+@(test)
+clipboard_paste_keeps_its_original_pane :: proc(t: ^testing.T) {
+	writes := 0
+	pane   := Pane_View {id = 1}
+	pane.view.source.data = &writes
+	pane.view.source.write = proc(data: rawptr, text: string) {
+		if text == "clipboard text" { (^int)(data)^ += 1 }
+	}
+	conn := Conn {panes = collections.map_make(u32, ^Pane_View, 2, os.heap_allocator())}
+	defer collections.destroy(&conn.panes)
+	_    = collections.set(&conn.panes, pane.id, &pane)
+	app := App {conn = &conn, focus = pane.id}
+	s := session.start(t, { user = &app, no_renderer = true, build = proc(s: ^session.Session) {
+				app := (^App)(s.user)
+				if ui.key_press(.V, { .Ctrl, .Shift }) { action_run(app, .Paste) }
+				extras_build(app)
+			}})
+	session.set_clipboard(s, "clipboard text")
+
+	session.key(s, .V, {.Ctrl, .Shift})
+	session.wait_until(s, &writes, proc(_: ^session.Session, writes: ^int) -> bool {
+			return writes^ == 1
+		}, "clipboard text reaches the pane")
+
+	session.event(s, {kind = .Key_Press, key = .V, mods = {.Ctrl, .Shift}})
+	session.event(s, {kind = .Key_Release, key = .V, mods = {.Ctrl, .Shift}})
+	session.frame(s)
+	if !testing.expect(t, app.clipboard_paste.target == &pane) do return
+	app.focus = 0
+	session.wait_until(s, &app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.clipboard_paste.target == nil
+		}, "the stale paste reply is consumed")
+	testing.expect_value(t, writes, 1)
 }

@@ -388,16 +388,6 @@ mark_mode_toggle :: proc(app: ^App) {
 	host_settle(app)
 }
 
-paste_ask :: proc(app: ^App) {
-	pv := focused_pane(app)
-	if pv == nil do return
-	app.clip_pane   = pv.id
-	app.clip_target = pv
-	win := app.main.win
-	if w := window_owner(app, app.host, app.session, app.drawing_tab); w != nil && w.win != nil { win = w.win }
-	app.clip_id = platform.clipboard_request(win, .Text)
-}
-
 select_all_of :: proc(pv: ^Pane_View) { termview.select_all(&pv.view) }
 
 Rename_What :: enum u8 { Session, Tab }

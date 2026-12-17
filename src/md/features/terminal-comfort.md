@@ -13,3 +13,6 @@ The bottom button displays the difference since the pane left the bottom. Soft w
 
 Without bracketed paste, even a final return can execute a command. Preview a bounded excerpt and keep the original
 bytes for explicit confirmation in the same pane. Enter cancels. Clipboard replies and text drops share this rule.
+
+Each window requests text through Trame's paste state. On Windows, Trame reads it on its clipboard worker because
+the clipboard owner can delay the read. The window accepts the reply only if the original pane has focus when it arrives.

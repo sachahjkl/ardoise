@@ -131,6 +131,36 @@ open_target :: proc(app: ^App, pv: ^Pane_View, text: string, path: bool) {
 PASTE_CONFIRM :: "ardoise_paste"
 Paste_Preview :: struct { target: ^Pane_View, text: string, opened: bool }
 
+Clipboard_Paste :: struct {
+	target:      ^Pane_View,
+	request_due: bool,
+}
+
+@(nonblocking)
+paste_ask :: proc(app: ^App) {
+	pane := focused_pane(app)
+	if pane == nil do return
+	app.clipboard_paste = {target = pane, request_due = true}
+	ui.wake_within(ui.current_state(), 1)
+}
+
+@(private = "file", active, nonblocking)
+clipboard_paste_follow :: proc(app: ^App) {
+	paste := &app.clipboard_paste
+	if paste.target == nil do return
+	key := ui.key_from_string(0, "ardoise_terminal_paste")
+	if paste.request_due {
+		paste.request_due = false
+		if !ui.paste_request(key) { paste^ = {} }
+		return
+	}
+	if answer, ready := ui.paste_answer(key); ready {
+		target := paste.target
+		paste^  = {}
+		if answer.kind == .Text && target == focused_pane(app) { paste_request(app, target, answer.text) }
+	}
+}
+
 paste_request :: proc(app: ^App, pv: ^Pane_View, text: string) {
 	if text == "" || app.paste_preview.text != "" do return
 	if termview.paste_direct(&pv.view, text) do return
@@ -151,6 +181,7 @@ paste_excerpt :: proc(text: string) -> string {
 }
 
 extras_build :: proc(app: ^App) {
+	clipboard_paste_follow(app)
 	p := &app.paste_preview
 	if p.text == "" do return
 	if !p.opened {

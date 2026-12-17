@@ -21,6 +21,7 @@ Tab_Window :: struct {
 	at:       Maybe([2]int),
 	focus, built, zoomed: u32,
 	paste: Paste_Preview,
+	clipboard_paste: Clipboard_Paste,
 }
 
 tab_instance :: proc(a: Tab_Address) -> string { return fmt.temp("{}-{}-{}", a.host, a.session, a.tab) }
@@ -286,6 +287,7 @@ tab_enter :: proc(app: ^App, w: ^Tab_Window, h: ^Host) -> Tab_Selection {
 	app.session, app.focus, app.focus_built, app.pane_zoomed = w.address.session, w.focus, w.built, w.zoomed
 	app.drawing_tab = w.address.tab != 0 ?w.address.tab: w.selected
 	app.paste_preview, w.paste = w.paste, app.paste_preview
+	app.clipboard_paste, w.clipboard_paste = w.clipboard_paste, app.clipboard_paste
 	return old
 }
 
@@ -295,6 +297,7 @@ tab_leave :: proc(app: ^App, w: ^Tab_Window, old: Tab_Selection) {
 	app.session, app.focus, app.focus_built, app.pane_zoomed = old.session, old.focus, old.built, old.zoomed
 	app.drawing_tab = 0
 	app.paste_preview, w.paste = w.paste, app.paste_preview
+	app.clipboard_paste, w.clipboard_paste = w.clipboard_paste, app.clipboard_paste
 }
 
 tab_window_build :: proc(v: ^ui.View, app: ^App) {

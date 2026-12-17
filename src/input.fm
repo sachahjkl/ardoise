@@ -58,15 +58,6 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Ev
 		out := termview.Outcome.Ignored
 		pv: ^Pane_View
 		#partial switch e.kind {
-		case .Clipboard_Data:
-			if e.clipboard.id == app.clip_id && e.clipboard.ok {
-				if p := pane_view_of(app, app.clip_pane); p != nil && p == app.clip_target && p.id == app.focus {
-					paste_request(app, p, e.clipboard.text)
-				}
-				app.clip_target = nil
-				host_settle(app)
-				continue
-			}
 		case .Key_Press:
 			if h == &app.main && action_key(e.key, e.mods, app) do break
 			// (while the find bar is open, F3 / Shift+F3 step matches even when the terminal has focus)

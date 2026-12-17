@@ -110,19 +110,17 @@ App :: struct {
 	sidebar_width_em:    f32, // user-resized sidebar width in em (0: default SIDEBAR_EM)
 	sidebar_dragging:    bool, // true while dragging the sidebar resize handle
 	sidebar_auto_hidden: bool, // true when a narrow window auto-collapsed an open sidebar
-	clip_id:       u64, // the clipboard read asked (a paste), and for which pane
-	clip_pane:     u32,
-	clip_target:   ^Pane_View,
-	paste_preview: Paste_Preview,
-	quick_key:     platform.Key,
-	glyphs_seen:   bool, // (the start's trace: a frame drew a pane's text)
-	menu_host:     ^Host, // the host a right click opened the menu of
-	menu_tab:      u32, // the tab a right click opened the menu of
-	menu_pane:     u32, // the pane a right click opened the menu of, and where
-	menu_at:       [2]f32,
-	link_asked:    string, // a link that is not a web page, asked before it opens (owned)
-	rename:        Rename_What, // the rename prompt: of the session or of the tab
-	rename_field:  ui.Line_Edit,
+	clipboard_paste:     Clipboard_Paste,
+	paste_preview:       Paste_Preview,
+	quick_key:    platform.Key,
+	glyphs_seen:  bool, // (the start's trace: a frame drew a pane's text)
+	menu_host:    ^Host, // the host a right click opened the menu of
+	menu_tab:     u32, // the tab a right click opened the menu of
+	menu_pane:    u32, // the pane a right click opened the menu of, and where
+	menu_at:      [2]f32,
+	link_asked:   string, // a link that is not a web page, asked before it opens (owned)
+	rename:       Rename_What, // the rename prompt: of the session or of the tab
+	rename_field: ui.Line_Edit,
 	host_addr_field:    ui.Line_Edit, // "Add a computer": Host (required)
 	host_name_field:    ui.Line_Edit, // "Add a computer": Name (optional)
 	host_ssh_mode:      Ssh_Mode, // "Add / Edit computer": per-host SSH client override
