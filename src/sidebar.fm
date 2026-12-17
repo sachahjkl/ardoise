@@ -267,7 +267,11 @@ session_row :: proc(app: ^App, row: Sidebar_Row, em, pitch: f32) {
 			chev.box.flags += {.Custom_Ground}
 			ui.a11y_set(chev.box, {expanded = !row.folded, description = s.name})
 			if chev.clicked {
-				if row.forced { ui.line_edit_set(&app.sidebar.filter, "") }
+				if row.forced {
+					ui.line_edit_set(&app.sidebar.filter, "")
+					app.sidebar.dirty = true
+					host_settle(app)
+				}
 				sidebar_set(app, fmt.temp("open:{}", sidebar_key(h, s)), row.folded ?"1": "")
 			}
 		} else {
@@ -434,14 +438,17 @@ host_menu_build :: proc(app: ^App, em: f32) {
 			ui.menu_separator()
 		}
 		if h != nil && h != app.hosts.local {
-			if ui.menu_item(i18n.tr("Reconnect now"), "", icon = lucide.REFRESH_CW).clicked { conn_reconnect_now(h.conn) }
+			if ui.menu_item(i18n.tr("Reconnect now"), "", icon = lucide.REFRESH_CW).clicked {
+				app.host_reconnect_due = h
+				host_settle(app)
+			}
 			if h.from_saved {
 				if ui.menu_item(i18n.tr("Edit computer…"), "", icon = lucide.PENCIL).clicked { host_edit_ask(app, h) }
 			}
 			ui.menu_separator()
-			if ui.menu_item(i18n.tr("SSH: Default"), "", checked = h.ssh_mode == .Default).clicked { host_set_ssh_mode(app, h, .Default) }
-			if ui.menu_item(i18n.tr("SSH: Built-in"), "", checked = h.ssh_mode == .Internal).clicked { host_set_ssh_mode(app, h, .Internal) }
-			if ui.menu_item(i18n.tr("SSH: System"), "", checked = h.ssh_mode == .System).clicked { host_set_ssh_mode(app, h, .System) }
+			if ui.menu_item(i18n.tr("SSH: Default"), "", checked = h.ssh_mode == .Default).clicked { host_mode_ask(app, h, .Default) }
+			if ui.menu_item(i18n.tr("SSH: Built-in"), "", checked = h.ssh_mode == .Internal).clicked { host_mode_ask(app, h, .Internal) }
+			if ui.menu_item(i18n.tr("SSH: System"), "", checked = h.ssh_mode == .System).clicked { host_mode_ask(app, h, .System) }
 			ui.menu_separator()
 			if ui.menu_item(i18n.tr("Remove this computer…"), "", icon = lucide.TRASH_2).clicked { host_remove_ask(app, h) }
 		}

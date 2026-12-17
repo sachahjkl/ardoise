@@ -41,12 +41,18 @@ Screen :: struct {
 	formatter: vt.Formatter,
 	anchor:    vt.Tracked_Grid_Ref, // the cell a drag began on (nil: none)
 	utf:       collections.Array(u8), // a cell's grapheme, read
+	bar:       Scrollbar,
+	bar_known: bool,
+	scroll_rows: int,
+	scroll_bottom: bool,
+	resize_due: Maybe(struct { cols, rows: int, cell: [2]int }),
 	// what the owner is told
 	user:      rawptr,
 	on_write:  proc(user: rawptr, bytes: string), // typed, pasted, the mouse: for the program
 	on_resize: proc(user: rawptr, cols, rows: int, cell: [2]int), // the grid laid out at another size
 	// shared with the writing thread
 	fed:        Atomic(u64), // bytes written in since the start
+	mode_bits:  Atomic(u8),
 	line_feeds: Atomic(u64),
 	changed:    Atomic(bool), // written since the last picture: the interface has something to draw
 	held:       Atomic(bool), // the program holds its output (mode 2026)
@@ -123,6 +129,7 @@ screen_feed :: proc(s: ^Screen, data: []u8) {
 		n := min(len(rest), FEED_SLICE)
 		sync.mutex_lock(&s.lock)
 		vt.terminal_vt_write(s.term, raw_data(rest), uint(n))
+		vt_modes_publish(s)
 		sync.mutex_unlock(&s.lock)
 		rest = rest[n:]
 	}
@@ -146,6 +153,7 @@ screen_load :: proc(s: ^Screen, data: []u8, native: bool, cols, rows: int) -> bo
 		vt.terminal_reset(s.term)
 		_ = vt.terminal_resize(s.term, u16(cols), u16(rows), u32(s.cell.x), u32(s.cell.y))
 		vt.terminal_vt_write(s.term, raw_data(data), uint(len(data)))
+		vt_modes_publish(s)
 		sync.mutex_unlock(&s.lock)
 		s.cols, s.rows = cols, rows
 		s.changed.store(true, .Release)
@@ -183,6 +191,7 @@ screen_load :: proc(s: ^Screen, data: []u8, native: bool, cols, rows: int) -> bo
 	unwrap := true
 	_       = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap)
 	vt.effects_install(s.term, &s.effects)
+	vt_modes_publish(s)
 	s.cols, s.rows = cols, rows
 	s.changed.store(true, .Release)
 	return true
@@ -216,23 +225,25 @@ screen_colors :: proc(s: ^Screen, background, foreground, cursor: u32, palette: 
 }
 
 // The rows shown moved to the previous (`by` < 0) or next prompt the shell marked (OSC 133).
-screen_prompt_jump :: proc(s: ^Screen, by: int) {
+screen_prompt_jump :: proc(s: ^Screen, by: int) -> bool {
 	how := vt.Terminal_Scroll_Viewport {tag = vt.TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT}
 	how.value.delta_prompt = by
-	sync.mutex_lock(&s.lock)
+	if !sync.mutex_try_lock(&s.lock) do return false
 	_ = vt.terminal_scroll_viewport(s.term, how)
 	sync.mutex_unlock(&s.lock)
 	s.changed.store(true, .Release)
+	return true
 }
 
 // Moves the viewport to absolute scrollback row `row` (0 = top of scrollback).
-screen_scroll_to_row :: proc(s: ^Screen, row: int) {
+screen_scroll_to_row :: proc(s: ^Screen, row: int) -> bool {
 	how := vt.Terminal_Scroll_Viewport {tag = vt.TERMINAL_SCROLL_VIEWPORT_ROW}
 	how.value.row = uint(max(row, 0))
-	sync.mutex_lock(&s.lock)
+	if !sync.mutex_try_lock(&s.lock) do return false
 	_ = vt.terminal_scroll_viewport(s.term, how)
 	sync.mutex_unlock(&s.lock)
 	s.changed.store(true, .Release)
+	return true
 }
 
 // Moves the viewport to the top of the scrollback.
@@ -249,6 +260,11 @@ screen_scroll_top :: proc(s: ^Screen) {
 screen_lines_raw :: proc(s: ^Screen, allocator: Allocator = context.allocator) -> (raw: string, lines: []string) {
 	sync.mutex_lock(&s.lock)
 	defer sync.mutex_unlock(&s.lock)
+	return screen_lines_locked(s, allocator)
+}
+
+@(private)
+screen_lines_locked :: proc(s: ^Screen, allocator: Allocator) -> (raw: string, lines: []string) {
 	unwrap_off := false
 	trim_off   := false
 	_   = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap_off)
@@ -402,13 +418,19 @@ color_of :: proc(c: vt.Color_Rgb) -> Color { return draw.hex(u32(c.r) << 24 | u3
 vt_picture :: proc(data: rawptr) -> (p: Picture, ok: bool) {
 	s := (^Screen)(data)
 	if s.term == nil do return
+	if !screen_follow(s) do return
 	if s.held.load(.Acquire) && time.duration_milliseconds(time.monotonic_since(s.held_tick)) < HOLD_MOST_MS {
 		p.held = true
 		return p, true
 	}
+	if !sync.mutex_try_lock(&s.lock) do return
 	s.changed.store(false, .Release)
-	sync.mutex_lock(&s.lock)
 	r := vt.render_state_begin_update(s.state, s.term)
+	bar: vt.Terminal_Scrollbar
+	if vt.terminal_get(s.term, vt.TERMINAL_DATA_SCROLLBAR, &bar) == vt.SUCCESS {
+		s.bar = {int(bar.total), int(bar.offset), int(bar.len)}
+		s.bar_known = true
+	}
 	sync.mutex_unlock(&s.lock)
 	vt.render_state_end_update(s.state)
 	if r != vt.SUCCESS do return
@@ -520,47 +542,68 @@ vt_rows :: proc(data: rawptr, sink: ^Sink) {
 @(private)
 vt_scrollbar :: proc(data: rawptr) -> (bar: Scrollbar, ok: bool) {
 	s := (^Screen)(data)
-	b: vt.Terminal_Scrollbar
-	sync.mutex_lock(&s.lock)
-	r := vt.terminal_get(s.term, vt.TERMINAL_DATA_SCROLLBAR, &b)
-	sync.mutex_unlock(&s.lock)
-	if r != vt.SUCCESS do return
-	return {int(b.total), int(b.offset), int(b.len)}, true
+	return s.bar, s.bar_known
 }
 
 @(private)
 vt_scroll :: proc(data: rawptr, delta: int, bottom: bool) {
-	s   := (^Screen)(data)
-	how := vt.Terminal_Scroll_Viewport {tag = vt.TERMINAL_SCROLL_VIEWPORT_BOTTOM}
-	if !bottom { how = { tag = vt.TERMINAL_SCROLL_VIEWPORT_DELTA }; how.value.delta = delta }
-	sync.mutex_lock(&s.lock)
-	_ = vt.terminal_scroll_viewport(s.term, how)
-	sync.mutex_unlock(&s.lock)
+	s := (^Screen)(data)
+	if bottom {
+		s.scroll_bottom = true
+		s.scroll_rows = 0
+	} else {
+		s.scroll_rows += delta
+	}
 }
 
 @(private)
 vt_resize :: proc(data: rawptr, cols, rows: int, cell: [2]int, changed: bool) {
 	s := (^Screen)(data)
 	if !changed && cell == s.cell do return
-	if s.on_resize != nil {
-		s.on_resize(s.user, cols, rows, cell)
-	} else {
-		screen_resize(s, cols, rows, cell)
-	}
+	s.resize_due = {cols, rows, cell}
 }
 
 @(private)
 vt_modes :: proc(data: rawptr) -> Modes {
 	s := (^Screen)(data)
+	return transmute(Modes) s.mode_bits.load(.Acquire)
+}
+
+@(private)
+vt_modes_publish :: proc(s: ^Screen) {
 	m: Modes
-	sync.mutex_lock(&s.lock)
-	defer sync.mutex_unlock(&s.lock)
 	if vt.mode_is(s.term, vt.MODE_BRACKETED_PASTE) { m += { .Bracketed_Paste } }
 	if vt.mode_is(s.term, vt.MODE_CURSOR_KEYS) { m += { .App_Cursor } }
 	if vt.mode_is(s.term, vt.MODE_FOCUS_EVENT) { m += { .Focus_Events } }
 	on: bool
 	if vt.terminal_get(s.term, vt.TERMINAL_DATA_MOUSE_TRACKING, &on) == vt.SUCCESS && on { m += { .Mouse_Tracking } }
-	return m
+	s.mode_bits.store(transmute(u8) m, .Release)
+}
+
+// Apply layout and scroll requests outside the build. The frame reads the resulting viewport.
+screen_follow :: proc(s: ^Screen) -> bool {
+	if resize, pending := s.resize_due.?; pending {
+		s.resize_due = {}
+		if s.on_resize != nil {
+			s.on_resize(s.user, resize.cols, resize.rows, resize.cell)
+		} else {
+			screen_resize(s, resize.cols, resize.rows, resize.cell)
+		}
+	}
+	if !s.scroll_bottom && s.scroll_rows == 0 do return true
+	if !sync.mutex_try_lock(&s.lock) do return false
+	if s.scroll_bottom {
+		_ = vt.terminal_scroll_viewport(s.term, {tag = vt.TERMINAL_SCROLL_VIEWPORT_BOTTOM})
+	}
+	if s.scroll_rows != 0 {
+		how := vt.Terminal_Scroll_Viewport {tag = vt.TERMINAL_SCROLL_VIEWPORT_DELTA}
+		how.value.delta = s.scroll_rows
+		_ = vt.terminal_scroll_viewport(s.term, how)
+	}
+	sync.mutex_unlock(&s.lock)
+	s.scroll_bottom, s.scroll_rows = false, 0
+	s.changed.store(true, .Release)
+	return true
 }
 
 // The encoder's key of one of ours (0: none), and the character it types without Shift.
@@ -646,10 +689,8 @@ vt_encode_key :: proc(data: rawptr, k: Key_Input, buf: []u8) -> int {
 @(private)
 vt_encode_focus :: proc(data: rawptr, focused: bool, buf: []u8) -> int {
 	_ = data
-	n: uint
-	ev := vt.Focus_Event(focused ?vt.FOCUS_GAINED: vt.FOCUS_LOST)
-	if vt.focus_encode(ev, raw_data(buf), uint(len(buf)), &n) != vt.SUCCESS { return 0 }
-	return int(n)
+	if len(buf) < 3 do return 0
+	return copy(buf, focused ?"\x1b[I": "\x1b[O")
 }
 
 @(private)

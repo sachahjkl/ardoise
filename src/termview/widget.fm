@@ -49,7 +49,7 @@ build :: proc(v: ^View, style: Style, take_focus: bool = false, zoom_key: string
 	// a selection's drag near or past the top or the bottom scrolls the scrollback, and reaches the rows that come
 	if v.press == .Select {
 		ui.drag_autoscroll(b.key, .Y)
-		select_to(v, cell_at(v, ui.mouse_pos()))
+		v.selection_due = cell_at(v, ui.mouse_pos())
 	}
 	// (the space the box scrolls over: the view its part, the bar's thumb)
 	if ui.parent(b) {
@@ -65,6 +65,13 @@ build :: proc(v: ^View, style: Style, take_focus: bool = false, zoom_key: string
 	return
 }
 
+selection_follow :: proc(v: ^View) {
+	if cell, pending := v.selection_due.?; pending {
+		v.selection_due = {}
+		if v.press == .Select { select_to(v, cell) }
+	}
+}
+
 // (a face's size and the cell it makes: each build, a few measures of one letter)
 @(private)
 metrics_set :: proc(v: ^View) {
@@ -72,10 +79,10 @@ metrics_set :: proc(v: ^View) {
 	m  := &v.metrics
 	m.font_size = math.round(st.font_size * v.zoom)
 	if st.fonts == nil do return
-	advance       := font.text_width(st.fonts, st.font, m.font_size, "M")
+	advance       := st.cell_em[0] * m.font_size
 	m.cell_w       = math.ceiling(advance)
 	m.spacing      = m.cell_w - advance
-	m.spacing_bold = m.cell_w - font.text_width(st.fonts, st.font_bold, m.font_size, "M")
+	m.spacing_bold = m.cell_w - st.cell_em[1] * m.font_size
 	fm         := font.metrics(st.fonts, st.font, m.font_size)
 	lh         := st.line_height > 0 ?st.line_height: 1
 	m.cell_h    = math.ceiling(fm.line_height * lh)
@@ -180,7 +187,7 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		v.rect = b.rect
 		fit(v, b.rect)
 	}
-	if !refresh(v) do return
+	if !v.drawn do return
 	// Snap a newly laid-out or resized box's scroll offset before draw_box paints its scrollbar, so switching sessions
 	// never flashes the thumb at the top and resizing never detaches the thumb from the terminal's current row.
 	if !v.bar_set || abs(ui.view_limit(b) - v.bar_limit) > 0.5 { scroll_sync(v, b, laid = false) }

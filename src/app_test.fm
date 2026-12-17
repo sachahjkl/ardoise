@@ -384,7 +384,7 @@ ctrl_shift_k_opens_the_sessions :: proc(t: ^testing.T) {
 @(test)
 the_shells_face_keeps_the_grid :: proc(t: ^testing.T) {
 	s, app := start_ui(t)
-	session.frames(s, 2)
+	session.wait_until_with(s, app, proc(_: ^session.Session, app: ^App) -> bool { return app.term_font != 0 }, "terminal faces ready")
 	if !testing.expect(t, app.term_font != 0, "the shells' face") do return
 
 	for face in ([]font.Font_Id { app.term_font, app.term_bold, app.term_italic, app.term_bold_italic }) {

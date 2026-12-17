@@ -61,21 +61,15 @@ search_palette_sources :: proc(t: ^testing.T) {
 search_inactive_remote_pane :: proc(t: ^testing.T) {
 	s, app := start_ui(t)
 	session.frames(s, 2)
-	heap := os.heap_allocator()
 	c: Conn
 	c.state.store(.Ready, .Release)
-	c.outbox.allocator = heap
-	defer {
-		for o in collections.to_slice(&c.outbox) { memory.free(o.data, heap) }
-
-		collections.destroy(&c.outbox)
-	}
 	m := Model {sessions = []Session_M {
 			{rex_id = "session:a", tabs = []Tab_M {{panes = []Pane_M {{rex_id = "block:a"}}}}},
 			{rex_id = "session:b", tabs = []Tab_M {{panes = []Pane_M {{rex_id = "block:b"}}}}},
 		}}
 	h := Host {label = "studio", conn = &c, model = &m}
 	_  = collections.append(&app.hosts.list, &h)
+	app.hosts.serial += 1
 	defer { app.hosts.list.count -= 1 }
 	defer search_destroy(app)
 	// Keep the window from automatically attaching the only connected host.
@@ -84,16 +78,20 @@ search_inactive_remote_pane :: proc(t: ^testing.T) {
 	session.frames(s, 2)
 	ui.palette_open(&app.palette, "/needle")
 	session.frames(s, 2)
-	if !testing.expect(t, c.outbox.count == 1, "typing does not queue more captures") { return }
-	stale := c.outbox.data[0]
+	first := conn_out_take(&c)
+	if !testing.expect(t, first != nil && first.next == nil, "typing does not queue more captures") do return
+	stale := first.item
 	stale.done(stale.user, `{"content":"old result"}`, "", "")
+	conn_out_free(&c, first)
 	search_build(app)
 
-	for response, i in ([]string { `{"content":"other"}`, `{"content":"a Needle here"}` }) {
-		if !testing.expect(t, c.outbox.count == i + 2, "one request per pane") do return
-		o := c.outbox.data[i + 1]
+	for response in ([]string { `{"content":"other"}`, `{"content":"a Needle here"}` }) {
+		request := conn_out_take(&c)
+		if !testing.expect(t, request != nil && request.next == nil, "one request per pane") do return
+		o := request.item
 		testing.expect_value(t, o.method, "com.superlogical.terminal.format")
 		o.done(o.user, response, "", "")
+		conn_out_free(&c, request)
 		search_build(app)
 	}
 

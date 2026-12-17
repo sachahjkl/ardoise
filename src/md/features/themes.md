@@ -5,6 +5,15 @@ and chalk, the original look kept as a selectable scheme). Both support dark and
 active palette to the server (`theme.set`) so colour queries (OSC 10, 11, 4) and mode 2031 reports match what the screen
 shows.
 
+The window submits each changed palette to a worker. The worker updates the terminal screens and sends the palette
+to Rex. The window invalidates a pane's colour cache when it next draws that pane.
+
+The window uses Trame's prepared style variants. A cold lookup can still return the regular face.
+The application pool resolves missing variants before measuring the grid. It drains before the window releases its fonts.
+For Paper Mono the worker also applies the fixed-cell features.
+The terminal keeps its previous faces until all four variants are ready.
+Before input, the window takes the latest host list. The frame uses this list to select the recipients of a palette change.
+
 ## Why `Terminal` is the default
 
 A terminal's default ground must be neutral, not tinted, and its 16 ANSI colours must be balanced, traditional xterm

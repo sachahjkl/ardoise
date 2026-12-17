@@ -61,7 +61,7 @@ quick_input :: proc(app: ^App, pv: ^Pane_View, e: platform.Event) -> bool {
 			if .Shift in e.mods && kind != .Copy {
 				open_target(app, pv, text, kind == .Path)
 			} else {
-				platform.set_clipboard(app.main.win, text)
+				ui.window_clipboard_set(text)
 				ui.announce(&app.announcer, .Good, i18n.tr("Copied"))
 			}
 		}

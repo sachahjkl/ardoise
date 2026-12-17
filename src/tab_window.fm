@@ -148,7 +148,7 @@ tab_windows_follow :: proc(app: ^App) {
 				if tab_pane(t, focus) != nil { t.active = focus }
 				tab_select(app, a.tab)
 				app.pane_zoomed = zoomed
-			} else if h == app.host { model_reconcile(app) } else if h != nil { window_panes(app, h, h.conn, h.model, nil) }
+			} else if h == app.host { model_reconcile(app) } else if h != nil && h.conn != nil { h.conn.panes_due = true }
 			continue
 		}
 		if tab_pane(t, w.focus) == nil { w.focus, w.built = t.active, 0 }

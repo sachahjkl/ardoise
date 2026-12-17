@@ -15,6 +15,7 @@ time :: #import "std:temporal"
 thread :: #import "std:threads"
 rex :: #import "rex"
 termview :: #import "termview"
+#import "trame:ui"
 
 Pane_Size :: struct {
 	cols, rows, cell_w, cell_h: u16,
@@ -34,6 +35,16 @@ Pane_View :: struct {
 	holds:       Atomic(int), // active stream/thread/RPC holds
 	offset:      Atomic(u64), // bytes fed so far
 	loaded:      Atomic(bool), // initial snapshot loaded
+	theme_refresh: Atomic(bool), // the terminal's palette changed on a worker
+	history:     Atomic(^Command_Log), // owned by the connection while this pane is attached
+	prompt_jump: int, // pending motion from the interface
+	copy_output_due: bool,
+	copy_selection_due: bool,
+	mark_toggle_due: bool,
+	find_open_due: bool,
+	find_window: Maybe(Tab_Address),
+	inspection_busy: sync.Futex,
+	inspection_done: Atomic(^Pane_Inspection),
 	size_cols, size_rows: Atomic(int), // current grid size
 	size_lock: sync.Mutex, // guards owned, size_want, size_sent, size_in_flight, size_pending
 	owned:     bool, // session.own_block confirmed on the current control connection
@@ -61,6 +72,7 @@ pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string
 	pv.rex_id, _ = strings.clone(block_rex_id, heap)
 	pv.session_rex_id, _ = strings.clone(session_rex_id, heap)
 	pv.conn = c
+	if live, ok := collections.get(&c.live, block_rex_id); ok { pv.history.store(live.history, .Relaxed) }
 	cols   := size.cols > 0 ?int(size.cols): 80
 	rows   := size.rows > 0 ?int(size.rows): 24
 	pv.size_cols.store(cols, .Relaxed)
@@ -161,13 +173,12 @@ pane_size_pump :: proc(pv: ^Pane_View) {
 			}, pv)
 		return
 	}
-	payload: string
-	if s.cell_w > 0 && s.cell_h > 0 {
-		payload = fmt.temp(
+	payload: string = if s.cell_w > 0 && s.cell_h > 0 {
+		fmt.temp(
 			`{{"session_id":{},"block_id":{},"args":{{"columns":{},"rows":{},"cell_width_px":{},"cell_height_px":{}}}}}`,
 			json_quoted(pv.session_rex_id), json_quoted(pv.rex_id), s.cols, s.rows, s.cell_w, s.cell_h)
 	} else {
-		payload = fmt.temp(
+		fmt.temp(
 			`{{"session_id":{},"block_id":{},"args":{{"columns":{},"rows":{}}}}}`,
 			json_quoted(pv.session_rex_id), json_quoted(pv.rex_id), s.cols, s.rows)
 	}
@@ -422,7 +433,67 @@ pane_view_detach :: proc(c: ^Conn, pv: ^Pane_View) {
 
 pane_unhold :: proc(pv: ^Pane_View) { _ = pv.holds.sub(1, .Acq_Rel) }
 
+@(private = "file")
+Pane_Inspection :: struct {
+	pane: ^Pane_View,
+	find: Maybe(termview.Find_Stamp),
+	copy_output: bool,
+	raw, output: string,
+	lines: []string,
+}
+
+pane_inspection_follow :: proc(app: ^App, pane: ^Pane_View) {
+	if pane.inspection_busy.load(.Acquire) != 0 do return
+	if result := pane.inspection_done.exchange(nil, .Acq_Rel); result != nil {
+		if stamp, searched := result.find.?; searched && termview.find_adopt(&pane.view, stamp, result.raw, result.lines) {
+			result.raw, result.lines = "", nil
+		}
+		if result.copy_output { copy_last_output_publish(app, result.output) }
+		pane_inspection_free(result)
+	}
+	stamp, find := termview.find_wanted(&pane.view, &pane.screen)
+	if !find && !pane.copy_output_due do return
+	job := memory.new(Pane_Inspection, os.heap_allocator()) or { return }
+	job^ = {.pane, copy_output = pane.copy_output_due}
+	if find { job.find = stamp }
+	pane.inspection_busy.store(1, .Release)
+	_ = pane.holds.add(1, .Relaxed)
+	if ui.chore_submit(pane_inspect, job) {
+		pane.copy_output_due = false
+	} else {
+		pane.inspection_busy.store(0, .Release)
+		pane_unhold(pane)
+		pane_inspection_free(job)
+		host_settle(app)
+	}
+}
+
+@(private = "file")
+pane_inspect :: proc(data: rawptr) {
+	job := (^Pane_Inspection)(data)
+	pane := job.pane
+	heap := os.heap_allocator()
+	if job.find != nil { job.raw, job.lines = termview.screen_lines_raw(&pane.screen, heap) }
+	if job.copy_output { job.output = termview.screen_last_output_text(&pane.screen, heap) }
+	pane.inspection_done.store(job, .Release)
+	pane.inspection_busy.store(0, .Release)
+	sync.futex_signal(&pane.inspection_busy)
+	conn_wake(pane.conn)
+	pane_unhold(pane)
+}
+
+@(private = "file")
+pane_inspection_free :: proc(job: ^Pane_Inspection) {
+	if job == nil do return
+	heap := os.heap_allocator()
+	memory.free(job.raw, heap)
+	memory.free(job.lines, heap)
+	memory.free(job.output, heap)
+	memory.free(job, heap)
+}
+
 pane_view_free :: proc(pv: ^Pane_View) {
+	pane_inspection_free(pv.inspection_done.exchange(nil, .Acq_Rel))
 	termview.destroy(&pv.view)
 	termview.screen_destroy(&pv.screen)
 	heap := os.heap_allocator()

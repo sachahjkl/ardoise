@@ -75,7 +75,8 @@ settings_reread :: proc(app: ^App) {
 	app.settings       = prefs_read(&app.prefs)
 	app.announcer.mode = announce_mode(app)
 	app_title_follow(app)
-	hosts_set_ssh_transport(app.hosts, app.settings.ssh_transport)
+	app.host_transport_due = true
+	host_settle(app)
 	resume_rules_send(app)
 }
 

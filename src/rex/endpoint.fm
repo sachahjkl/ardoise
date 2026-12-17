@@ -146,11 +146,10 @@ ws_connect_endpoint :: proc(endpoint, path, subprotocol: string, autostart: bool
 		if !ok { return nil, fmt.temp("invalid address: {}", endpoint) }
 		tr, dwhy := dial_tcp(host, port, 5 * time.Second)
 		if tr == nil do return nil, dwhy
-		host_hdr: string
-		if strings.contains_rune(host, ':') {
-			host_hdr = port == 80 ?fmt.temp("[{}]", host): fmt.temp("[{}]:{}", host, int(port))
+		host_hdr: string = if strings.contains_rune(host, ':') {
+			port == 80 ?fmt.temp("[{}]", host): fmt.temp("[{}]:{}", host, int(port))
 		} else {
-			host_hdr = port == 80 ?host: fmt.temp("{}:{}", host, int(port))
+			port == 80 ?host: fmt.temp("{}:{}", host, int(port))
 		}
 		return ws_open(tr, host_hdr, req_path, subprotocol)
 	}

@@ -92,6 +92,20 @@ cancel_then_detach_only_tab_and_close_window :: proc(t: ^testing.T) {
 		}, "close returns the original pane")
 }
 
+// The temporary directory's path must not determine how much room the strip has.
+name_test_tabs :: proc(s: ^session.Session, app: ^App) {
+	model := shown_session(app)
+	for label, index in ([]string {"First", "Second"}) {
+		conn_call(app.conn, "session.set_window_label", fmt.temp(
+				`{{"session_id":{},"window_id":{},"label":{}}}`,
+				json_quoted(model.rex_id), json_quoted(model.tabs[index].rex_id), json_quoted(label)), refused_reply, app)
+	}
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			tabs := shown_session(app).tabs
+			return len(tabs) == 2 && tabs[0].title == "First" && tabs[1].title == "Second"
+		}, "short tab labels")
+}
+
 @(test)
 drag_terminal_to_window_and_back :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
@@ -105,6 +119,7 @@ drag_terminal_to_window_and_back :: proc(t: ^testing.T) {
 		}, "second shell")
 	second := shown_tab(app).id
 	pane   := focused_pane(app)
+	name_test_tabs(s, app)
 	session.type_text(s, "export MARKER=kept; echo re''ady")
 	session.key(s, .Return)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
@@ -208,6 +223,7 @@ return_detached_tab_at_end_of_narrow_strip :: proc(t: ^testing.T) {
 			return tab != nil && tab.id != id
 		}, "second tab")
 	second := shown_tab(app).id
+	name_test_tabs(s, app)
 	session.drag(s, tab_pointer(s, first), {1100, 340})
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil && app.tab_windows.data[0].win.active

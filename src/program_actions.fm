@@ -7,6 +7,7 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
+#import "std:path"
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
@@ -35,9 +36,9 @@ act_full_screen :: proc(app: ^App) { platform.set_fullscreen(app.main.win, !plat
 ////////////////////////////////
 // Updates
 
-act_update_check :: proc(app: ^App) { if app.updates.updater != nil { update.check_now(app.updates.updater) } }
+act_update_check :: proc(app: ^App) { if app.updates.updater != nil { prefs_page.update_check(app.updates.updater) } }
 
-act_update_install :: proc(app: ^App) { if app.updates.updater != nil { update.install_now(app.updates.updater) } }
+act_update_install :: proc(app: ^App) { if app.updates.updater != nil { prefs_page.update_install(app.updates.updater) } }
 
 has_updater :: proc(app: ^App) -> bool { return app.updates.updater != nil }
 
@@ -58,7 +59,7 @@ about_modal_build :: proc(app: ^App) {
 		{label = i18n.tr("Repository"), url = REPOSITORY_URL, icon = lucide.GIT_BRANCH},
 	}
 	CONN_STATE_NAMES := [Conn_State]string {.Connecting = "Connecting", .Ready = "Ready", .Lost = "Lost", .Refused = "Refused"}
-	endpoint         := app.conn != nil && conn_endpoint(app.conn) != "" ?conn_endpoint(app.conn): "local Rex server"
+	endpoint         := app.conn != nil && app.conn.shown_endpoint != "" ?app.conn.shown_endpoint: "local Rex server"
 	state := app.conn != nil ?app.conn.state.load(.Acquire): Conn_State.Lost
 	diag := fmt.temp("Renderer: {}\nRex endpoint: {} ({})\nlibghostty-vt: {}",
 		render.backend_name(), endpoint, CONN_STATE_NAMES[state], VT_COMMIT[:8])
@@ -89,11 +90,11 @@ act_changelog :: proc(app: ^App) { launch(app, .Url, REPOSITORY_URL + "/releases
 
 // Where the settings are (prefs_file's folder).
 act_settings_folder :: proc(app: ^App) {
-	launch(app, .Folder, platform.user_dir(.Config, APP_FOLDER, context.temp_allocator))
+	if app.prefs_path != "" { launch(app, .Folder, path.parent(app.prefs_path)) }
 }
 
 act_version_copy :: proc(app: ^App) {
-	platform.set_clipboard(app.main.win, APP_TITLE + " " + APP_VERSION)
+	ui.window_clipboard_set(APP_TITLE + " " + APP_VERSION)
 	ui.announce(&app.announcer, .Good, i18n.tr("The version is copied"))
 }
 
