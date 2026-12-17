@@ -19,12 +19,12 @@ window_for :: proc(windows: []Tab_Window, h: ^Host, session, tab: u32) -> ^Tab_W
 HOST_RETURN :: u64(1)
 
 window_open :: proc(app: ^App, h: ^Host, w: Tab_Window) {
-	collections.append(&app.tab_windows, w)
+	_ = collections.append(&app.tab_windows, w)
 	app.sidebar.dirty = true
 	key := tab_instance(w.address)
 	ui.view_open(&app.views, TAB_VIEW, app, key, &app.main.state)
 	ui.view_present(&app.views, TAB_VIEW, .External, instance = key)
-	if h == app.host { model_reconcile(app) } else { window_panes(app, h, h.conn, h.model, nil) }
+	if h == app.host { model_reconcile(app) } else if h.conn != nil { h.conn.panes_due = true }
 }
 
 window_owner :: proc(app: ^App, h: ^Host, session, tab: u32) -> ^Tab_Window {

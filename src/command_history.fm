@@ -1,6 +1,5 @@
 #module ardoise
 
-#import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
@@ -8,7 +7,7 @@ fmt :: #import "std:format"
 #import "std:sync"
 time :: #import "std:temporal"
 i18n :: #import "trame:i18n"
-#import "trame:platform"
+platform :: #import "trame:platform"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
 vt :: #import "vt"
@@ -63,6 +62,7 @@ command_prompt :: proc(user: rawptr, event: ^vt.Terminal_Semantic_Prompt) {
 		l.history.refs.store(1, .Release)
 	}
 	log := l.history
+	pv.history.store(log, .Release)
 	sync.mutex_lock(&log.lock)
 	defer sync.mutex_unlock(&log.lock)
 	if end && log.running {
@@ -122,14 +122,9 @@ command_cells :: proc(pv: ^Pane_View, b: ^strings.Builder) {
 focused_history :: proc(app: ^App) -> ^Command_Log {
 	pv := focused_pane(app)
 	if pv == nil do return nil
-	c := pv.conn
-	sync.mutex_lock(&c.lock)
-	defer sync.mutex_unlock(&c.lock)
-	if l, ok := collections.get(&c.live, pv.rex_id); ok && l.history != nil {
-		_ = l.history.refs.add(1, .Acq_Rel)
-		return l.history
-	}
-	return nil
+	log := pv.history.load(.Acquire)
+	if log != nil { _ = log.refs.add(1, .Relaxed) }
+	return log
 }
 
 History_Job :: struct {
@@ -141,15 +136,15 @@ history_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 	app := (^App)(src.user)
 	log := focused_history(app)
 	if log == nil {
-		ui.palette_answer_error(q, i18n.tr("No shell commands recorded in this pane"))
+		ui.palette_answer_error_here(q, i18n.tr("No shell commands recorded in this pane"))
 		return
 	}
 	job, _ := memory.new(History_Job, os.heap_allocator())
 	job^    = {log, q}
-	if !tasks.add(&app.pool, history_answer, job) {
+	if !tasks.submit(&app.pool, history_answer, job) {
 		history_release(log)
 		memory.free(job, os.heap_allocator())
-		ui.palette_question_drop(q)
+		ui.palette_question_drop_here(q)
 	}
 }
 
@@ -182,21 +177,52 @@ history_act :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palet
 }
 
 copy_command :: proc(app: ^App) {
-	text: string
-	if log := focused_history(app); log != nil {
-		sync.mutex_lock(&log.lock)
-		if log.count > 0 {
-			e      := &log.entries[(log.next + len(log.entries) - 1) % len(log.entries)]
-			text, _ = strings.clone(e.text, context.temp_allocator)
-		}
-		sync.mutex_unlock(&log.lock)
+	log := focused_history(app)
+	if log == nil { command_to_clipboard(app, ""); return }
+	heap := os.heap_allocator()
+	job := memory.new(Command_Copy, heap) or { history_release(log); return }
+	job^ = {app, log, ""}
+	if !tasks.submit(&app.pool, command_copy_read, job) {
 		history_release(log)
+		memory.free(job, heap)
 	}
-	command_to_clipboard(app, text)
+}
+
+@(private = "file")
+Command_Copy :: struct {
+	app: ^App,
+	log: ^Command_Log,
+	text: string,
+}
+
+@(private = "file")
+command_copy_read :: proc(data: rawptr) {
+	job := (^Command_Copy)(data)
+	log := job.log
+	heap := os.heap_allocator()
+	sync.mutex_lock(&log.lock)
+	if log.count > 0 {
+		entry := &log.entries[(log.next + len(log.entries) - 1) % len(log.entries)]
+		job.text, _ = strings.clone(entry.text, heap)
+	}
+	sync.mutex_unlock(&log.lock)
+	history_release(log)
+	if !ui.post(&job.app.main.state, command_copy_publish, job) {
+		memory.free(job.text, heap)
+		memory.free(job, heap)
+	}
+}
+
+@(private = "file")
+command_copy_publish :: proc(data: rawptr, _: u64) {
+	job := (^Command_Copy)(data)
+	command_to_clipboard(job.app, job.text)
+	heap := os.heap_allocator()
+	memory.free(job.text, heap)
+	memory.free(job, heap)
 }
 
 command_to_clipboard :: proc(app: ^App, text: string) {
 	if text == "" { say(app, i18n.tr("No shell commands recorded in this pane")); return }
-	platform.set_clipboard(app.main.win, text)
-	ui.announce(&app.announcer, .Good, i18n.tr("Copied command"))
+	if platform.clipboard_set_later(app.main.win, {.text}) { ui.announce(&app.announcer, .Good, i18n.tr("Copied command")) }
 }

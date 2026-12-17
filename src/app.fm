@@ -93,8 +93,14 @@ App :: struct {
 	title_said:  string, // the window's title as last set (owned)
 	colors:      Term_Colors,
 	colors_key:  u64, // the theme they were made for
+	colors_serial: u64,
+	colors_retry: bool,
 	term_font, term_bold, term_italic, term_bold_italic: font.Font_Id,
 	term_font_serial: u64,
+	term_faces_pending: bool,
+	term_faces_ready: Atomic(bool),
+	term_faces_work: [4]font.Font_Id,
+	term_cell_em, term_cell_em_work: [2]f32,
 	zooms:       ui.Zoom_Memory,
 	zoom_store:  store.Store,
 	zoom_path:   string,
@@ -124,6 +130,11 @@ App :: struct {
 	host_add_error:   string, // inline validation error inside the dialog (owned)
 	host_add_focus:   bool, // focus the Host field on the first frame after opening
 	host_asked:       ^Host, // the host whose removal is asked
+	host_remove_due:  ^Host,
+	host_save_due:    bool,
+	host_mode_due:    Maybe(struct {host: ^Host, mode: Ssh_Mode}),
+	host_reconnect_due: ^Host,
+	host_transport_due: bool,
 
 	// last focused host/session restored across restarts
 	last_session_path:  string, // owned; "": do not read or write disk
@@ -201,12 +212,13 @@ app_open :: proc(o: App_Options) -> ^App {
 		app.install.logo = logo
 	}
 	prefs_page.install_vendor_mark(&app.install, &app.shared.r, VENDOR_MARK_PNG)
-	tasks.start(&app.pool, {threads = 1, grow = 2})
+	tasks.start(&app.pool, {threads = 1, grow = 2, submission_capacity = ui.POST_CAPACITY_DEFAULT})
 	app.zoom_path, _ = strings.clone(o.zoom_path, heap)
 	app.zooms_ready  = o.headless && o.zoom_path == ""
 	if !app.zooms_ready {
 		if !tasks.add(&app.pool, load_window_state, app) { app.zooms_ready = true }
 	}
+	if app.zooms_ready { sidebar_open(&app.sidebar, "") }
 	if !o.headless { ui.views_init(&app.views, { path = views_path() }) } else { ui.views_init(&app.views, {}) }
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
@@ -220,11 +232,17 @@ app_open :: proc(o: App_Options) -> ^App {
 	ui.set_logo(&h.state, [][]u8 {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png})
 	h.params      = app_params
 	h.input       = app_input
+	h.before_input = proc(h: ^host.Host) {
+		app := (^App)(h.user)
+		host_dialogs_apply(app)
+		model_take(app)
+		last_session_note(app)
+		if !app.headless { devtools.service(app.devtools, &h.state, &app.shared.r) }
+	}
 	h.close_asked = proc(h: ^host.Host) { (^App)(h.user).quit = true }
 	licence_init(app)
 	if !o.headless {
 		app.devtools   = devtools.start_from_env(h.win, APP_NAME)
-		h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
 		prefs_page.placement_restore(&app.placement, &app.prefs, h.win)
 		updates_init(app)
 		app.changelog.english = CHANGELOG
@@ -419,16 +437,11 @@ last_session_note :: proc(app: ^App) {
 	host_lbl := (app.host == nil || app.hosts == nil || app.host == app.hosts.local) ?"": app.host.label
 	if host_lbl == app.last_saved_host && s.rex_id == app.last_saved_session { return }
 	heap := os.heap_allocator()
-	memory.free(app.last_saved_host, heap)
-	memory.free(app.last_saved_session, heap)
-	app.last_saved_host, _    = strings.clone(host_lbl, heap)
-	app.last_saved_session, _ = strings.clone(s.rex_id, heap)
-
 	Save_Job :: struct { path, body: string }
 	job, _     := memory.new(Save_Job, heap)
 	job.path, _ = strings.clone(app.last_session_path, heap)
 	job.body    = fmt.to_string(`{{"host":{},"session":{}}}` + "\n", json_quoted(host_lbl), json_quoted(s.rex_id), allocator = heap)
-	tasks.add(&app.pool, proc(data: rawptr) {
+	if !tasks.submit(&app.pool, proc(data: rawptr) {
 			j := (^Save_Job)(data)
 			h := os.heap_allocator()
 			defer {
@@ -440,5 +453,15 @@ last_session_note :: proc(app: ^App) {
 				_ = os.make_directory_all(j.path[:slash])
 			}
 			_ = os.write_entire_file(j.path, transmute([]u8) j.body)
-		}, job)
+		}, job) {
+		memory.free(job.path, heap)
+		memory.free(job.body, heap)
+		memory.free(job, heap)
+		host_settle(app)
+		return
+	}
+	memory.free(app.last_saved_host, heap)
+	memory.free(app.last_saved_session, heap)
+	app.last_saved_host, _    = strings.clone(host_lbl, heap)
+	app.last_saved_session, _ = strings.clone(s.rex_id, heap)
 }

@@ -23,13 +23,16 @@ bottom_button_counts_only_new_lines :: proc(t: ^testing.T) {
 	defer { termview.destroy(&pv.view); termview.screen_destroy(&pv.screen) }
 	termview.screen_feed(&pv.screen, transmute([]u8) "1\r\n2\r\n3\r\n4\r\n5")
 	termview.scroll(&pv.view, -1)
+	_ = termview.refresh(&pv.view)
 	pane_extras(&app, &pv, nil)
 	testing.expect(t, pv.view.away)
 	termview.screen_feed(&pv.screen, transmute([]u8) "\r\n6\r\n7")
+	_ = termview.refresh(&pv.view)
 	pane_extras(&app, &pv, nil)
 	testing.expect_value(t, pv.screen.line_feeds.load(.Relaxed) - pv.view.line_base, u64(2))
 	pv.view.bottom_rect = {{1, 1}, {20, 20}}
 	_ = termview.event(&pv.view, {kind = .Mouse_Press, button = .Left, pos = {10, 10}})
+	_ = termview.refresh(&pv.view)
 	pane_extras(&app, &pv, nil)
 	testing.expect_value(t, pv.view.bottom_text, "")
 }

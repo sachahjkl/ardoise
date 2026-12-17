@@ -21,6 +21,7 @@ Search_View :: struct {
 	cur_row:    int, // active match row (-1 if none)
 	cur_start:  int, // active match byte start
 	cur_end:    int, // active match byte end
+	scroll_to:  Maybe(int),
 }
 
 @(private)
@@ -39,18 +40,7 @@ find_build :: proc(v: ^View, b: ^ui.Box, screen: ^Screen) {
 		if v.find.active { search_free(&v.find) }
 		return
 	}
-	fed := screen.fed.load(.Acquire)
-	if !v.find.active || v.find.fed != fed || v.find.cols != v.cols || v.find.rows != v.rows {
-		heap := os.heap_allocator()
-		memory.free(v.find.raw_text, heap)
-		memory.free(v.find.lines, heap)
-		v.find.raw_text, v.find.lines = screen_lines_raw(screen, heap)
-		v.find.fed    = fed
-		v.find.cols   = v.cols
-		v.find.rows   = v.rows
-		v.find.ver   += 1
-		v.find.active = true
-	}
+	v.find.active = true
 	ui.find_rows(b.key, {
 			count   = len(v.find.lines),
 			user    = v,
@@ -68,10 +58,40 @@ find_build :: proc(v: ^View, b: ^ui.Box, screen: ^Screen) {
 	v.find.cur_end   = res.end
 	if res.moved && res.row >= 0 {
 		target := max(0, res.row - max(v.rows / 3, 1))
-		screen_scroll_to_row(screen, target)
+		v.find.scroll_to = target
 		v.fine    = 0
 		v.bar_set = false
 	}
+}
+
+Find_Stamp :: struct { fed: u64, cols, rows: int }
+
+find_wanted :: proc(v: ^View, screen: ^Screen) -> (stamp: Find_Stamp, wanted: bool) {
+	stamp = {screen.fed.load(.Acquire), v.cols, v.rows}
+	find := &v.find
+	return stamp, find.active && (find.ver == 0 || stamp != Find_Stamp {find.fed, find.cols, find.rows})
+}
+
+find_scroll :: proc(v: ^View, screen: ^Screen) -> bool {
+	find := &v.find
+	if row, pending := find.scroll_to.?; pending {
+		if !screen_scroll_to_row(screen, row) do return false
+		find.scroll_to = {}
+	}
+	return true
+}
+
+// Take the worker's snapshot. A closed find bar does not adopt its last request.
+find_adopt :: proc(v: ^View, stamp: Find_Stamp, raw: string, lines: []string) -> bool {
+	find := &v.find
+	if !find.active do return false
+	heap := os.heap_allocator()
+	memory.free(find.raw_text, heap)
+	memory.free(find.lines, heap)
+	find.raw_text, find.lines = raw, lines
+	find.fed, find.cols, find.rows = stamp.fed, stamp.cols, stamp.rows
+	find.ver += 1
+	return true
 }
 
 // Converts a UTF-8 byte offset within a row string into a terminal column index.

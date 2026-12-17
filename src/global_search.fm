@@ -73,12 +73,12 @@ search_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palet
 	if query == "" || app.hosts == nil {
 		search_destroy(app)
 		a: ui.Palette_Answer
-		ui.palette_answer(q, &a)
+		ui.palette_answer_here(q, &a)
 		return
 	}
 	if len(query) > 1024 {
 		search_destroy(app)
-		ui.palette_answer_error(q, i18n.tr("Search text exceeds 1024 bytes"))
+		ui.palette_answer_error_here(q, i18n.tr("Search text exceeds 1024 bytes"))
 		return
 	}
 	s, _      := memory.new(Terminal_Search, os.heap_allocator())
@@ -113,7 +113,7 @@ search_destroy :: proc(app: ^App) {
 
 	for &cur in s.cursors { search_release(cur.page) }
 
-	ui.palette_question_drop(s.question)
+	ui.palette_question_drop_here(s.question)
 	ui.palette_answer_free(&s.answer)
 	memory.free(s, os.heap_allocator())
 }
@@ -179,7 +179,7 @@ search_step :: proc(app: ^App, s: ^Terminal_Search) {
 				}, ui.palette_answer_allocator(&s.answer)))
 	}
 	s.answer.items = collections.to_slice(&s.items)
-	ui.palette_answer(s.question, &s.answer)
+	ui.palette_answer_here(s.question, &s.answer)
 	memory.free(s, os.heap_allocator())
 }
 
