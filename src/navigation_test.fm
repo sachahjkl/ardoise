@@ -95,11 +95,13 @@ cancel_then_detach_only_tab_and_close_window :: proc(t: ^testing.T) {
 // The temporary directory's path must not determine how much room the strip has.
 name_test_tabs :: proc(s: ^session.Session, app: ^App) {
 	model := shown_session(app)
-	for label, index in ([]string {"First", "Second"}) {
+
+	for label, index in ([]string { "First", "Second" }) {
 		conn_call(app.conn, "session.set_window_label", fmt.temp(
 				`{{"session_id":{},"window_id":{},"label":{}}}`,
 				json_quoted(model.rex_id), json_quoted(model.tabs[index].rex_id), json_quoted(label)), refused_reply, app)
 	}
+
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			tabs := shown_session(app).tabs
 			return len(tabs) == 2 && tabs[0].title == "First" && tabs[1].title == "Second"

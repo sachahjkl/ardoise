@@ -88,7 +88,7 @@ find_adopt :: proc(v: ^View, stamp: Find_Stamp, raw: string, lines: []string) ->
 	heap := os.heap_allocator()
 	memory.free(find.raw_text, heap)
 	memory.free(find.lines, heap)
-	find.raw_text, find.lines = raw, lines
+	find.raw_text, find.lines      = raw, lines
 	find.fed, find.cols, find.rows = stamp.fed, stamp.cols, stamp.rows
 	find.ver += 1
 	return true

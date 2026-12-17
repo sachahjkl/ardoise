@@ -29,23 +29,23 @@ Screen :: struct {
 	effects: vt.Effects, // installed on the terminal: the owner's (screen_effects) around the screen's own hold
 	owner:   Owner_Effects,
 	// the interface's alone
-	state:     vt.Render_State,
-	rows_it:   vt.Render_State_Row_Iterator,
-	images_it: vt.Render_State_Image_Iterator,
-	cells:     vt.Render_State_Row_Cells,
-	colors:    vt.Render_State_Colors,
-	key_enc:   vt.Key_Encoder,
-	key_ev:    vt.Key_Event,
-	mouse_enc: vt.Mouse_Encoder,
-	mouse_ev:  vt.Mouse_Event,
-	formatter: vt.Formatter,
-	anchor:    vt.Tracked_Grid_Ref, // the cell a drag began on (nil: none)
-	utf:       collections.Array(u8), // a cell's grapheme, read
-	bar:       Scrollbar,
-	bar_known: bool,
+	state:       vt.Render_State,
+	rows_it:     vt.Render_State_Row_Iterator,
+	images_it:   vt.Render_State_Image_Iterator,
+	cells:       vt.Render_State_Row_Cells,
+	colors:      vt.Render_State_Colors,
+	key_enc:     vt.Key_Encoder,
+	key_ev:      vt.Key_Event,
+	mouse_enc:   vt.Mouse_Encoder,
+	mouse_ev:    vt.Mouse_Event,
+	formatter:   vt.Formatter,
+	anchor:      vt.Tracked_Grid_Ref, // the cell a drag began on (nil: none)
+	utf:         collections.Array(u8), // a cell's grapheme, read
+	bar:         Scrollbar,
+	bar_known:   bool,
 	scroll_rows: int,
 	scroll_bottom: bool,
-	resize_due: Maybe(struct { cols, rows: int, cell: [2]int }),
+	resize_due:    Maybe(struct { cols, rows: int, cell: [2]int }),
 	// what the owner is told
 	user:      rawptr,
 	on_write:  proc(user: rawptr, bytes: string), // typed, pasted, the mouse: for the program
@@ -428,7 +428,7 @@ vt_picture :: proc(data: rawptr) -> (p: Picture, ok: bool) {
 	r := vt.render_state_begin_update(s.state, s.term)
 	bar: vt.Terminal_Scrollbar
 	if vt.terminal_get(s.term, vt.TERMINAL_DATA_SCROLLBAR, &bar) == vt.SUCCESS {
-		s.bar = {int(bar.total), int(bar.offset), int(bar.len)}
+		s.bar       = {int(bar.total), int(bar.offset), int(bar.len)}
 		s.bar_known = true
 	}
 	sync.mutex_unlock(&s.lock)
@@ -550,7 +550,7 @@ vt_scroll :: proc(data: rawptr, delta: int, bottom: bool) {
 	s := (^Screen)(data)
 	if bottom {
 		s.scroll_bottom = true
-		s.scroll_rows = 0
+		s.scroll_rows   = 0
 	} else {
 		s.scroll_rows += delta
 	}

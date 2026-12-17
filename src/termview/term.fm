@@ -164,7 +164,7 @@ Style :: struct {
 	font_italic: tk_font.Font_Id, // (0: the regular face)
 	font_bold_italic: tk_font.Font_Id,
 	font_size:        f32, // at zoom 1
-	cell_em:          [2]f32, // advance of "M" at size 1, regular and bold
+	cell_em:    [2]f32, // advance of "M" at size 1, regular and bold
 	pad:        f32, // between the box and the cells, at least (what the cells leave goes half on each side)
 	background: Color,
 	selection:  Color,
@@ -256,16 +256,16 @@ View :: struct {
 	blink_ms: f64,
 	blink_at: [2]int,
 	// The pointer
-	press:        Press,
+	press:         Press,
 	selection_due: Maybe([2]int),
-	press_button: platform.Mouse_Button,
-	press_pos:    [2]f32,
-	press_cell:   [2]int, // where a selection's drag began: it selects once the pointer leaves that cell
-	hover_link:   u32, // the hyperlink under the pointer (0: none)
-	hover_ctrl:   bool, // with Ctrl held: a click opens it
-	clicks:       int, // presses in a row on one cell (2: a word, 3: a line)
-	click_ms:     f64,
-	focus_told:   int, // the focus last told to the program (mode 1004): 0 never, 1 out, 2 in
+	press_button:  platform.Mouse_Button,
+	press_pos:     [2]f32,
+	press_cell:    [2]int, // where a selection's drag began: it selects once the pointer leaves that cell
+	hover_link:    u32, // the hyperlink under the pointer (0: none)
+	hover_ctrl:    bool, // with Ctrl held: a click opens it
+	clicks:        int, // presses in a row on one cell (2: a word, 3: a line)
+	click_ms:      f64,
+	focus_told:    int, // the focus last told to the program (mode 1004): 0 never, 1 out, 2 in
 	// The images
 	places:    collections.Array(Image_Place),
 	pixels:    collections.Array(Image_Pixels),

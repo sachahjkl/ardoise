@@ -84,22 +84,22 @@ App :: struct {
 	tab_out:    ui.Tab_Out,
 	tab_source: Tab_Address,
 	tab_return_strip_width: Maybe(f32),
-	tab_windows: collections.Array(Tab_Window),
-	drawing_tab: u32,
-	pane_drag:   Pane_Drag,
-	focus_asked: u32, // a pane the server is making (a new tab, a split): it takes the keyboard when it comes
-	focus_built: u32, // the pane the last build gave the keyboard to (another: given again)
-	pane_zoomed: u32, // pane temporarily maximized to fill its tab (0: normal split layout)
-	title_said:  string, // the window's title as last set (owned)
-	colors:      Term_Colors,
-	colors_key:  u64, // the theme they were made for
+	tab_windows:   collections.Array(Tab_Window),
+	drawing_tab:   u32,
+	pane_drag:     Pane_Drag,
+	focus_asked:   u32, // a pane the server is making (a new tab, a split): it takes the keyboard when it comes
+	focus_built:   u32, // the pane the last build gave the keyboard to (another: given again)
+	pane_zoomed:   u32, // pane temporarily maximized to fill its tab (0: normal split layout)
+	title_said:    string, // the window's title as last set (owned)
+	colors:        Term_Colors,
+	colors_key:    u64, // the theme they were made for
 	colors_serial: u64,
-	colors_retry: bool,
+	colors_retry:  bool,
 	term_font, term_bold, term_italic, term_bold_italic: font.Font_Id,
-	term_font_serial: u64,
+	term_font_serial:   u64,
 	term_faces_pending: bool,
-	term_faces_ready: Atomic(bool),
-	term_faces_work: [4]font.Font_Id,
+	term_faces_ready:   Atomic(bool),
+	term_faces_work:    [4]font.Font_Id,
 	term_cell_em, term_cell_em_work: [2]f32,
 	zooms:       ui.Zoom_Memory,
 	zoom_store:  store.Store,
@@ -123,16 +123,16 @@ App :: struct {
 	link_asked:    string, // a link that is not a web page, asked before it opens (owned)
 	rename:        Rename_What, // the rename prompt: of the session or of the tab
 	rename_field:  ui.Line_Edit,
-	host_addr_field:  ui.Line_Edit, // "Add a computer": Host (required)
-	host_name_field:  ui.Line_Edit, // "Add a computer": Name (optional)
-	host_ssh_mode:    Ssh_Mode, // "Add / Edit computer": per-host SSH client override
-	host_edit_target: ^Host, // non-nil when editing an existing saved computer
-	host_add_error:   string, // inline validation error inside the dialog (owned)
-	host_add_focus:   bool, // focus the Host field on the first frame after opening
-	host_asked:       ^Host, // the host whose removal is asked
-	host_remove_due:  ^Host,
-	host_save_due:    bool,
-	host_mode_due:    Maybe(struct {host: ^Host, mode: Ssh_Mode}),
+	host_addr_field:    ui.Line_Edit, // "Add a computer": Host (required)
+	host_name_field:    ui.Line_Edit, // "Add a computer": Name (optional)
+	host_ssh_mode:      Ssh_Mode, // "Add / Edit computer": per-host SSH client override
+	host_edit_target:   ^Host, // non-nil when editing an existing saved computer
+	host_add_error:     string, // inline validation error inside the dialog (owned)
+	host_add_focus:     bool, // focus the Host field on the first frame after opening
+	host_asked:         ^Host, // the host whose removal is asked
+	host_remove_due:    ^Host,
+	host_save_due:      bool,
+	host_mode_due:      Maybe(struct { host: ^Host, mode: Ssh_Mode }),
 	host_reconnect_due: ^Host,
 	host_transport_due: bool,
 
@@ -230,8 +230,8 @@ app_open :: proc(o: App_Options) -> ^App {
 	h.state.icon_font = ui.lucide_icons()
 	// (the program's logo, drawn by the toolkit: the About box shows it)
 	ui.set_logo(&h.state, [][]u8 {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png})
-	h.params      = app_params
-	h.input       = app_input
+	h.params = app_params
+	h.input  = app_input
 	h.before_input = proc(h: ^host.Host) {
 		app := (^App)(h.user)
 		host_dialogs_apply(app)
@@ -242,7 +242,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	h.close_asked = proc(h: ^host.Host) { (^App)(h.user).quit = true }
 	licence_init(app)
 	if !o.headless {
-		app.devtools   = devtools.start_from_env(h.win, APP_NAME)
+		app.devtools = devtools.start_from_env(h.win, APP_NAME)
 		prefs_page.placement_restore(&app.placement, &app.prefs, h.win)
 		updates_init(app)
 		app.changelog.english = CHANGELOG

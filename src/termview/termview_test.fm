@@ -235,7 +235,7 @@ an_echo_records_one_picture :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^t
 			feed(&g.s, "one\r\ntwo\r\n$ ")
 			testing.expect(t, refresh(&g.v))
 			s := session.start(t, { size = { 800, 300 }, user = g, build = proc(s: ^session.Session) {
-						g := (^Grid)(s.user)
+						g   := (^Grid)(s.user)
 						_, _ = build(&g.v, grid_style(s))
 					}})
 			// Measure echo invalidation independently of the atlas replacing temporary glyphs.
@@ -305,7 +305,7 @@ switching_between_two_views_preserves_scroll_and_pixels :: proc(t: ^testing.T) {
 			feed(&p.sb, "TAB_B_ONLY\r\n")
 			testing.expect(t, refresh(&p.va))
 			s := session.start(t, { size = { 800, 300 }, user = p, build = proc(s: ^session.Session) {
-						p := (^Pair)(s.user)
+						p  := (^Pair)(s.user)
 						st := grid_style(s)
 						if p.show_b {
 							_, _ = build(&p.vb, st, zoom_key = "paneB")

@@ -237,7 +237,7 @@ find_open :: proc(app: ^App) {
 	pv := focused_pane(app)
 	if pv == nil || pv.view.box == 0 do return
 	pv.find_open_due = true
-	pv.find_window = {}
+	pv.find_window   = {}
 	if app.drawing_tab != 0 {
 		for window in collections.to_slice(&app.tab_windows) {
 			if ui.view_window_state(&app.views, TAB_VIEW, tab_instance(window.address)) == ui.current_state() {
@@ -275,7 +275,7 @@ copy_last_output_publish :: proc(app: ^App, text: string) {
 		say(app, i18n.tr("No command output to copy"))
 		return
 	}
-	if platform.clipboard_set_later(app.main.win, {.text}) { ui.announce(&app.announcer, .Good, i18n.tr("Copied last command output")) }
+	if platform.clipboard_set_later(app.main.win, { .text }) { ui.announce(&app.announcer, .Good, i18n.tr("Copied last command output")) }
 }
 
 pane_split :: proc(app: ^App, axis: string) {
@@ -373,7 +373,7 @@ copy_selection_publish :: proc(app: ^App, pv: ^Pane_View) {
 	}
 	host_settle(app)
 	if text == "" do return
-	if platform.clipboard_set_later(app.main.win, {.text}) { ui.announce(&app.announcer, .Good, i18n.tr("Copied")) }
+	if platform.clipboard_set_later(app.main.win, { .text }) { ui.announce(&app.announcer, .Good, i18n.tr("Copied")) }
 }
 
 mark_mode_active :: proc(app: ^App) -> bool {

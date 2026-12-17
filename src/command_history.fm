@@ -180,8 +180,8 @@ copy_command :: proc(app: ^App) {
 	log := focused_history(app)
 	if log == nil { command_to_clipboard(app, ""); return }
 	heap := os.heap_allocator()
-	job := memory.new(Command_Copy, heap) or { history_release(log); return }
-	job^ = {app, log, ""}
+	job  := memory.new(Command_Copy, heap) or { history_release(log); return }
+	job^  = {app, log, ""}
 	if !tasks.submit(&app.pool, command_copy_read, job) {
 		history_release(log)
 		memory.free(job, heap)
@@ -190,19 +190,19 @@ copy_command :: proc(app: ^App) {
 
 @(private = "file")
 Command_Copy :: struct {
-	app: ^App,
-	log: ^Command_Log,
+	app:  ^App,
+	log:  ^Command_Log,
 	text: string,
 }
 
 @(private = "file")
 command_copy_read :: proc(data: rawptr) {
-	job := (^Command_Copy)(data)
-	log := job.log
+	job  := (^Command_Copy)(data)
+	log  := job.log
 	heap := os.heap_allocator()
 	sync.mutex_lock(&log.lock)
 	if log.count > 0 {
-		entry := &log.entries[(log.next + len(log.entries) - 1) % len(log.entries)]
+		entry      := &log.entries[(log.next + len(log.entries) - 1) % len(log.entries)]
 		job.text, _ = strings.clone(entry.text, heap)
 	}
 	sync.mutex_unlock(&log.lock)
@@ -224,5 +224,5 @@ command_copy_publish :: proc(data: rawptr, _: u64) {
 
 command_to_clipboard :: proc(app: ^App, text: string) {
 	if text == "" { say(app, i18n.tr("No shell commands recorded in this pane")); return }
-	if platform.clipboard_set_later(app.main.win, {.text}) { ui.announce(&app.announcer, .Good, i18n.tr("Copied command")) }
+	if platform.clipboard_set_later(app.main.win, { .text }) { ui.announce(&app.announcer, .Good, i18n.tr("Copied command")) }
 }

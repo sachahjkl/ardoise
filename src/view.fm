@@ -598,7 +598,7 @@ pane_build :: proc(app: ^App, id: u32) {
 	}
 	pv.view.fixed = {pv.size_cols.load(.Acquire), pv.size_rows.load(.Acquire)}
 	if pv.theme_refresh.exchange(false, .Acq_Rel) { termview.recolour(&pv.view) }
-	style        := term_style(app)
+	style := term_style(app)
 	if app.settings.dim && id != app.focus { style.dim = app.theme_shown.light ?0.12: 0.32 }
 	take := id == app.focus && app.focus_built != id
 	pv.view.zone.memory = &app.zooms
@@ -621,7 +621,7 @@ terminal_faces_follow :: proc(app: ^App, state: ^ui.State) {
 		if !app.term_faces_ready.exchange(false, .Acq_Rel) do return
 		faces := app.term_faces_work
 		app.term_font, app.term_bold, app.term_italic, app.term_bold_italic = faces[0], faces[1], faces[2], faces[3]
-		app.term_cell_em = app.term_cell_em_work
+		app.term_cell_em       = app.term_cell_em_work
 		app.term_faces_pending = false
 	}
 	serial := ui.text_faces_serial(state)
@@ -634,7 +634,7 @@ terminal_faces_follow :: proc(app: ^App, state: ^ui.State) {
 		app.term_faces_work = {face, ui.styled_face(face, true, false), ui.styled_face(face, false, true), ui.styled_face(face, true, true)}
 	}
 	if tasks.submit(&app.pool, terminal_faces_prepare, app) {
-		app.term_font_serial = serial
+		app.term_font_serial   = serial
 		app.term_faces_pending = true
 	} else {
 		host_settle(app)
@@ -643,17 +643,19 @@ terminal_faces_follow :: proc(app: ^App, state: ^ui.State) {
 
 @(private = "file")
 terminal_faces_prepare :: proc(data: rawptr) {
-	app := (^App)(data)
+	app   := (^App)(data)
 	faces := &app.term_faces_work
 	fonts := &app.shared.fonts
 	if faces[1] == 0 {
 		if fallback, ok := font.load_embedded(fonts, font.FALLBACK_MONO_DATA); ok { faces[0] = fallback }
 	}
+
 	for index in 1..=3 {
 		if faces[index] == 0 || faces[index] == faces[0] {
 			faces[index] = font.styled_face(fonts, faces[0], index != 2, index != 1)
 		}
 	}
+
 	if font.family_of(fonts, faces[0]) == font.PAPER_MONO_FAMILY {
 		for &face in faces^ { face = font.with_features(fonts, face, font.PAPER_MONO_GRID_FEATURES) }
 	}
@@ -685,18 +687,20 @@ colors_follow :: proc(app: ^App) {
 	changed := app.theme_shown.key != app.colors_key || app.colors_serial == 0
 	if !changed && !app.colors_retry do return
 	if changed {
-		app.colors_key = app.theme_shown.key
-		app.colors = term_colors(&app.theme_shown)
+		app.colors_key     = app.theme_shown.key
+		app.colors         = term_colors(&app.theme_shown)
 		app.colors_serial += 1
 	}
 	if app.hosts == nil do return
 
 	app.colors_retry = false
+
 	for h in hosts_shown(app.hosts) {
 		if h.conn != nil && !conn_submit_theme(&app.pool, h.conn, app.colors_serial, &app.colors) {
 			app.colors_retry = true
 		}
 	}
+
 	if app.colors_retry { host_settle(app) }
 }
 

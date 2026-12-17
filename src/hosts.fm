@@ -74,15 +74,15 @@ Host :: struct {
 }
 
 Hosts :: struct {
-	lock:       sync.Mutex,
-	local:      ^Host, // this computer: never replaced (the interface reads it without the lock)
-	list:       collections.Array(^Host), // [0]: this computer
-	shown:      collections.Array(^Host), // the interface's list for the current frame
+	lock:         sync.Mutex,
+	local:        ^Host, // this computer: never replaced (the interface reads it without the lock)
+	list:         collections.Array(^Host), // [0]: this computer
+	shown:        collections.Array(^Host), // the interface's list for the current frame
 	shown_serial: u64,
-	gone:       collections.Array(^Host), // dropped by the list, for the interface to let go
-	rex_list:   collections.Array(Host_Entry), // hosts reported by local Rex server
-	saved_list: collections.Array(Host_Entry), // hosts saved locally in hosts.json
-	saved_path: string, // path to hosts.json (owned; "": do not touch disk)
+	gone:         collections.Array(^Host), // dropped by the list, for the interface to let go
+	rex_list:     collections.Array(Host_Entry), // hosts reported by local Rex server
+	saved_list:   collections.Array(Host_Entry), // hosts saved locally in hosts.json
+	saved_path:   string, // path to hosts.json (owned; "": do not touch disk)
 	ssh_transport: rex.Ssh_Transport, // global SSH transport preference
 	ssh_modes:     collections.Map(string, Ssh_Mode), // lowercase label -> non-Default per-host override (keys owned)
 	hash:      string, // of the Rex list last applied (owned)

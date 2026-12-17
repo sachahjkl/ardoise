@@ -59,25 +59,25 @@ Conn :: struct {
 	wake_user: rawptr,
 	wake_owed: Atomic(bool),
 
-	ctrl:     ^rex.Control,
-	worker:   ^thread.Thread,
-	sender:   ^thread.Thread,
+	ctrl:        ^rex.Control,
+	worker:      ^thread.Thread,
+	sender:      ^thread.Thread,
 	out_pending: Atomic(^Out_Node),
-	out_serial: sync.Futex,
-	out_stop: Out_Node,
-	references: Atomic(int),
-	theme_lock: sync.Mutex, // orders palette work against connection teardown
-	theme_applied: u64,
+	out_serial:  sync.Futex,
+	out_stop:    Out_Node,
+	references:  Atomic(int),
+	theme_lock:  sync.Mutex, // orders palette work against connection teardown
+	theme_applied:   u64,
 	theme_requested: u64, // the window's latest successful submission
 
-	lock:      sync.Mutex,
-	dial_ep:   string, // active dialable endpoint (e.g. local SSH tunnel socket; owned, guarded by lock)
-	ssh_sess:  ^rex.Ssh_Session, // retained ref for multiplexed streams when connected via built-in SSH (guarded by lock)
-	why:       string, // last error/refusal (owned)
-	refusal:   Atomic(^string), // the next refusal text handed to the window
-	shown_refusal: string, // the window's copy
+	lock:     sync.Mutex,
+	dial_ep:  string, // active dialable endpoint (e.g. local SSH tunnel socket; owned, guarded by lock)
+	ssh_sess: ^rex.Ssh_Session, // retained ref for multiplexed streams when connected via built-in SSH (guarded by lock)
+	why:      string, // last error/refusal (owned)
+	refusal:  Atomic(^string), // the next refusal text handed to the window
+	shown_refusal:  string, // the window's copy
 	shown_endpoint: string,
-	shown_reason: string,
+	shown_reason:   string,
 	model:     ^Model, // latest parsed model (handed to interface via model_take)
 	serial:    u64,
 	events:    collections.Array(string), // JSON events for the interface (exit, bell, ...)
@@ -327,18 +327,18 @@ conn_refusal_take :: proc(c: ^Conn) -> string {
 
 @(private = "file")
 Theme_Request :: struct {
-	conn:    ^Conn,
-	serial:  u64,
-	colors:  Term_Colors,
+	conn:   ^Conn,
+	serial: u64,
+	colors: Term_Colors,
 }
 
 @(nonblocking)
 conn_submit_theme :: proc(pool: ^tasks.Pool, c: ^Conn, serial: u64, colors: ^Term_Colors) -> bool {
 	if c.theme_requested == serial do return true
-	heap := os.heap_allocator()
+	heap    := os.heap_allocator()
 	request := memory.new(Theme_Request, heap) or { return false }
 	request^ = {c, serial, colors^}
-	_ = c.references.add(1, .Relaxed)
+	_        = c.references.add(1, .Relaxed)
 	if !tasks.submit(pool, conn_apply_theme, request) {
 		conn_release(c)
 		memory.free(request, heap)
@@ -351,14 +351,14 @@ conn_submit_theme :: proc(pool: ^tasks.Pool, c: ^Conn, serial: u64, colors: ^Ter
 @(private = "file")
 conn_apply_theme :: proc(data: rawptr) {
 	request := (^Theme_Request)(data)
-	c := request.conn
+	c       := request.conn
 	defer conn_release(c)
 	defer memory.free(request, os.heap_allocator())
 	sync.mutex_lock(&c.theme_lock)
 	defer sync.mutex_unlock(&c.theme_lock)
 	if c.stopping.load(.Acquire) || c.theme_applied >= request.serial do return
 	c.theme_applied = request.serial
-	colors := &request.colors
+	colors         := &request.colors
 	args := term_colors_rex_json(colors)
 	sync.mutex_lock(&c.lock)
 	for entry in c.panes.entries {
@@ -432,7 +432,7 @@ conn_wake :: proc(c: ^Conn) {
 }
 
 conn_out :: proc(c: ^Conn, o: Out) {
-	node := memory.new(Out_Node, os.heap_allocator()) or { out_free(o); return }
+	node     := memory.new(Out_Node, os.heap_allocator()) or { out_free(o); return }
 	node.item = o
 	conn_out_publish(c, node)
 }
@@ -441,7 +441,7 @@ conn_out :: proc(c: ^Conn, o: Out) {
 conn_out_publish :: proc(c: ^Conn, node: ^Out_Node) {
 	first := c.out_pending.load(.Acquire)
 	for {
-		node.next = first
+		node.next     = first
 		seen, stored := c.out_pending.compare_exchange(first, node, .Acq_Rel, .Acquire)
 		if stored do break
 		first = seen
@@ -455,10 +455,10 @@ conn_out_publish :: proc(c: ^Conn, node: ^Out_Node) {
 conn_out_take :: proc(c: ^Conn) -> ^Out_Node {
 	first: ^Out_Node
 	for node := c.out_pending.exchange(nil, .Acq_Rel); node != nil; {
-		next := node.next
+		next     := node.next
 		node.next = first
-		first = node
-		node = next
+		first     = node
+		node      = next
 	}
 	return first
 }
@@ -517,8 +517,8 @@ conn_send :: proc(c: ^Conn) {
 		stopped := false
 		for node := batch; node != nil; {
 			current := node
-			node = node.next
-			o := current.item
+			node     = node.next
+			o       := current.item
 			defer conn_out_free(c, current)
 			if o.kind == .Stop { stopped = true; continue }
 			if stopped do continue
@@ -1186,7 +1186,7 @@ host_take :: proc(app: ^App, h: ^Host) {
 		return
 	}
 	c.wake_owed.store(false, .Release)
-	heap := os.heap_allocator()
+	heap     := os.heap_allocator()
 	endpoint := c.dial_ep
 	if endpoint == "" && len(c.endpoints) > 0 { endpoint = c.endpoints[c.at.load(.Acquire)] }
 	if endpoint != c.shown_endpoint {
@@ -1199,7 +1199,7 @@ host_take :: proc(app: ^App, h: ^Host) {
 	}
 	old: ^Model
 	if c.model != nil && c.model.serial != h.model_serial {
-		old    = h.model
+		old     = h.model
 		h.model = c.model
 		c.model = nil
 		h.model_serial = h.model.serial
@@ -1291,10 +1291,10 @@ window_panes :: proc(app: ^App, h: ^Host, c: ^Conn, m: ^Model, s: ^Session_M) {
 		host_settle(app)
 		return
 	}
-	c.panes_due = false
+	c.panes_due  = false
 	need_attach := s != nil && len(s.tabs) == 0 && !collections.has(&c.attached_sids, s.rex_id)
-	live := collections.map_make(u32, bool, 16, context.temp_allocator)
-	tabs := collections.array_make(^Tab_M, 8, context.temp_allocator)
+	live        := collections.map_make(u32, bool, 16, context.temp_allocator)
+	tabs        := collections.array_make(^Tab_M, 8, context.temp_allocator)
 	if s != nil { for &tab in s.tabs { _ = collections.append(&tabs, &tab) } }
 	windows := collections.to_slice(&app.tab_windows)
 

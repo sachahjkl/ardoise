@@ -35,16 +35,16 @@ Pane_View :: struct {
 	holds:       Atomic(int), // active stream/thread/RPC holds
 	offset:      Atomic(u64), // bytes fed so far
 	loaded:      Atomic(bool), // initial snapshot loaded
-	theme_refresh: Atomic(bool), // the terminal's palette changed on a worker
-	history:     Atomic(^Command_Log), // owned by the connection while this pane is attached
-	prompt_jump: int, // pending motion from the interface
+	theme_refresh:   Atomic(bool), // the terminal's palette changed on a worker
+	history:         Atomic(^Command_Log), // owned by the connection while this pane is attached
+	prompt_jump:     int, // pending motion from the interface
 	copy_output_due: bool,
 	copy_selection_due: bool,
-	mark_toggle_due: bool,
-	find_open_due: bool,
-	find_window: Maybe(Tab_Address),
-	inspection_busy: sync.Futex,
-	inspection_done: Atomic(^Pane_Inspection),
+	mark_toggle_due:    bool,
+	find_open_due:      bool,
+	find_window:        Maybe(Tab_Address),
+	inspection_busy:    sync.Futex,
+	inspection_done:    Atomic(^Pane_Inspection),
 	size_cols, size_rows: Atomic(int), // current grid size
 	size_lock: sync.Mutex, // guards owned, size_want, size_sent, size_in_flight, size_pending
 	owned:     bool, // session.own_block confirmed on the current control connection
@@ -73,8 +73,8 @@ pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string
 	pv.session_rex_id, _ = strings.clone(session_rex_id, heap)
 	pv.conn = c
 	if live, ok := collections.get(&c.live, block_rex_id); ok { pv.history.store(live.history, .Relaxed) }
-	cols   := size.cols > 0 ?int(size.cols): 80
-	rows   := size.rows > 0 ?int(size.rows): 24
+	cols := size.cols > 0 ?int(size.cols): 80
+	rows := size.rows > 0 ?int(size.rows): 24
 	pv.size_cols.store(cols, .Relaxed)
 	pv.size_rows.store(rows, .Relaxed)
 	termview.screen_init(&pv.screen, cols, rows)
@@ -435,11 +435,11 @@ pane_unhold :: proc(pv: ^Pane_View) { _ = pv.holds.sub(1, .Acq_Rel) }
 
 @(private = "file")
 Pane_Inspection :: struct {
-	pane: ^Pane_View,
-	find: Maybe(termview.Find_Stamp),
+	pane:        ^Pane_View,
+	find:        Maybe(termview.Find_Stamp),
 	copy_output: bool,
 	raw, output: string,
-	lines: []string,
+	lines:       []string,
 }
 
 pane_inspection_follow :: proc(app: ^App, pane: ^Pane_View) {
@@ -470,7 +470,7 @@ pane_inspection_follow :: proc(app: ^App, pane: ^Pane_View) {
 
 @(private = "file")
 pane_inspect :: proc(data: rawptr) {
-	job := (^Pane_Inspection)(data)
+	job  := (^Pane_Inspection)(data)
 	pane := job.pane
 	heap := os.heap_allocator()
 	if job.find != nil { job.raw, job.lines = termview.screen_lines_raw(&pane.screen, heap) }

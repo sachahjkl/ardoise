@@ -11,10 +11,10 @@ strconv :: #import "std:text/strconv"
 #import "trame:ui"
 
 Sidebar :: struct {
-	file:   store.Store,
-	values: collections.Map(string, store.Entry),
+	file:       store.Store,
+	values:     collections.Map(string, store.Entry),
 	persistent: bool,
-	filter: ui.Line_Edit,
+	filter:     ui.Line_Edit,
 	filter_key, row_key: ui.Key,
 	focus, drag, target: Sidebar_Item,
 	drag_key:         ui.Key,
@@ -47,13 +47,14 @@ Sidebar_Row :: struct {
 
 // The startup worker opens both state files. The UI reads them after the same publication.
 sidebar_open :: proc(side: ^Sidebar, path: string) {
-	heap := os.heap_allocator()
+	heap       := os.heap_allocator()
 	side.values = collections.map_make(string, store.Entry, allocator = heap)
 	if path == "" do return
 	_ = store.open_queued(&side.file, path, heap)
 	side.persistent = true
-	entries := store.list(&side.file, heap)
+	entries        := store.list(&side.file, heap)
 	defer memory.free(entries, heap)
+
 	for entry in entries {
 		_ = collections.set(&side.values, entry.key, entry)
 	}
@@ -63,9 +64,9 @@ sidebar_load :: proc(app: ^App) {
 	side := &app.sidebar
 	if side.loaded do return
 	side.loaded = true
-	side.rows  = collections.array_make(Sidebar_Row, 32, os.heap_allocator())
-	side.hosts = collections.array_make(Sidebar_Host, 4, os.heap_allocator())
-	side.hide  = sidebar_value(side, "hide") == "1"
+	side.rows   = collections.array_make(Sidebar_Row, 32, os.heap_allocator())
+	side.hosts  = collections.array_make(Sidebar_Host, 4, os.heap_allocator())
+	side.hide   = sidebar_value(side, "hide") == "1"
 	if w, ok := strconv.parse_f32(sidebar_value(side, "width")); ok && w >= SIDEBAR_MIN_EM && w <= SIDEBAR_MAX_EM {
 		app.sidebar_width_em = w
 	}
@@ -76,11 +77,13 @@ sidebar_destroy :: proc(side: ^Sidebar) {
 	collections.destroy(&side.rows)
 	collections.destroy(&side.hosts)
 	heap := os.heap_allocator()
+
 	for entry in side.values.entries {
 		if entry.state != .Occupied do continue
 		memory.free(entry.value.key, heap)
 		memory.free(entry.value.value, heap)
 	}
+
 	collections.destroy(&side.values)
 	store.close(&side.file)
 }
@@ -91,8 +94,8 @@ sidebar_value :: proc(side: ^Sidebar, key: string) -> string {
 }
 
 sidebar_set :: proc(app: ^App, key, value: string) {
-	side := &app.sidebar
-	heap := os.heap_allocator()
+	side       := &app.sidebar
+	heap       := os.heap_allocator()
 	old, known := collections.get(&side.values, key)
 	if known && old.value == value do return
 	if value == "" {
@@ -169,7 +172,7 @@ sidebar_project :: proc(side: ^Sidebar, hosts: []^Host, windows: []Tab_Window = 
 		all   := sidebar_match(h.label, query)
 		start := side.rows.count
 		fold  := query == "" && sidebar_value(side, fmt.temp("fold:{}", sidebar_key(h))) == "1"
-		_ = collections.append(&side.rows, Sidebar_Row {host = h, folded = fold})
+		_      = collections.append(&side.rows, Sidebar_Row {host = h, folded = fold})
 		if !fold && h.model != nil {
 			for pinned in ([]bool { true, false }) {
 				for &s in h.model.sessions {
@@ -179,7 +182,7 @@ sidebar_project :: proc(side: ^Sidebar, hosts: []^Host, windows: []Tab_Window = 
 					show   := all || sidebar_match(s.name, query) || sidebar_match(s.dir, query)
 					at     := side.rows.count
 					closed := show && sidebar_value(side, fmt.temp("open:{}", key)) != "1"
-					_ = collections.append(&side.rows, Sidebar_Row {host = h, session = &s, folded = closed, .pinned, forced = !show})
+					_       = collections.append(&side.rows, Sidebar_Row {host = h, session = &s, folded = closed, .pinned, forced = !show})
 
 					for &t in s.tabs {
 						if window_for(windows, h, s.id, t.id) != nil do continue
