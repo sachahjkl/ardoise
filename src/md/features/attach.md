@@ -33,5 +33,7 @@ attaches to the panes of the session it shows. Rendering and key encoding are lo
 
 ## Tests
 
-`app_test.odin` (headless, a server of the test's own folder): a prompt drawn and a key's echo; a split whose new pane
-takes the keyboard; a new tab and Ctrl+Tab. `shots_test.odin` (opt-in) draws the README's pictures.
+`src/app_test.fm` runs off screen with a Rex server in the test's folder. It checks prompt rendering, key echo,
+keyboard focus after a split, and tab switching. A fixture worker starts the server, waits for its control socket,
+and stops it at cleanup. The test runner joins the worker outside a frame because it also drives the interface.
+`src/shots_test.fm` (opt-in) draws the README's pictures.

@@ -25,6 +25,7 @@ rex :: #import "rex"
 termview :: #import "termview"
 
 Test_Rex :: struct {
+	test:  ^testing.T,
 	sock:  string,
 	child: os.Process,
 	has:   bool,
@@ -37,9 +38,23 @@ Test_Rex :: struct {
 test_rex_start :: proc(t: ^testing.T, tcp_port: int = 0, name: string = "ardoise-rex", loc := #caller_location) -> ^Test_Rex {
 	heap  := os.heap_allocator()
 	tr, _ := memory.new(Test_Rex, heap)
+	tr.test = t
 	#if target.OS != .Linux { return tr }
-	dir    := testkit.temp_folder(t, name)
+	dir := testkit.temp_folder(t, name)
 	tr.sock = fmt.to_string("{}/rex.sock", dir, allocator = heap)
+	Start :: struct { rex: ^Test_Rex, dir: string, port: int, failure: string }
+	start := Start {tr, dir, tcp_port, ""}
+	if testkit.run_worker(t, proc(data: rawptr) {
+		job := (^Start)(data)
+		job.failure = test_rex_start_worker(job.rex, job.dir, job.port)
+	}, &start) && start.failure != "" {
+		testing.fail_now(t, start.failure, loc)
+	}
+	return tr
+}
+
+@(private = "file")
+test_rex_start_worker :: proc(tr: ^Test_Rex, dir: string, tcp_port: int) -> string {
 	ep     := fmt.temp("unix://{}", tr.sock)
 	cfg    := fmt.temp("{}/init.lua", dir)
 	// (the shells start with the test's own home and a plain sh: nothing of the person's profile, its prompt or its
@@ -67,16 +82,17 @@ test_rex_start :: proc(t: ^testing.T, tcp_port: int = 0, name: string = "ardoise
 		_ = collections.append(&command, "--allow-anonymous")
 	}
 	p, err := process.start({command = collections.to_slice(&command), env = collections.to_slice(&env)})
-	if err != .None do return tr
+	if err == .Not_Found do return ""
+	if err != .None do return "could not start the installed Rex test server"
 	tr.child = p
-	tr.has   = true
 	began   := time.monotonic_now()
 
 	for time.monotonic_since(began) < 8 * time.Second {
 		if os.exists(tr.sock) {
 			if c, why := rex.control_connect(tr.sock, "probe", "0.2.0", {}, autostart = false); why == "" {
 				rex.control_destroy(c)
-				return tr
+				tr.has = true
+				return ""
 			}
 		}
 		thread.sleep(15 * time.Millisecond)
@@ -84,20 +100,21 @@ test_rex_start :: proc(t: ^testing.T, tcp_port: int = 0, name: string = "ardoise
 
 	_      = os.process_kill(&tr.child)
 	_, _   = os.process_wait(&tr.child)
-	tr.has = false
-	testing.fail_now(t, "rex is installed but its test server did not answer", loc)
-	return tr
+	return "rex is installed but its test server did not answer"
 }
 
 test_rex_stop :: proc(tr: ^Test_Rex) {
 	if tr == nil do return
 	if tr.has {
-		if c, why := rex.control_connect(tr.sock, "stop", "0.2.0", {}, autostart = false); why == "" {
-			_, _, _ = rex.control_call_wait(c, "server.stop", "{}", timeout = 2 * time.Second, allocator = context.temp_allocator)
-			rex.control_destroy(c)
-		}
-		_    = os.process_kill(&tr.child)
-		_, _ = os.process_wait(&tr.child)
+		_ = testkit.run_worker(tr.test, proc(data: rawptr) {
+			server := (^Test_Rex)(data)
+			if c, why := rex.control_connect(server.sock, "stop", "0.2.0", {}, autostart = false); why == "" {
+				_, _, _ = rex.control_call_wait(c, "server.stop", "{}", timeout = 2 * time.Second, allocator = context.temp_allocator)
+				rex.control_destroy(c)
+			}
+			_    = os.process_kill(&server.child)
+			_, _ = os.process_wait(&server.child)
+		}, tr)
 	}
 	heap := os.heap_allocator()
 	memory.free(tr.sock, heap)
