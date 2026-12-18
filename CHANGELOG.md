@@ -3,6 +3,18 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.17.0] - 2026-12-18 14:42
+
+### Added
+- **Terminal tab edges**: Choose rounded or straight edges for one tab or every tab in its session.
+The rounded style also rounds the corner next to the sidebar.
+
+### Changed
+- **Terminal workspace.** Hosts and sessions use compact controls. Settings open on Shells with a terminal text preview.
+
+### Fixed
+- **Window titles on Linux.** Switching tabs or sessions updates the native title without closing Ardoise.
+
 ## [0.16.8] - 2026-12-17 21:58
 
 ### Fixed
@@ -272,6 +284,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.17.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.17.0
 [0.16.8]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.8
 [0.16.7]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.7
 [0.16.6]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.6
