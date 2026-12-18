@@ -1,0 +1,4 @@
+#module ardoise
+
+#collection trame "../ext/trame/src"
+#collection vendor "../ext/trame/vendor"

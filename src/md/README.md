@@ -10,6 +10,8 @@ code has its shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's 
 
 - Formula on Trame (`ext/trame`, collection `trame`), for Windows and Linux. Emulation: libghostty-vt (MIT),
   linked statically (`src/vt`).
+  The editor opens a source file without running ardoisetool. The root module declares both collections in
+  `src/collections.fm` so the language provider can resolve imports and sibling declarations together.
   The binding uses the headers of Trame's pinned Ghostty commit. The archives and the optional Zig
   checkout belong to Ardoise's build directory. The toolkit can come from the read-only Nix store.
 - `src/rex`: the Rex client: control calls and events, terminal streams, the transports ([api/protocol.md](api/protocol.md)).
