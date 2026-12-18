@@ -1,0 +1,106 @@
+#module ardoise
+
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+rounded_sidebar_corner_leaves_terminal_rows_intact :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t, prefs = {"--pref", "terminal.cursor_blink=false"})
+	if !ok do return
+	session.wait_until(s, app, shell_ready, "first shell")
+	first := shown_tab(app).id
+	session.click(s, "new_tab")
+	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return shown_tab(app) != nil && shown_tab(app).id != id && shell_ready(s, app)
+	}, "second shell")
+	second := shown_tab(app).id
+	name_test_tabs(s, app)
+
+	scales := [3]f32 {1, 1.25, 1.5}
+	for scale in scales {
+		session.set_dpi(s, scale)
+		for id in ([2]u32 {first, second}) {
+			session.click_at(s, tab_pointer(s, id))
+			session.wait_until(s, id, proc(s: ^session.Session, id: u32) -> bool {
+				app := (^App)(s.user)
+				return shown_tab(app) != nil && shown_tab(app).id == id && shell_ready(s, app)
+			}, "selected terminal")
+			session.leave(s)
+			set_corner_test_edge(s, app, .Straight)
+			testing.expect(t, session.find(s, "terminal_sidebar_corner") == nil)
+			straight := session.capture(s)
+			set_corner_test_edge(s, app, .Rounded)
+			corner  := session.get(s, "terminal_sidebar_corner").rect
+			divider := session.get(s, "sidebar_rule_line").rect
+			padding := int(math.floor(PANE_PAD * scale))
+			left    := int(divider.min.x)
+			top     := int(divider.min.y)
+			testing.expect_value(t, corner.min.x, divider.min.x)
+			testing.expect(t, corner.max.y <= divider.min.y + f32(padding))
+			rounded := session.capture(s)
+			testing.expect(t, !session.near(session.pixel(straight, left, top), session.pixel(rounded, left, top), 1))
+			testing.expect(t, session.near(session.pixel(rounded, left, top), session.pixel(rounded, left - 1, top), 1))
+
+			// Compare the terminal pixels from the first possible glyph row down.
+			content_left := int(divider.max.x)
+			unchanged    := true
+			for y in top + padding..<top + padding + 36 {
+				for x in content_left..<content_left + 180 {
+					unchanged = unchanged && session.pixel(straight, x, y) == session.pixel(rounded, x, y)
+				}
+			}
+			testing.expect(t, unchanged, "corner paint stays outside the terminal rows")
+		}
+	}
+
+	session.set_dpi(s, 1)
+	session.resize(s, {590, 460})
+	for scale in scales {
+		session.set_dpi(s, scale)
+		session.wait_gone(s, "sidebar_rule_line")
+		testing.expect(t, session.find(s, "terminal_sidebar_corner") == nil)
+		testing.expect(t, session.find(s, "tabs_0") != nil)
+	}
+
+	session.set_dpi(s, 1)
+	session.resize(s, {1000, 640})
+	session.drag(s, tab_pointer(s, second), {1100, 340})
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil
+	}, "tab window opens")
+	other := session.view_window(s, &app.views, TAB_VIEW, tab_instance(app.tab_windows.data[0].address))
+	if !testing.expect(t, other != nil) do return
+	for scale in scales {
+		session.set_dpi(other, scale)
+		session.wait_box(other, fmt.temp("tab{}", second))
+		testing.expect(t, session.find(other, "terminal_sidebar_corner") == nil)
+	}
+	session.system_close(other)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return app.tab_windows.count == 0
+	}, "tab window closes")
+
+	address := Tab_Address {rex_id_u32(app.host.id), app.session, 0}
+	window_open(app, app.host, {.address, selected = second})
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil
+	}, "session window opens")
+	other = session.view_window(s, &app.views, TAB_VIEW, tab_instance(address))
+	if !testing.expect(t, other != nil) do return
+	for scale in scales {
+		session.set_dpi(other, scale)
+		session.wait_box(other, "session_tabs_0")
+		testing.expect(t, session.find(other, "terminal_sidebar_corner") == nil)
+	}
+}
+
+@(private = "file")
+set_corner_test_edge :: proc(s: ^session.Session, app: ^App, edge: ui.Tab_Edge) {
+	tab_edge_set(&app.tab_edges, app.host, shown_session(app), shown_tab(app), edge, false)
+	host_settle(app)
+	session.wait_idle(s)
+}

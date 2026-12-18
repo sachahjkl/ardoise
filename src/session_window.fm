@@ -129,9 +129,7 @@ session_window_build :: proc(app: ^App, w: ^Tab_Window, v: ^ui.View) {
 	ui.view_title(v, s.name)
 	extras_build(app)
 	if ui.view_header_tools(v) {
-		if ui.tabs_over(.Folder, { ground = color_of(app.colors.background), flush = true }) {
-			session_window_tabs(app, w, s)
-		}
+		session_window_tabs(app, w, s)
 		ui.spacer(ui.fill())
 		label := ui.button(fmt.temp("###session_window_{}", s.id), text = s.name, o = {face = .Ghost})
 		m     := &app.tab_out
@@ -144,6 +142,9 @@ session_window_build :: proc(app: ^App, w: ^Tab_Window, v: ^ui.View) {
 		}
 	}
 	if t := session_tab(s, w.selected); t != nil { window_terminal(app, t) }
+	if ui.menu(TAB_MENU, ui.font_size() * MENU_WIDTH_EM) {
+		terminal_tab_edge_menu(app, s, session_tab(s, w.menu_tab))
+	}
 }
 
 session_window_tabs :: proc(app: ^App, w: ^Tab_Window, s: ^Session_M) {
@@ -167,7 +168,9 @@ session_window_tabs :: proc(app: ^App, w: ^Tab_Window, s: ^Session_M) {
 	Strip :: struct { app: ^App, w: ^Tab_Window, s: ^Session_M, tabs: []^Tab_M, edges: []f32, rect: ui.Rect }
 	strip := Strip {.app, .w, .s, .tabs, .edges}
 	ui.next({height = ui.pct(1)})
-	res := ui.tabs_ex("###session_tabs", labels, nil, &selected, {style = .Folder, framed = true, user = &strip,
+	res: ui.Tabs_Result
+	if ui.tabs_over(.Folder, terminal_tab_surface(app, s, tabs[selected])) {
+		res = ui.tabs_ex("###session_tabs", labels, nil, &selected, {style = .Folder, framed = true, user = &strip,
 			content = proc(user: rawptr, it: ui.Tab_Content) {
 				c := (^Strip)(user)
 				r := it.box.rect
@@ -178,6 +181,11 @@ session_window_tabs :: proc(app: ^App, w: ^Tab_Window, s: ^Session_M) {
 				tab_source_fade(&c.app.tab_out, c.w.win, it.index, it.box)
 				title_tab_content(c.app, c.tabs[it.index], it.on, it.label)
 			}})
+	}
+	if res.menu >= 0 {
+		w.menu_tab = tabs[res.menu].id
+		ui.menu_open(TAB_MENU, res.menu_at, from_keyboard = res.menu_keyboard)
+	}
 	m := &app.tab_out
 	ui.tab_out_bar(m, w.win, TITLE_BAR, strip.rect, edges)
 	if m.phase == .Lifted && m.place.window == w.win && m.place.bar == TITLE_BAR && app.tab_source.tab != 0 {

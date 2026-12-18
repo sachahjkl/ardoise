@@ -90,7 +90,6 @@ App :: struct {
 	focus_asked:   u32, // a pane the server is making (a new tab, a split): it takes the keyboard when it comes
 	focus_built:   u32, // the pane the last build gave the keyboard to (another: given again)
 	pane_zoomed:   u32, // pane temporarily maximized to fill its tab (0: normal split layout)
-	title_said:    string, // the window's title as last set (owned)
 	colors:        Term_Colors,
 	colors_key:    u64, // the theme they were made for
 	colors_serial: u64,
@@ -103,6 +102,8 @@ App :: struct {
 	term_cell_em, term_cell_em_work: [2]f32,
 	zooms:       ui.Zoom_Memory,
 	zoom_store:  store.Store,
+	tab_edges:   store.Kept,
+	tab_edge_store: store.Store,
 	zoom_path:   string,
 	zooms_ready: bool,
 	ratios:      collections.Map(u32, f32), // a split's share while its handle is dragged, by its first pane
@@ -279,12 +280,14 @@ app_open :: proc(o: App_Options) -> ^App {
 	return app
 }
 
-// Publish the loaded memory before the first pane uses it, so a late read cannot overwrite a zoom change.
+// Publish the saved window state before panes and tab menus accept changes.
 load_window_state :: proc(data: rawptr) {
 	app  := (^App)(data)
 	path := app.zoom_path
 	if path == "" { path = fmt.temp("{}/zooms.txt", platform.user_dir(.State, APP_FOLDER, context.temp_allocator)) }
 	store.open(&app.zoom_store, path)
+	store.open(&app.tab_edge_store, fmt.temp("{}.tab-edges", path))
+	store.kept_load(&app.tab_edges, &app.tab_edge_store)
 	sidebar_open(&app.sidebar, fmt.temp("{}.sidebar", path))
 	ui.zoom_memory_load(&app.zooms, &app.zoom_store)
 	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
@@ -350,7 +353,6 @@ app_free :: proc(app: ^App) {
 	memory.free(app.exe, heap)
 	memory.free(app.link_asked, heap)
 	memory.free(app.paste_preview.text, heap)
-	memory.free(app.title_said, heap)
 	memory.free(app.host_add_error, heap)
 	memory.free(app.last_session_path, heap)
 
@@ -378,6 +380,8 @@ app_free :: proc(app: ^App) {
 	search_destroy(app)
 	ui.zoom_memory_destroy(&app.zooms)
 	store.close(&app.zoom_store)
+	store.kept_destroy(&app.tab_edges)
+	store.close(&app.tab_edge_store)
 	memory.free(app.zoom_path, heap)
 	if app.hosts != nil { hosts_free(app.hosts) }
 	ui.palette_destroy(&app.palette)

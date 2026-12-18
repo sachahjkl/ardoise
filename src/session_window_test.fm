@@ -2,8 +2,11 @@
 
 fmt :: #import "std:format"
 #import "std:strings"
+#import "std:os"
+#import "std:memory"
 #import "std:testing"
 #import "trame:platform"
+ui :: #import "trame:ui"
 session :: #import "trame:testkit/session"
 termview :: #import "termview"
 
@@ -13,6 +16,33 @@ wait_sidebar_window :: proc(s: ^session.Session, app: ^App) -> ^session.Session 
 		}, "sidebar item detached")
 	if app.tab_windows.count != 1 do return nil
 	return session.view_window(s, &app.views, TAB_VIEW, tab_instance(app.tab_windows.data[0].address))
+}
+
+@(test)
+the_detached_tab_keeps_its_own_title :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok do return
+	session.wait_until(s, app, shell_ready, "first shell")
+	group, tab := shown_session(app), shown_tab(app)
+	heap := os.heap_allocator()
+	rename := fmt.to_string(`{{"session_id":{},"window_id":{},"label":"Detached title"}}`,
+		json_quoted(group.rex_id), json_quoted(tab.rex_id), allocator = heap)
+	defer memory.free(rename, heap)
+	window_title := fmt.temp("{} — {}", tab_label(tab), group.name)
+	testing.expect_value(t, app.main.window_title.? or_else "", window_title)
+	name := fmt.temp("stab_{:x}_{}_{}", uintptr(app.host), group.id, tab.id)
+	session.click(s, fmt.temp("sess_chev_{:x}_{}", uintptr(app.host), group.id))
+	session.drag(s, session.center(session.wait_box(s, name)), {1100, 340})
+	other := wait_sidebar_window(s, app)
+	if !testing.expect(t, other != nil) do return
+	conn_call(app.conn, "session.set_window_label", rename, refused_reply, app)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		if app.tab_windows.count != 1 do return false
+		instance := tab_instance(app.tab_windows.data[0].address)
+		info, ok := ui.view_info(&app.views, TAB_VIEW, instance)
+		return ok && info.presentation == .External && info.title == "Detached title"
+	}, "the detached view takes the new title")
+	testing.expect_value(t, app.main.window_title.? or_else "", APP_TITLE)
 }
 
 @(test)

@@ -9,7 +9,6 @@
 fmt :: #import "std:format"
 #import "std:math"
 #import "std:memory"
-#import "std:os"
 crash_bar :: #import "trame:crash_bar"
 #import "trame:draw"
 #import "trame:font"
@@ -61,6 +60,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	page := ui.build_box({.Draw_Background}, "###page")
 	if ui.parent(page) {
 		reset_list := false
+		corner: Terminal_Sidebar_Corner
 		if !full {
 			top: ^ui.Box
 			if ui.tags("bar") {
@@ -77,12 +77,13 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 						ui.space(ui.SPACE_2)
 					}
 				}
-				build_title(app, em, side_width)
+				corner = build_title(app, em, side_width)
 			}
 			crash_bar.bar(&app.crash_bar, {name = APP_TITLE, version = APP_VERSION, repository = "sachahjkl/ardoise"})
 		}
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		frame := ui.build_box({}, "###frame")
+		divider: ^ui.Box
 		if ui.parent(frame) {
 			if ui.views_frame(&app.views) {
 				window_keys(app)
@@ -94,7 +95,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 				search_build(app)
 				ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 				if ui.column() {
-					if app.settings_open { settings_build(app) } else { build_main(app, em, side_width, full, reset_list) }
+					if app.settings_open { settings_build(app) } else { divider = build_main(app, em, side_width, full, reset_list) }
 				}
 				menus_build(app, em)
 				drag_follow(app)
@@ -102,6 +103,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 				install_follow(app)
 			}
 		}
+		terminal_sidebar_corner(corner, divider, side_width, em)
 		if msg := status_words(app); msg != "" && !full {
 			ui.hline(ui.fill())
 			build_status(app, em, msg)
@@ -158,7 +160,8 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 	if m.from.window == win || app.host == nil || app.tab_source.host != rex_id_u32(app.host.id) { return }
 	slot, ok := ui.tab_out_marker_rect(m, win, TITLE_BAR)
 	if !ok do return
-	source := session_tab(model_session(app.host.model, app.tab_source.session), app.tab_source.tab)
+	source_session := model_session(app.host.model, app.tab_source.session)
+	source := session_tab(source_session, app.tab_source.tab)
 	if source == nil do return
 	// Keep every hit box at its original edge. Only the paint layer extends into free title space.
 	origin := ui.parent_box().rect.min
@@ -168,7 +171,7 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 	if add_x + add.size.x > room.rect.max.x do return
 	ui.next({fixed_x = pos.x, fixed_y = pos.y, fixed_w = max(0, add_x - rect.min.x), fixed_h = height})
 	if ui.parent(ui.build_box({ .Clip }, "###tab_return_layer")) {
-		if ui.tabs_over(.Folder, { ground = color_of(app.colors.background), flush = true }) {
+		if ui.tabs_over(.Folder, terminal_tab_surface(app, shown_session(app), shown_tab(app))) {
 			for t, i in tabs {
 				shift := ui.tab_out_shift(m, win, TITLE_BAR, i)
 				if shift == 0 do continue
@@ -182,9 +185,9 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 				if ui.parent(copy) { if ui.tab_body() { title_tab_content(app, t, on, tab_label(t)) } }
 			}
 		}
-		accent := ui.theme_color("accent")
-		tint   := draw.mix(color_of(app.colors.background), accent, 0.16)
-		if ui.tabs_over(.Folder, { ground = tint, flush = true }) {
+		surface := terminal_tab_surface(app, source_session, source)
+		surface.ground = draw.mix(surface.ground, ui.theme_color("accent"), 0.16)
+		if ui.tabs_over(.Folder, surface) {
 			ui.next({fixed_x = slot.min.x - rect.min.x, fixed_y = 0, fixed_w = slot.max.x - slot.min.x, fixed_h = height})
 			marker := ui.build_box({.Clip}, "###tab_out_marker")
 			ui.tab_face(marker, true)
@@ -225,7 +228,7 @@ tab_return_compact_picker :: proc(app: ^App, tabs: []^Tab_M, has_picker: bool) -
 }
 
 @(private = "file")
-build_title :: proc(app: ^App, em, side_width: f32) {
+build_title :: proc(app: ^App, em, side_width: f32) -> (corner: Terminal_Sidebar_Corner) {
 	ui.next({width = ui.fill(), height = ui.px(math.round(em * TAB_BAR_EM))})
 	if ui.title_bar("###titlebar") {
 		caption := ui.parent_box()
@@ -252,9 +255,15 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 			tctx  := Tab_Draw_Ctx {.app, session = s, .tabs, .edges, .boxes}
 			width := ui.children_sum(0)
 			if locked, ok := app.tab_return_strip_width.?; ok { width = ui.px(locked) }
+			surface := terminal_tab_surface(app, s, tabs[selected])
+			if side_width > 0 && !surface.flush && tabs[selected].layout != nil {
+				radius := min(math.round(em * surface.radius_em), math.floor(PANE_PAD * ui.scale()))
+				corner = {ground = surface.ground, edge = ui.theme_color("border"), .radius}
+				ui.spacer(ui.px(radius))
+			}
 			ui.next({.width, height = ui.pct(1)})
 			res: ui.Tabs_Result
-			if ui.tabs_over(.Folder, { ground = color_of(app.colors.background), flush = true }) {
+			if ui.tabs_over(.Folder, surface) {
 				res = ui.tabs_ex("###tabs", labels, nil, &selected, { style = .Folder, framed = true, content = proc(user: rawptr, it: ui.Tab_Content) {
 							ctx := (^Tab_Draw_Ctx)(user)
 							if it.index < 0 || it.index >= len(ctx.tabs) do return
@@ -368,6 +377,7 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 			ui.window_buttons()
 		}
 	}
+	return
 }
 
 // What a tab's programs say, most urgent first: one waits for an answer (OSC 7501 blocked), failed, works (with a
@@ -409,14 +419,15 @@ program_icon :: proc(program: string) -> string {
 // The body: the sidebar of hosts, then the tab's panes
 
 @(private = "file")
-build_main :: proc(app: ^App, em, side_width: f32, full, reset_list: bool) {
+build_main :: proc(app: ^App, em, side_width: f32, full, reset_list: bool) -> (divider: ^ui.Box) {
 	if side_width == 0 { build_body(app, em); return }
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
 	if ui.row() {
-		sidebar_build(app, em, side_width, full, reset_list)
+		divider = sidebar_build(app, em, side_width, full, reset_list)
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		if ui.column() { build_body(app, em) }
 	}
+	return
 }
 
 @(private = "file")
@@ -759,11 +770,7 @@ title_follow :: proc(app: ^App) {
 		s    := shown_session(app)
 		title = fmt.temp("{} — {}", tab_label(t), s.name)
 	}
-	if title != app.title_said {
-		memory.free(app.title_said, os.heap_allocator())
-		app.title_said = fmt_heap("{}", title)
-		platform.set_title(app.main.win, title)
-	}
+	host.host_set_title(&app.main, title)
 }
 
 ////////////////////////////////
@@ -876,6 +883,8 @@ tab_menu_build :: proc(app: ^App, em: f32) {
 
 			tab_select(app, t.id)
 		}
+		ui.menu_separator()
+		terminal_tab_edge_menu(app, s, t)
 	}
 }
 

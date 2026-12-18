@@ -90,14 +90,14 @@ sidebar_rows :: proc(app: ^App, list: ^ui.Box, em: f32) {
 	sidebar_drag_end(app)
 }
 
-sidebar_build :: proc(app: ^App, em, width: f32, full, reset_list: bool) {
+sidebar_build :: proc(app: ^App, em, width: f32, full, reset_list: bool) -> ^ui.Box {
 	// Distinct bar surface for the sidebar, separated from the terminal by a draggable resize handle.
 	side: ^ui.Box
 	if ui.tags("bar") {
 		ui.next({width = ui.px(width), height = ui.fill(), axis = .X})
 		side = ui.build_box({.Clip, .Draw_Background}, "###session_sidebar")
 	}
-	if side == nil do return
+	if side == nil do return nil
 	if ui.parent(side) {
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
@@ -141,8 +141,9 @@ sidebar_build :: proc(app: ^App, em, width: f32, full, reset_list: bool) {
 		ui.spacer(ui.fill())
 		line_c := (sig_h.hovering || app.sidebar_dragging) ?ui.theme_color("accent"): ui.theme_color("border")
 		ui.next({width = ui.px(max(1, math.round(ui.scale()))), height = ui.fill(), bg = line_c})
-		ui.build_box({.Draw_Background}, "###sidebar_rule_line")
+		return ui.build_box({.Draw_Background}, "###sidebar_rule_line")
 	}
+	return nil
 }
 
 @(private = "file")

@@ -16,7 +16,7 @@ Tab_Address :: struct { host, session, tab: u32 }
 
 Tab_Window :: struct {
 	address:  Tab_Address,
-	selected: u32,
+	selected, menu_tab: u32,
 	win:      ^platform.Window,
 	at:       Maybe([2]int),
 	focus, built, zoomed: u32,
@@ -313,6 +313,7 @@ tab_window_build :: proc(v: ^ui.View, app: ^App) {
 			session_window_build(app, &w, v)
 			return
 		}
+		s := shown_session(app)
 		t := shown_tab(app)
 		if t == nil do return
 		w.win = ui.current_state().window
@@ -321,20 +322,26 @@ tab_window_build :: proc(v: ^ui.View, app: ^App) {
 		label := tab_label(t)
 		ui.view_title(v, label)
 		if ui.view_header_tools(v) {
-			if ui.tabs_over(.Folder, { ground = color_of(app.colors.background), flush = true }) {
+			if ui.tabs_over(.Folder, terminal_tab_surface(app, s, t)) {
 				ui.tab_strip_start()
 				ui.next({width = ui.children_sum(0), height = ui.pct(1)})
 				tab := ui.build_box({.Clickable, .Focusable}, fmt.temp("###tab{}", t.id))
 				ui.tab_face(tab, true)
 				ui.a11y_set(tab, {role = .Tab, name = label, selected = true})
 				if ui.parent(tab) { if ui.tab_body() { title_tab_content(app, t, true, label) } }
-				tab_signal(app, w.win, h, shown_session(app), t, 0, tab)
+				tab_signal(app, w.win, h, s, t, 0, tab)
+				sig := ui.signal(tab)
+				if sig.right_clicked { ui.menu_open(TAB_MENU, ui.mouse_pos(), tab.key) }
+				if sig.focused && (ui.key_press(.Menu) || ui.key_press(.F10, {.Shift})) {
+					ui.menu_open(TAB_MENU, ui.Vec2 {tab.rect.min.x, tab.rect.max.y}, tab.key, from_keyboard = true)
+				}
 				r := tab.rect
 				ui.tab_out_bar(&app.tab_out, w.win, TITLE_BAR, r, []f32 {r.min.x, r.max.x})
 				tab_source_fade(&app.tab_out, w.win, 0, tab)
 			}
 		}
 		window_terminal(app, t)
+		if ui.menu(TAB_MENU, ui.font_size() * MENU_WIDTH_EM) { terminal_tab_edge_menu(app, s, t) }
 		return
 	}
 }

@@ -43,6 +43,8 @@ code has its shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's 
 
 - The window and Rex must run the same libghostty-vt for snapshots: Rex's terminal stream says its format.
 - The window never parses on its interface thread, and never holds the pane's lock while it draws.
+- The main window asks Host to apply the selected tab's title after the build. A detached tab or session keeps its
+  title in its Trame view. The window step applies that title outside the build.
 - Tests run their own Rex server in their own folder, with their own home and a plain sh: never the person's.
 
 On a tag push, publication requires the master CI run for the same commit.

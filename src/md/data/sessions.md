@@ -18,6 +18,13 @@ reference terminal fed by it.
   Do not capture terminal output or caption pixels. Keep the terminal background opaque and fade the source label.
   The selected title and shell icon use the terminal foreground, independent of window focus.
   Keep brand colours in the icon. The selected tab and the full return preview use the folder shape without a stripe.
+- **Tab edges belong to the terminal strip.** Straight edges are the default. The selected tab sets the strip's shape;
+  rounded corners use a radius of 0.45 em. The return preview uses the dragged tab's shape.
+  At the sidebar, the terminal frame follows the rounded shape. The turn fits inside the terminal's top padding.
+  The strip leaves room for the turn before the first tab's foot. A window without the sidebar has no divider to join.
+  A session choice also applies to new tabs and clears the choices
+  for existing tabs, including detached tabs. An individual choice follows the Rex window ID across sessions and
+  windows. This computer stores the choices by host and full Rex ID, with distinct keys for sessions and tabs.
 - **A native window is a place to draw one tab.** Keep its host, session and tab IDs across model changes.
   A detached session owns its entire strip and draws its selected tab. Only one window sends each pane's size.
   Keep the session grip and terminal tabs in one caption. The selected tab uses the same terminal colours as the main window.

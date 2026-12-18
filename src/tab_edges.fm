@@ -1,0 +1,66 @@
+#module ardoise
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "trame:store"
+#import "trame:ui"
+
+@(private = "file")
+Tab_Edge_Subject :: enum { Session, Tab }
+
+@(private = "file")
+tab_edge_key :: proc(h: ^Host, subject: Tab_Edge_Subject, rex_id: string) -> string {
+	return fmt.temp("{}:{}:{}:{}", len(h.id), h.id, subject, rex_id)
+}
+
+@(private = "file")
+tab_edge_value :: proc(choices: ^store.Kept, key: string) -> ui.Tab_Edge {
+	value := store.kept_of(choices, key, f64(ui.Tab_Edge.Inherit))
+	switch value {
+	case f64(ui.Tab_Edge.Rounded): return .Rounded
+	case f64(ui.Tab_Edge.Straight): return .Straight
+	}
+	return .Inherit
+}
+
+tab_edge_choices :: proc(app: ^App, s: ^Session_M, t: ^Tab_M) -> (tab, group: ui.Tab_Edge) {
+	if !app.zooms_ready || app.host == nil || s == nil do return
+	group = tab_edge_value(&app.tab_edges, tab_edge_key(app.host, .Session, s.rex_id))
+	if t != nil { tab = tab_edge_value(&app.tab_edges, tab_edge_key(app.host, .Tab, t.rex_id)) }
+	return
+}
+
+terminal_tab_flush :: proc(app: ^App, s: ^Session_M, t: ^Tab_M) -> bool {
+	tab, group := tab_edge_choices(app, s, t)
+	return ui.tab_edge_flush(tab, group, .Straight)
+}
+
+terminal_tab_surface :: proc(app: ^App, s: ^Session_M, t: ^Tab_M) -> ui.Tab_Surface {
+	flush := terminal_tab_flush(app, s, t)
+	return {ground = color_of(app.colors.background), .flush, radius_em = flush ?0: 0.45}
+}
+
+tab_edge_set :: proc(choices: ^store.Kept, h: ^Host, s: ^Session_M, t: ^Tab_M, choice: ui.Tab_Edge, all: bool) {
+	inherit := f64(ui.Tab_Edge.Inherit)
+	if !all {
+		store.kept_set(choices, tab_edge_key(h, .Tab, t.rex_id), f64(choice), inherit)
+		return
+	}
+	store.kept_set(choices, tab_edge_key(h, .Session, s.rex_id), f64(choice), inherit)
+	for &tab in s.tabs { store.kept_forget(choices, tab_edge_key(h, .Tab, tab.rex_id)) }
+}
+
+terminal_tab_edge_menu :: proc(app: ^App, s: ^Session_M, t: ^Tab_M) {
+	if t == nil || !app.zooms_ready do return
+	tab, group := tab_edge_choices(app, s, t)
+	choice, all, changed := ui.tab_edge_menu(tab, group)
+	if !changed do return
+	tab_edge_set(&app.tab_edges, app.host, s, t, choice, all)
+	host_settle(app)
+	for window in collections.to_slice(&app.tab_windows) {
+		if window.address.host != rex_id_u32(app.host.id) || window.address.session != s.id do continue
+		if state := ui.view_window_state(&app.views, TAB_VIEW, tab_instance(window.address)); state != nil {
+			ui.wake_within(state, 0)
+		}
+	}
+}

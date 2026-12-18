@@ -1,0 +1,116 @@
+#module ardoise
+
+fmt :: #import "std:format"
+#import "std:testing"
+#import "trame:store"
+#import "trame:testkit"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+terminal_tab_edges_follow_the_group_and_detached_tabs :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok do return
+	session.wait_until(s, app, shell_ready, "first shell")
+	first := shown_tab(app).id
+	session.key(s, .T, {.Ctrl, .Alt})
+	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return shown_tab(app) != nil && shown_tab(app).id != id && shell_ready(s, app)
+	}, "second shell")
+	second := shown_tab(app).id
+	name_test_tabs(s, app)
+	model := shown_session(app)
+	testing.expect(t, terminal_tab_flush(app, model, session_tab(model, first)))
+	testing.expect(t, terminal_tab_flush(app, model, session_tab(model, second)))
+
+	session.click_at(s, tab_pointer(s, first), .Right)
+	session.click(s, "mi_6_Tab corners")
+	session.click(s, "mi_1_Rounded")
+	model = shown_session(app)
+	testing.expect(t, !terminal_tab_flush(app, model, session_tab(model, first)))
+	testing.expect(t, terminal_tab_flush(app, model, session_tab(model, second)))
+
+	session.drag(s, tab_pointer(s, first), {1100, 340})
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil
+	}, "first tab detaches")
+	other := session.view_window(s, &app.views, TAB_VIEW, tab_instance(app.tab_windows.data[0].address))
+	if !testing.expect(t, other != nil) do return
+	model = shown_session(app)
+	testing.expect(t, !terminal_tab_flush(app, model, session_tab(model, first)))
+
+	session.click(other, fmt.temp("tab{}", first), .Right)
+	session.click(other, "mi_0_Tab corners")
+	session.click(other, "mi_3_All tabs in this group")
+	group := session.wait_box(other, "mi_0_Default").parent
+	session.click_at(other, session.center(session.get(other, "mi_1_Rounded", within = group)))
+	model = shown_session(app)
+	tab, edge := tab_edge_choices(app, model, session_tab(model, first))
+	testing.expect_value(t, tab, ui.Tab_Edge.Inherit)
+	testing.expect_value(t, edge, ui.Tab_Edge.Rounded)
+	testing.expect(t, !terminal_tab_flush(app, model, session_tab(model, second)))
+
+	session.system_close(other)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return app.tab_windows.count == 0
+	}, "first tab returns")
+	session.click(s, "new_tab")
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+		return len(shown_session(app).tabs) == 3 && shown_tab(app) != nil && shell_ready(s, app)
+	}, "new shell")
+	testing.expect(t, !terminal_tab_flush(app, shown_session(app), shown_tab(app)))
+
+	address := Tab_Address {rex_id_u32(app.host.id), app.session, 0}
+	window_open(app, app.host, {.address, selected = shown_session(app).active})
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+		return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil
+	}, "session window opens")
+	other = session.view_window(s, &app.views, TAB_VIEW, tab_instance(address))
+	if !testing.expect(t, other != nil) do return
+	session.click(other, "session_tabs_0")
+	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
+		app := (^App)(s.user)
+		return app.tab_windows.data[0].selected == id
+	}, "first tab selected in detached group")
+	session.click(other, "session_tabs_0", .Right)
+	session.click(other, "mi_0_Tab corners")
+	session.click(other, "mi_2_Straight")
+	model = model_session(app.host.model, address.session)
+	testing.expect(t, terminal_tab_flush(app, model, &model.tabs[0]))
+	testing.expect(t, !terminal_tab_flush(app, model, &model.tabs[1]))
+
+	for &candidate in model.tabs {
+		window_open(app, app.host, {address = {address.host, address.session, candidate.id}})
+	}
+	session.wait_box(other, "session_return")
+	testing.expect(t, session.find(other, "session_tabs_0") == nil)
+}
+
+@(test)
+terminal_tab_edges_restore_from_state :: proc(t: ^testing.T) {
+	Restore :: struct { path: string, override, inherited, empty: ui.Tab_Surface }
+	restore := Restore {path = fmt.temp("{}/tab-edges", testkit.temp_folder(t, "ardoise-tab-edges"))}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			got  := (^Restore)(data)
+			h    := Host {id = "test-host"}
+			app  := App {host = &h, zooms_ready = true}
+			tabs := [2]Tab_M {{rex_id = "window:first"}, {rex_id = "window:second"}}
+			s    := Session_M {rex_id = tabs[0].rex_id, tabs = tabs[:]}
+			got.empty = terminal_tab_surface(&app, nil, nil)
+			store.open(&app.tab_edge_store, got.path)
+			store.kept_load(&app.tab_edges, &app.tab_edge_store)
+			tab_edge_set(&app.tab_edges, &h, &s, &tabs[0], .Rounded, true)
+			tab_edge_set(&app.tab_edges, &h, &s, &tabs[0], .Straight, false)
+			store.close(&app.tab_edge_store)
+			store.open(&app.tab_edge_store, got.path)
+			store.kept_load(&app.tab_edges, &app.tab_edge_store)
+			got.override  = terminal_tab_surface(&app, &s, &tabs[0])
+			got.inherited = terminal_tab_surface(&app, &s, &tabs[1])
+			store.kept_destroy(&app.tab_edges)
+			store.close(&app.tab_edge_store)
+		}, &restore) do return
+	testing.expect(t, restore.empty.flush && restore.empty.radius_em == 0)
+	testing.expect(t, restore.override.flush && restore.override.radius_em == 0)
+	testing.expect(t, !restore.inherited.flush && restore.inherited.radius_em == 0.45)
+}

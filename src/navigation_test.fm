@@ -416,6 +416,7 @@ transfer_keeps_the_shell_and_routes_new_input :: proc(t: ^testing.T) {
 		}, "new session")
 	tab   := shown_tab(app).id
 	block := app.focus
+	tab_edge_set(&app.tab_edges, app.host, shown_session(app), shown_tab(app), .Rounded, false)
 	session.type_text(s, "export MARKER=kept; echo re''ady")
 	session.key(s, .Return)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
@@ -438,6 +439,7 @@ transfer_keeps_the_shell_and_routes_new_input :: proc(t: ^testing.T) {
 			app := (^App)(s.user)
 			return app.focus == id && shell_ready(s, app)
 		}, "transferred pane attached")
+	testing.expect(t, !terminal_tab_flush(app, shown_session(app), shown_tab(app)))
 	session.type_text(s, "echo $MARKER-here")
 	session.key(s, .Return)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
