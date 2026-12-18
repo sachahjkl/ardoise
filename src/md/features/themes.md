@@ -1,5 +1,8 @@
 # Themes and terminal colours
 
+Compact, square controls leave room for the PTY grid. Hosts group sessions by weight and spacing.
+Shell settings come first. The interface look never changes terminal metrics or ANSI colours.
+
 ardoise ships two themes of its own before the toolkit's built-in list: `Terminal` (the default) and `Ardoise` (slate
 and chalk, the original look kept as a selectable scheme). Both support dark and light modes, and the window sends the
 active palette to the server (`theme.set`) so colour queries (OSC 10, 11, 4) and mode 2031 reports match what the screen

@@ -26,10 +26,10 @@ settings_keys :: proc(app: ^App) {
 // own: the licence, the installation, What's new, the diagnostics.
 @(private = "file")
 SETTINGS_PAGES := [12]prefs_page.Page_Info {
-	{category = "general", title = i18n.later("General"), icon = lucide.SETTINGS},
 	{category = "terminal", title = i18n.later("Shells"), icon = lucide.TERMINAL},
 	{category = "sessions", title = i18n.later("Sessions"), icon = lucide.LAYERS_2},
 	{category = "ssh", title = i18n.later("SSH"), icon = lucide.KEY_ROUND},
+	{category = "general", title = i18n.later("General"), icon = lucide.SETTINGS},
 	{category = "appearance", title = i18n.later("Appearance"), icon = lucide.PALETTE},
 	{category = "window", title = i18n.later("Window"), icon = lucide.APP_WINDOW},
 	{category = "scrolling", title = i18n.later("Scrolling"), icon = lucide.MOUSE},
@@ -46,10 +46,25 @@ settings_build :: proc(app: ^App) {
 	prefs_page.build(&app.settings_page, &app.prefs, settings_options(app))
 }
 
+terminal_sample :: proc(user: rawptr, category: string, em: f32) {
+	if category != "terminal" do return
+	app := (^App)(user)
+	style := term_style(app)
+	ui.next({width = ui.fill(), height = ui.px(style.font_size * style.line_height + em),
+			bg = style.background, axis = .X, cross = .Center})
+	if ui.row(.Center, {.Draw_Background, .Clip}, "###shell_sample") {
+		ui.next({width = ui.fill(), height = ui.pct(1), font = style.font, font_size = style.font_size,
+				fg = color_of(app.colors.foreground), text_pad = em * 0.6})
+		ui.label("$ printf '0O 1Il  [] {}  !=  =>'")
+	}
+	ui.space(ui.look_space(.Item))
+}
+
 // What the page is given; the palette lists the settings by it too.
 settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 	return {
 		user = app, changed = settings_changed,
+		page_lead = terminal_sample, title_scale = 1.15, page_margin = 1, row_pad = 0.38, nav_height = 2.1,
 		updater = app.updates.updater, restart = proc(user: rawptr) { app_restart((^App)(user)) },
 		pages = SETTINGS_PAGES[:], icon_font = ui.lucide_icons(), search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
 		file    = app.prefs_path,

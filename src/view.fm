@@ -25,7 +25,7 @@ termview :: #import "termview"
 
 TOOL_EM :: 2.1
 STATUS_EM :: 1.8
-TAB_BAR_EM :: 2.65
+TAB_BAR_EM :: 2.4
 PANE_PAD :: 4
 // How long the window waits before it says that it is still reaching the server (a start finds it in milliseconds).
 CONNECTING_SAY_MS :: 400.0
@@ -118,7 +118,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 @(private = "file")
 tool :: proc(app: ^App, a: Action, em: f32) -> ^ui.Box {
 	c := ACTIONS[a]
-	ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM), radius = em * 0.4})
+	ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM)})
 	sig := ui.button(c.id, icon = c.icon, o = {tip = ui.command_tip(c), icon_font = ui.lucide_icons(), disabled = !action_enabled(app, a), lit = action_on(app, a)})
 	ui.act_command(sig.box, c.id)
 	if sig.clicked { action_run(app, a) }
@@ -301,7 +301,7 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 			name := s != nil ?s.name: APP_TITLE
 			tip  := ui.command_tip(ACTIONS[.Sessions])
 			if ui.tags("button") {
-				ui.next({width = ui.children_sum(), height = ui.px(math.round(em * 2.25)), radius = em * 0.4, axis = .X, cross = .Center})
+				ui.next({width = ui.children_sum(), height = ui.px(math.round(em * 2.25)), axis = .X, cross = .Center})
 				ui.a11y({role = .Button, .name, description = tip})
 				picker := ui.build_box({.Clickable, .Focusable, .Draw_Background, .Draw_Border, .Draw_Hot_Effects}, "###session")
 				if ui.parent(picker) {
@@ -330,7 +330,7 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 			ui.space(ui.CONTROL_GAP)
 		}
 		if app.settings_open {
-			ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM), radius = em * 0.4})
+			ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM)})
 			if ui.button("back", icon = lucide.ARROW_LEFT, o = { tip = ui.key_tip(i18n.tr("Back to the shells"), { .Escape, {} }), icon_font = ui.lucide_icons() }).clicked { app.settings_open = false }
 		} else {
 			if app.updates.updater != nil {
@@ -346,7 +346,7 @@ build_title :: proc(app: ^App, em, side_width: f32) {
 				z := ui.zoom_zone_value(&pv.view.zone)
 				if abs(z - 1) > 0.01 {
 					pct := fmt.temp("{}%", int(math.round(z * 100)))
-					ui.next({width = ui.text_size(), height = ui.px(em * TOOL_EM), radius = em * 0.4, font_size = math.round(em * 0.85)})
+					ui.next({width = ui.text_size(), height = ui.px(em * TOOL_EM), font_size = math.round(em * 0.85)})
 					if ui.button("###zoom_reset", text = pct, o = { face = .Ghost, tip = ui.key_tip(i18n.tr("Reset zoom"), { .N0, { .Ctrl } }) }).clicked {
 						ui.zoom_zone_reset(&pv.view.zone)
 						host_settle(app)

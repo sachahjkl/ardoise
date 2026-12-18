@@ -200,6 +200,17 @@ app_open :: proc(o: App_Options) -> ^App {
 		app_free(app)
 		return nil
 	}
+	ui.set_app_look(&app.shared.theme, ui.App_Look {
+		form = {
+			shape = ui.Theme_Shape {.Control = 0.16, .Row = 0.32, .Card = 0.2, .Dialog = 0.3, .Menu = 0.24, .Tooltip = 0.2, .Scroll_Thumb = 1},
+			focus = {style = .Ring}, toggle = .Check,
+		},
+		type = {.Heading = {1.12, .Bold}, .Note = {0.94, .Regular}},
+		spacing = {.Page = 1.1, .Card = 0.7, .Group = 0.85, .Item = 0.4, .Control = 0.36},
+		control_height = 1.9, button_inset = 0.52, icon_size = 1.05, slider_track = 0.2,
+		selection = {.Nav = 0.36, .List = 0.22, .Menu = 0.2},
+		hover_strength = 1.15, press_strength = 1.25,
+	})
 	if o.headless && o.headless_gpu { render.set_depth_pass(&app.shared.r, true) }
 	h := &app.main
 	if o.headless { platform.set_integrated_title(h.win, !app.settings.system_title) }

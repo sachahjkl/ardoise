@@ -376,6 +376,8 @@ drag_tabs_and_undo_close :: proc(t: ^testing.T) {
 	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
 			return shown_tab((^App)(s.user)).id == id
 		}, "previous tab")
+	// Shell titles can change the drop target between the press and release.
+	name_test_tabs(s, app)
 	a     := session.wait_box(s, fmt.temp("tab{}", first))
 	b     := session.wait_box(s, fmt.temp("tab{}", second))
 	dest  := session.center(b)

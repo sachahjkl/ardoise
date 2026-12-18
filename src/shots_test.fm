@@ -31,7 +31,7 @@ shots :: proc(t: ^testing.T) {
 
 	for light in ([]bool { false, true }) {
 		prefs  := light ? []string {"--pref", "appearance.mode=light"}: nil
-		s, app := start(t, {1280, 760}, prefs)
+		s, app := start(t, {1400, 900}, prefs)
 		session.wait_until(s, app, shell_ready, "the shell's prompt")
 		session.type_text(s, "clear; " + DEMO_LEFT)
 		session.key(s, .Return)
@@ -71,6 +71,9 @@ shots :: proc(t: ^testing.T) {
 			session.frames(s, 3)
 			save(s, "sessions.png")
 			session.key(s, .Escape)
+			settings_toggle(app)
+			session.frames(s, 4)
+			save(s, "options.png")
 		}
 	}
 }
