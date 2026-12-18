@@ -451,14 +451,14 @@ fr Hauteur
 en The window's height at its first start, in logical pixels.
 fr La hauteur de la fenêtre à son premier démarrage, en pixels logiques.
 
-en General
-fr Général
-
 en Shells
 fr Shells
 
 en SSH
 fr SSH
+
+en General
+fr Général
 
 en Scrolling
 fr Défilement
