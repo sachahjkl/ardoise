@@ -48,11 +48,11 @@ settings_build :: proc(app: ^App) {
 
 terminal_sample :: proc(user: rawptr, category: string, em: f32) {
 	if category != "terminal" do return
-	app := (^App)(user)
+	app   := (^App)(user)
 	style := term_style(app)
 	ui.next({width = ui.fill(), height = ui.px(style.font_size * style.line_height + em),
 			bg = style.background, axis = .X, cross = .Center})
-	if ui.row(.Center, {.Draw_Background, .Clip}, "###shell_sample") {
+	if ui.row(.Center, { .Draw_Background, .Clip }, "###shell_sample") {
 		ui.next({width = ui.fill(), height = ui.pct(1), font = style.font, font_size = style.font_size,
 				fg = color_of(app.colors.foreground), text_pad = em * 0.6})
 		ui.label("$ printf '0O 1Il  [] {}  !=  =>'")

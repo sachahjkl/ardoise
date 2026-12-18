@@ -100,14 +100,14 @@ App :: struct {
 	term_faces_ready:   Atomic(bool),
 	term_faces_work:    [4]font.Font_Id,
 	term_cell_em, term_cell_em_work: [2]f32,
-	zooms:       ui.Zoom_Memory,
-	zoom_store:  store.Store,
-	tab_edges:   store.Kept,
+	zooms:      ui.Zoom_Memory,
+	zoom_store: store.Store,
+	tab_edges:  store.Kept,
 	tab_edge_store: store.Store,
-	zoom_path:   string,
-	zooms_ready: bool,
-	ratios:      collections.Map(u32, f32), // a split's share while its handle is dragged, by its first pane
-	sidebar:     Sidebar,
+	zoom_path:      string,
+	zooms_ready:    bool,
+	ratios:         collections.Map(u32, f32), // a split's share while its handle is dragged, by its first pane
+	sidebar:        Sidebar,
 	sidebar_width_em:    f32, // user-resized sidebar width in em (0: default SIDEBAR_EM)
 	sidebar_dragging:    bool, // true while dragging the sidebar resize handle
 	sidebar_auto_hidden: bool, // true when a narrow window auto-collapsed an open sidebar
@@ -202,16 +202,16 @@ app_open :: proc(o: App_Options) -> ^App {
 		return nil
 	}
 	ui.set_app_look(&app.shared.theme, ui.App_Look {
-		form = {
-			shape = ui.Theme_Shape {.Control = 0.16, .Row = 0.32, .Card = 0.2, .Dialog = 0.3, .Menu = 0.24, .Tooltip = 0.2, .Scroll_Thumb = 1},
-			focus = {style = .Ring}, toggle = .Check,
-		},
-		type = {.Heading = {1.12, .Bold}, .Note = {0.94, .Regular}},
-		spacing = {.Page = 1.1, .Card = 0.7, .Group = 0.85, .Item = 0.4, .Control = 0.36},
-		control_height = 1.9, button_inset = 0.52, icon_size = 1.05, slider_track = 0.2,
-		selection = {.Nav = 0.36, .List = 0.22, .Menu = 0.2},
-		hover_strength = 1.15, press_strength = 1.25,
-	})
+			form = {
+				shape = ui.Theme_Shape {.Control = 0.16, .Row = 0.32, .Card = 0.2, .Dialog = 0.3, .Menu = 0.24, .Tooltip = 0.2, .Scroll_Thumb = 1},
+				focus = {style = .Ring}, toggle = .Check,
+			},
+			type    = {.Heading = {1.12, .Bold}, .Note = {0.94, .Regular}},
+			spacing = {.Page = 1.1, .Card = 0.7, .Group = 0.85, .Item = 0.4, .Control = 0.36},
+			control_height = 1.9, button_inset = 0.52, icon_size = 1.05, slider_track = 0.2,
+			selection = {.Nav = 0.36, .List = 0.22, .Menu = 0.2},
+			hover_strength = 1.15, press_strength = 1.25,
+		})
 	if o.headless && o.headless_gpu { render.set_depth_pass(&app.shared.r, true) }
 	h := &app.main
 	if o.headless { platform.set_integrated_title(h.win, !app.settings.system_title) }

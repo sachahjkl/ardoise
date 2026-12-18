@@ -5,27 +5,27 @@
 #import "trame:ui"
 
 Terminal_Sidebar_Corner :: struct {
-	divider: ^ui.Box,
-	ground, edge: ui.Color,
+	divider:        ^ui.Box,
+	ground, edge:   ui.Color,
 	radius, stroke: f32,
 }
 
 terminal_sidebar_corner :: proc(corner: Terminal_Sidebar_Corner, divider: ^ui.Box, side_width, em: f32) {
 	if divider == nil || corner.radius <= 0 do return
-	turn := ui.frame_new(Terminal_Sidebar_Corner)
-	turn^ = corner
+	turn        := ui.frame_new(Terminal_Sidebar_Corner)
+	turn^        = corner
 	turn.divider = divider
 	turn.stroke  = max(1, math.round(ui.scale()))
-	extent := turn.radius + turn.stroke
+	extent      := turn.radius + turn.stroke
 	ui.next({fixed_x = side_width + SIDEBAR_HANDLE_PX - turn.stroke,
-		fixed_y = math.round(em * TAB_BAR_EM) - turn.stroke, fixed_w = extent, fixed_h = extent})
+			fixed_y = math.round(em * TAB_BAR_EM) - turn.stroke, fixed_w = extent, fixed_h = extent})
 	ui.custom("###terminal_sidebar_corner", terminal_sidebar_corner_draw, turn)
 }
 
 @(private = "file")
 terminal_sidebar_corner_draw :: proc(b: ^ui.Box, data: rawptr, dc: ^draw.Context) {
-	turn := (^Terminal_Sidebar_Corner)(data)
-	p    := turn.stroke
+	turn   := (^Terminal_Sidebar_Corner)(data)
+	p      := turn.stroke
 	lo, hi := b.rect.min, b.rect.max
 	// A crash banner can separate the two edges. In that case there is no corner to join.
 	if abs(turn.divider.rect.min.y - (lo.y + p)) > 0.5 do return
@@ -35,8 +35,8 @@ terminal_sidebar_corner_draw :: proc(b: ^ui.Box, data: rawptr, dc: ^draw.Context
 	// Erase the straight strokes only where the curve replaces them. The rest of the panel keeps its own paint.
 	draw.rect(dc, {lo, {hi.x, lo.y + p}}, turn.ground)
 	draw.rect(dc, {{lo.x, lo.y + p}, {lo.x + p, hi.y}}, turn.ground)
-	center := lo + (turn.radius + p * 0.5)
-	radii  := draw.Vec2 {turn.radius, turn.radius}
+	center  := lo + (turn.radius + p * 0.5)
+	radii   := draw.Vec2 {turn.radius, turn.radius}
 	outside := draw.path_make(allocator = context.temp_allocator)
 	draw.path_move_to(&outside, lo)
 	draw.path_line_to(&outside, {hi.x, lo.y})

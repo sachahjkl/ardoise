@@ -24,7 +24,7 @@ the_detached_tab_keeps_its_own_title :: proc(t: ^testing.T) {
 	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	group, tab := shown_session(app), shown_tab(app)
-	heap := os.heap_allocator()
+	heap       := os.heap_allocator()
 	rename := fmt.to_string(`{{"session_id":{},"window_id":{},"label":"Detached title"}}`,
 		json_quoted(group.rex_id), json_quoted(tab.rex_id), allocator = heap)
 	defer memory.free(rename, heap)
@@ -37,11 +37,11 @@ the_detached_tab_keeps_its_own_title :: proc(t: ^testing.T) {
 	if !testing.expect(t, other != nil) do return
 	conn_call(app.conn, "session.set_window_label", rename, refused_reply, app)
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-		if app.tab_windows.count != 1 do return false
-		instance := tab_instance(app.tab_windows.data[0].address)
-		info, ok := ui.view_info(&app.views, TAB_VIEW, instance)
-		return ok && info.presentation == .External && info.title == "Detached title"
-	}, "the detached view takes the new title")
+			if app.tab_windows.count != 1 do return false
+			instance := tab_instance(app.tab_windows.data[0].address)
+			info, ok := ui.view_info(&app.views, TAB_VIEW, instance)
+			return ok && info.presentation == .External && info.title == "Detached title"
+		}, "the detached view takes the new title")
 	testing.expect_value(t, app.main.window_title.? or_else "", APP_TITLE)
 }
 

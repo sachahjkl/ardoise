@@ -161,7 +161,7 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 	slot, ok := ui.tab_out_marker_rect(m, win, TITLE_BAR)
 	if !ok do return
 	source_session := model_session(app.host.model, app.tab_source.session)
-	source := session_tab(source_session, app.tab_source.tab)
+	source         := session_tab(source_session, app.tab_source.tab)
 	if source == nil do return
 	// Keep every hit box at its original edge. Only the paint layer extends into free title space.
 	origin := ui.parent_box().rect.min
@@ -185,7 +185,7 @@ tab_return_preview :: proc(app: ^App, tabs: []^Tab_M, boxes: []^ui.Box, rect: ui
 				if ui.parent(copy) { if ui.tab_body() { title_tab_content(app, t, on, tab_label(t)) } }
 			}
 		}
-		surface := terminal_tab_surface(app, source_session, source)
+		surface       := terminal_tab_surface(app, source_session, source)
 		surface.ground = draw.mix(surface.ground, ui.theme_color("accent"), 0.16)
 		if ui.tabs_over(.Folder, surface) {
 			ui.next({fixed_x = slot.min.x - rect.min.x, fixed_y = 0, fixed_w = slot.max.x - slot.min.x, fixed_h = height})
@@ -258,7 +258,7 @@ build_title :: proc(app: ^App, em, side_width: f32) -> (corner: Terminal_Sidebar
 			surface := terminal_tab_surface(app, s, tabs[selected])
 			if side_width > 0 && !surface.flush && tabs[selected].layout != nil {
 				radius := min(math.round(em * surface.radius_em), math.floor(PANE_PAD * ui.scale()))
-				corner = {ground = surface.ground, edge = ui.theme_color("border"), .radius}
+				corner  = {ground = surface.ground, edge = ui.theme_color("border"), .radius}
 				ui.spacer(ui.px(radius))
 			}
 			ui.next({.width, height = ui.pct(1)})

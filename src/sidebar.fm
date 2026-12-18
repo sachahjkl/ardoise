@@ -173,6 +173,7 @@ host_row :: proc(app: ^App, h: ^Host, em, pitch: f32, folded: bool) {
 		color   := sidebar_value(&app.sidebar, fmt.temp("color:{}", sidebar_key(h)))
 
 		ink := ui.color("text")
+
 		for c in SIDEBAR_COLORS {
 			if color != "" && color == c.id { ink = ui.readable(draw.hex(c.ink), ui.theme_color("bar background"), 4.5) }
 		}

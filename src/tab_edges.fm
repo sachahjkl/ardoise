@@ -47,6 +47,7 @@ tab_edge_set :: proc(choices: ^store.Kept, h: ^Host, s: ^Session_M, t: ^Tab_M, c
 		return
 	}
 	store.kept_set(choices, tab_edge_key(h, .Session, s.rex_id), f64(choice), inherit)
+
 	for &tab in s.tabs { store.kept_forget(choices, tab_edge_key(h, .Tab, tab.rex_id)) }
 }
 
@@ -57,6 +58,7 @@ terminal_tab_edge_menu :: proc(app: ^App, s: ^Session_M, t: ^Tab_M) {
 	if !changed do return
 	tab_edge_set(&app.tab_edges, app.host, s, t, choice, all)
 	host_settle(app)
+
 	for window in collections.to_slice(&app.tab_windows) {
 		if window.address.host != rex_id_u32(app.host.id) || window.address.session != s.id do continue
 		if state := ui.view_window_state(&app.views, TAB_VIEW, tab_instance(window.address)); state != nil {

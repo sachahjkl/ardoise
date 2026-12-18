@@ -15,10 +15,10 @@ TITLE_BAR :: u64(0)
 Tab_Address :: struct { host, session, tab: u32 }
 
 Tab_Window :: struct {
-	address:  Tab_Address,
+	address: Tab_Address,
 	selected, menu_tab: u32,
-	win:      ^platform.Window,
-	at:       Maybe([2]int),
+	win: ^platform.Window,
+	at:  Maybe([2]int),
 	focus, built, zoomed: u32,
 	paste: Paste_Preview,
 	clipboard_paste: Clipboard_Paste,
@@ -332,7 +332,7 @@ tab_window_build :: proc(v: ^ui.View, app: ^App) {
 				tab_signal(app, w.win, h, s, t, 0, tab)
 				sig := ui.signal(tab)
 				if sig.right_clicked { ui.menu_open(TAB_MENU, ui.mouse_pos(), tab.key) }
-				if sig.focused && (ui.key_press(.Menu) || ui.key_press(.F10, {.Shift})) {
+				if sig.focused && (ui.key_press(.Menu) || ui.key_press(.F10, { .Shift })) {
 					ui.menu_open(TAB_MENU, ui.Vec2 {tab.rect.min.x, tab.rect.max.y}, tab.key, from_keyboard = true)
 				}
 				r := tab.rect

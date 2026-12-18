@@ -171,16 +171,16 @@ session_window_tabs :: proc(app: ^App, w: ^Tab_Window, s: ^Session_M) {
 	res: ui.Tabs_Result
 	if ui.tabs_over(.Folder, terminal_tab_surface(app, s, tabs[selected])) {
 		res = ui.tabs_ex("###session_tabs", labels, nil, &selected, {style = .Folder, framed = true, user = &strip,
-			content = proc(user: rawptr, it: ui.Tab_Content) {
-				c := (^Strip)(user)
-				r := it.box.rect
-				if it.index == 0 { c.rect = r }
-				c.rect.max.x = r.max.x
-				c.edges[it.index], c.edges[it.index + 1] = r.min.x, r.max.x
-				tab_signal(c.app, c.w.win, c.app.host, c.s, c.tabs[it.index], it.index, it.box)
-				tab_source_fade(&c.app.tab_out, c.w.win, it.index, it.box)
-				title_tab_content(c.app, c.tabs[it.index], it.on, it.label)
-			}})
+				content = proc(user: rawptr, it: ui.Tab_Content) {
+					c := (^Strip)(user)
+					r := it.box.rect
+					if it.index == 0 { c.rect = r }
+					c.rect.max.x = r.max.x
+					c.edges[it.index], c.edges[it.index + 1] = r.min.x, r.max.x
+					tab_signal(c.app, c.w.win, c.app.host, c.s, c.tabs[it.index], it.index, it.box)
+					tab_source_fade(&c.app.tab_out, c.w.win, it.index, it.box)
+					title_tab_content(c.app, c.tabs[it.index], it.on, it.label)
+				}})
 	}
 	if res.menu >= 0 {
 		w.menu_tab = tabs[res.menu].id
