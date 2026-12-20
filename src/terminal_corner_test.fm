@@ -5,12 +5,14 @@ fmt :: #import "std:format"
 #import "std:testing"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
+termview :: #import "termview"
 
 @(test)
 rounded_sidebar_corner_leaves_terminal_rows_intact :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t, prefs = {"--pref", "terminal.cursor_blink=false"})
 	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
+	prepare_corner_test_rows(s, app)
 	first := shown_tab(app).id
 	session.click(s, "new_tab")
 	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
@@ -18,6 +20,7 @@ rounded_sidebar_corner_leaves_terminal_rows_intact :: proc(t: ^testing.T) {
 			return shown_tab(app) != nil && shown_tab(app).id != id && shell_ready(s, app)
 		}, "second shell")
 	second := shown_tab(app).id
+	prepare_corner_test_rows(s, app)
 	name_test_tabs(s, app)
 
 	scales := [3]f32 {1, 1.25, 1.5}
@@ -104,6 +107,19 @@ rounded_sidebar_corner_leaves_terminal_rows_intact :: proc(t: ^testing.T) {
 		session.wait_box(other, "session_tabs_0")
 		testing.expect(t, session.find(other, "terminal_sidebar_corner") == nil)
 	}
+}
+
+@(private = "file")
+prepare_corner_test_rows :: proc(s: ^session.Session, app: ^App) {
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.focus_built == app.focus
+		}, "terminal has keyboard focus")
+	// A snapshot can arrive before the shell prompt. Replace the prompt with fixed rows and leave the program waiting for input.
+	session.type_text(s, `exec /bin/sh -c 'printf "\033[2J\033[H%s rows\nSecond row\n" Corner; read -r line'`)
+	session.key(s, .Return)
+	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			return pane_says(s, app, "Corner rows") && !termview.screen_changed(&focused_pane(app).screen)
+		}, "fixture rows drawn")
 }
 
 @(private = "file")
