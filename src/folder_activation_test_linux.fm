@@ -19,7 +19,7 @@ folder_activation_after_build :: proc(t: ^testing.T) {
 		// Exercise the Wayland dispatch guard without connecting to a compositor.
 		window: platform.Window
 		window.backend = .Wayland
-		saved := h.win
+		saved         := h.win
 		h.win = &window
 		defer { h.win = saved }
 		folder_focus_built(app, 42)

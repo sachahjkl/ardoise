@@ -171,7 +171,7 @@ folder_focus_built :: proc(app: ^App, id: u32) {
 folder_activate_after_frame :: proc(h: ^host.Host) {
 	app := (^App)(h.user)
 	if !app.activation.ready do return
-	activation := app.activation
+	activation    := app.activation
 	app.activation = {}
 	defer memory.free(activation.token, os.heap_allocator())
 	if app.host == app.hosts.local && app.focus == activation.block {
