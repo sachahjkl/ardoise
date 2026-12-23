@@ -1,0 +1,29 @@
+#+build linux
+#module ardoise
+
+#import "std:testing"
+#import "trame:host"
+#import "trame:platform"
+
+@(test)
+folder_activation_after_build :: proc(t: ^testing.T) {
+	_, app := start_ui(t)
+	local_folder(app, "/test", "test-token", activate = true)
+	folder_result(app, 42)
+	app.focus = 42
+	folder_focus_built(app, 41)
+	folder_activate_after_frame(&app.main)
+	testing.expect_value(t, app.activation.block, 42)
+	app.main.build = proc(h: ^host.Host, _: host.Vec2) {
+		app := (^App)(h.user)
+		// Exercise the Wayland dispatch guard without connecting to a compositor.
+		window: platform.Window
+		window.backend = .Wayland
+		saved := h.win
+		h.win = &window
+		defer { h.win = saved }
+		folder_focus_built(app, 42)
+	}
+	host.host_frame(&app.main)
+	testing.expect_value(t, app.activation.block, 0)
+}

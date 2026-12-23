@@ -242,6 +242,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	ui.set_logo(&h.state, [][]u8 {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png})
 	h.params = app_params
 	h.input  = app_input
+	h.after_frame = folder_activate_after_frame
 	h.before_input = proc(h: ^host.Host) {
 		app := (^App)(h.user)
 		host_dialogs_apply(app)

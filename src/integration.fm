@@ -116,6 +116,7 @@ Folder_Launch :: struct {
 Folder_Activation :: struct {
 	block: u32,
 	token: string,
+	ready: bool,
 }
 
 // The launch token belongs to this request, not to whichever pane happens to have focus.
@@ -155,17 +156,27 @@ folder_result :: proc(app: ^App, block: u32) {
 	memory.free(app.activation.token, heap)
 	app.activation = {}
 	if launch.activate && block != 0 && app.local_folders.count == 0 {
-		app.activation = {block, launch.token}
+		app.activation = {.block, token = launch.token}
 	} else {
 		memory.free(launch.token, heap)
 	}
 }
 
-folder_activate :: proc(app: ^App, id: u32) {
-	if app.activation.block != id || app.host != app.hosts.local do return
-	platform.raise_window_token(app.main.win, app.activation.token)
-	memory.free(app.activation.token, os.heap_allocator())
+folder_focus_built :: proc(app: ^App, id: u32) {
+	if id != 0 && app.activation.block == id && app.host == app.hosts.local {
+		app.activation.ready = true
+	}
+}
+
+folder_activate_after_frame :: proc(h: ^host.Host) {
+	app := (^App)(h.user)
+	if !app.activation.ready do return
+	activation := app.activation
 	app.activation = {}
+	defer memory.free(activation.token, os.heap_allocator())
+	if app.host == app.hosts.local && app.focus == activation.block {
+		platform.raise_window_token(h.win, activation.token)
+	}
 }
 
 app_launch :: proc(h: ^host.Host, launch: instance.Launch) -> bool {

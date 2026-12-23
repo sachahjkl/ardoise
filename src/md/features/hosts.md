@@ -12,6 +12,8 @@ local one.
   Show the window before using the launch token. Wayland restores a minimized surface through activation.
   Keep the token until the requested block owns the keyboard and its screen has loaded. Activating on receipt
   can send the first characters to the old shell, even on another computer. Never replay keys across shells.
+  The pane marks the request ready during the build. Only the main host's after-frame hook can
+  raise the window. Wayland dispatch uses foreign callbacks that Formula rejects during a build.
 
 - **Rex owns the shared list of hosts, with a local fallback.** When a writable local Rex server is connected, "Add a
   computer" stores the host via `hosts.put` so every device and the `rex` command line see the same list. When no local
