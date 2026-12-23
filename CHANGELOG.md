@@ -3,6 +3,12 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.17.1] - 2026-12-23 17:32
+
+### Fixed
+- **Opening a folder in a running terminal no longer crashes on Wayland.** Ardoise requests focus after it builds the new pane.
+- **Resolve Ardoise imports in Plume.** Formula can now check the application module with its Trame dependencies when you open a source file.
+
 ## [0.17.0] - 2026-12-18 14:42
 
 ### Added
@@ -284,6 +290,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.17.1]: https://github.com/sachahjkl/ardoise/releases/tag/v0.17.1
 [0.17.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.17.0
 [0.16.8]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.8
 [0.16.7]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.7
