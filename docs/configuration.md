@@ -6,6 +6,8 @@ one `name = value` a line, set by the settings page (Ctrl+,). `--pref name=value
 `docs/configuration.md`. `appearance.theme` defaults to `Terminal` (neutral black and classic xterm ANSI colours, with
 a neutral light version); `Ardoise` (slate and chalk) and the toolkit's built-in themes remain selectable beside it.
 
+The shells use Rysana Mono Variable by default. Choose another monospace font in **Appearance → Text**.
+
 | Name | Default | What it does |
 |---|---|---|
 | `terminal.font_size` | 14 | the size of the shells' text, in points; Ctrl+wheel zooms one pane |

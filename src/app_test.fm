@@ -405,6 +405,7 @@ the_shells_face_keeps_the_grid :: proc(t: ^testing.T) {
 	if !testing.expect(t, app.term_font != 0, "the shells' face") do return
 
 	for face in ([]font.Font_Id { app.term_font, app.term_bold, app.term_italic, app.term_bold_italic }) {
+		testing.expect_value(t, font.family_of(&app.shared.fonts, face), "Rysana Mono Variable")
 		cell := font.text_width(&app.shared.fonts, face, 14, "M")
 
 		for text in ([]string { "i", " ", "l", "opencod", "Desktop  ", "m.,;:|" }) {

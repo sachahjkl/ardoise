@@ -13,7 +13,8 @@ to Rex. The window invalidates a pane's colour cache when it next draws that pan
 
 The window uses Trame's prepared style variants. A cold lookup can still return the regular face.
 The application pool resolves missing variants before measuring the grid. It drains before the window releases its fonts.
-For Paper Mono the worker also applies the fixed-cell features.
+The terminal uses Trame's embedded Rysana Mono Variable by default. Its advances fit the grid without feature overrides.
+For explicitly selected Paper Mono, the worker applies the fixed-cell features.
 The terminal keeps its previous faces until all four variants are ready.
 Before input, the window takes the latest host list. The frame uses this list to select the recipients of a palette change.
 

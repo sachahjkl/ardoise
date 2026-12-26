@@ -6,7 +6,7 @@ licence, whose text follows. This file is written by the notices command of the 
 - Trame: MIT
 - Trame's attributions (the RAD Debugger's design, MIT; Slug's shader, MIT): MIT
 - Roboto (the embedded interface font): Apache-2.0
-- Paper Mono (the embedded monospace font): OFL-1.1
+- Rysana Mono (the embedded monospace font): OFL-1.1
 - Lucide (the icons): ISC
 - The Nix snowflake (the setup's screen for a copy from the Nix store): CC-BY-4.0
 - Formula standard library: MIT
@@ -147,14 +147,14 @@ may be used freely for any purpose provided credit is given, as here. License (M
 
 ## Embedded fallback fonts
 
-Compiled into the exes: Roboto when the Windows fonts (Segoe UI) are missing, e.g. under Wine; Paper Mono as the
+Compiled into the exes: Roboto when the Windows fonts (Segoe UI) are missing, e.g. under Wine; Rysana Mono as the
 monospace face of a program that gives none:
 
 - `src/lucide/lucide.ttf`: Lucide, copyright (c) Lucide Icons and Contributors, ISC License (`src/lucide/LICENSE.txt`).
 - `src/font/data/Roboto-Regular.ttf`: Roboto, font data copyright Google 2011, Apache License 2.0
   (`src/font/data/Roboto-LICENSE.txt`).
-- `src/font/data/PaperMono.ttf`: Paper Mono, copyright 2025 The Paper-Mono.Git Project Authors, SIL Open Font License
-  1.1 (`src/font/data/PaperMono-OFL.txt`).
+- `src/font/data/RysanaMono.ttf`: Rysana Mono, copyright 2026 Rysana, Inc., SIL Open Font License
+  1.1 (`src/font/data/RysanaMono-LICENSE.txt`).
 
 ## Emoji (optional, `font.set_emoji_source`)
 
@@ -438,15 +438,26 @@ Apache License
    limitations under the License.
 
 ================================================================================
-Paper Mono (the embedded monospace font) (OFL-1.1)
+Rysana Mono (the embedded monospace font) (OFL-1.1)
 ================================================================================
 
-Copyright 2025 The Paper-Mono.Git Project Authors (https://github.com/paper-design/paper-mono.git)
+Copyright 2026 Rysana, Inc., with Reserved Font Name "Rysana".
 
-This Font Software is licensed under the SIL Open Font License, Version 1.1.
-This license is copied below, and is also available with a FAQ at:
-https://openfontlicense.org
+The fonts (Rysana Sans, Rysana Mono and their variants, in every format) are
+licensed under the SIL Open Font License, Version 1.1, reproduced below.
+This license is available with a FAQ at: https://openfontlicense.org
 
+"Rysana" is a Reserved Font Name: a modified version of these fonts may not
+use "Rysana" in its name (see condition 3 below). Unmodified copies, and the
+official builds published by Rysana, Inc. (including its web subsets), keep
+the name.
+
+The code distributed with the fonts - the cell-width helpers (cells/, c/),
+the web font loaders and stylesheets, and the install scripts - is licensed
+under the MIT License, reproduced at the end.
+
+Rysana's letterforms are original outlines. No outlines from any other
+typeface are used.
 
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
@@ -461,7 +472,7 @@ with others.
 
 The OFL allows the licensed fonts to be used, studied, modified and
 redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded, 
+fonts, including any derivative works, can be bundled, embedded,
 redistributed and/or sold with any software provided that any reserved
 names are not used by derivative works. The fonts and derivatives,
 however, cannot be released under any other type of license. The
@@ -534,6 +545,31 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+
+-----------------------------------------------------------
+MIT License (code)
+-----------------------------------------------------------
+
+Copyright 2026 Rysana, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ================================================================================
 Lucide (the icons) (ISC)
