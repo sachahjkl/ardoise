@@ -5,6 +5,7 @@
 // Rex server is running, such as on Windows, or when a shared local server cannot write hosts). Each host has its own
 // connection.
 
+#import "base:target"
 #import "std:collections"
 json :: #import "std:encoding/json"
 fmt :: #import "std:format"
@@ -75,12 +76,13 @@ Host :: struct {
 
 Hosts :: struct {
 	lock:         sync.Mutex,
+	save_lock:    sync.Mutex, // Darwin disk workers serialize snapshots and writes.
 	local:        ^Host, // this computer: never replaced (the interface reads it without the lock)
 	list:         collections.Array(^Host), // [0]: this computer
 	shown:        collections.Array(^Host), // the interface's list for the current frame
 	shown_serial: u64,
 	gone:         collections.Array(^Host), // dropped by the list, for the interface to let go
-	rex_list:     collections.Array(Host_Entry), // hosts reported by local Rex server
+	rex\ _list:   collections.Array(Host_Entry), // hosts reported by local Rex server
 	saved_list:   collections.Array(Host_Entry), // hosts saved locally in hosts.json
 	saved_path:   string, // path to hosts.json (owned; "": do not touch disk)
 	ssh_transport: rex.Ssh_Transport, // global SSH transport preference
@@ -156,7 +158,7 @@ hosts_ssh_mode_locked :: proc(hs: ^Hosts, label: string) -> Ssh_Mode {
 	return .Default
 }
 
-@(private = "file")
+@(private)
 hosts_set_mode_locked :: proc(hs: ^Hosts, label: string, mode: Ssh_Mode) {
 	heap := os.heap_allocator()
 	key  := hosts_mode_key(label)
@@ -263,15 +265,45 @@ hosts_load_saved :: proc(hs: ^Hosts) {
 	hosts_publish_locked(hs)
 }
 
-// Serializes `hs.saved_list` and `hs.ssh_modes` to JSON and writes it asynchronously on `pool`.
+// Captures the list before handing it to the disk worker.
 @(private = "file")
 hosts_save_async :: proc(app: ^App) {
 	hs := app.hosts
 	if hs == nil || hs.saved_path == "" do return
-	heap := os.heap_allocator()
+	#if target.OS == .Darwin {
+		tasks.add(&app.pool, proc(data: rawptr) { _ = hosts_save_darwin((^Hosts)(data)) }, hs)
+		return
+	}
 	sync.mutex_lock(&hs.lock)
-	b   := strings.builder_make(256, heap)
-	_, _ = strings.builder_write_string(&b, `{"hosts":[`)
+	save := hosts_save_snapshot_locked(hs)
+	sync.mutex_unlock(&hs.lock)
+	heap := os.heap_allocator()
+	job := memory.new(Hosts_Save, heap) or {
+		memory.free(save.path, heap)
+		memory.free(save.body, heap)
+		return
+	}
+	job^ = save
+	if !tasks.add(&app.pool, proc(data: rawptr) {
+			job := (^Hosts_Save)(data)
+			hosts_save_write(job^)
+			memory.free(job, os.heap_allocator())
+		}, job) {
+		memory.free(save.path, heap)
+		memory.free(save.body, heap)
+		memory.free(job, heap)
+	}
+}
+
+@(private)
+Hosts_Save :: struct { path, body: string }
+
+@(private)
+hosts_save_snapshot_locked :: proc(hs: ^Hosts) -> Hosts_Save {
+	if hs.saved_path == "" do return {}
+	heap := os.heap_allocator()
+	b    := strings.builder_make(256, heap)
+	_, _  = strings.builder_write_string(&b, `{"hosts":[`)
 
 	for e, i in collections.to_slice(&hs.saved_list) {
 		if i > 0 { _ = strings.builder_write_byte(&b, ',') }
@@ -299,27 +331,21 @@ hosts_save_async :: proc(app: ^App) {
 
 		_, _ = strings.builder_write_string(&b, "}")
 	}
-	_, _       = strings.builder_write_string(&b, "}\n")
-	payload   := strings.to_string(&b)
-	target, _ := strings.clone(hs.saved_path, heap)
-	sync.mutex_unlock(&hs.lock)
+	_, _     = strings.builder_write_string(&b, "}\n")
+	path, _ := strings.clone(hs.saved_path, heap)
+	return {path, strings.to_string(&b)}
+}
 
-	Save_Job :: struct { path, body: string }
-	job, _ := memory.new(Save_Job, heap)
-	job^    = {target, payload}
-	tasks.add(&app.pool, proc(data: rawptr) {
-			j := (^Save_Job)(data)
-			h := os.heap_allocator()
-			defer {
-				memory.free(j.path, h)
-				memory.free(j.body, h)
-				memory.free(j, h)
-			}
-			if slash := strings.last_index_any(j.path, "/\\"); slash > 0 {
-				_ = os.make_directory_all(j.path[:slash])
-			}
-			_ = os.write_entire_file(j.path, transmute([]u8) j.body)
-		}, job)
+@(private)
+hosts_save_write :: proc(save: Hosts_Save) {
+	if save.path == "" do return
+	heap := os.heap_allocator()
+	defer memory.free(save.path, heap)
+	defer memory.free(save.body, heap)
+	if slash := strings.last_index_any(save.path, "/\\"); slash > 0 {
+		_ = os.make_directory_all(save.path[:slash])
+	}
+	_ = os.write_entire_file(save.path, transmute([]u8) save.body)
 }
 
 // The list belongs to the interface. Workers change only the source list.
@@ -618,6 +644,7 @@ host_default_label :: proc(endpoint: string, allocator: Allocator = context.temp
 // Validates a single endpoint string (rejects invalid ports or empty hosts).
 @(private = "file")
 host_validate_endpoint :: proc(ep: string) -> string {
+	#if target.OS == .Darwin { return host_validate_endpoint_darwin(ep) }
 	e := strings.trim_space(ep)
 	if e == "" { return i18n.tr("Enter a hostname or IP address") }
 	if strings.has_prefix(e, "unix://") || strings.has_prefix(e, "/") || strings.has_prefix(e, "\\") || strings.has_prefix(e, "npipe:") {
@@ -662,6 +689,7 @@ host_validate_endpoint :: proc(ep: string) -> string {
 host_parse_input :: proc(host_raw, name_raw: string, allocator: Allocator = context.temp_allocator) -> (label: string, endpoints: []string, err: string) {
 	fields, _ := strings.fields(strings.trim_space(host_raw), context.temp_allocator)
 	if len(fields) == 0 {
+		#if target.OS == .Darwin { return "", nil, host_validate_endpoint_darwin("") }
 		return "", nil, i18n.tr("Enter a hostname or IP address")
 	}
 
@@ -672,7 +700,10 @@ host_parse_input :: proc(host_raw, name_raw: string, allocator: Allocator = cont
 	}
 
 	lbl := strings.trim_space(name_raw)
-	if lbl == "" { lbl = host_default_label(fields[0], context.temp_allocator) }
+	if lbl == "" {
+		#if target.OS == .Darwin { lbl = host_unix_label_darwin(fields[0]) }
+		if lbl == "" { lbl = host_default_label(fields[0], context.temp_allocator) }
+	}
 	if len(lbl) > 64 {
 		return "", nil, i18n.tr("Name must be 64 characters or fewer")
 	}
@@ -686,13 +717,27 @@ host_parse_input :: proc(host_raw, name_raw: string, allocator: Allocator = cont
 
 // Stores a computer in Ardoise's local list (`hs.saved_list`), rebuilds connections, and writes `hosts.json`.
 hosts_local_add :: proc(app: ^App, label: string, endpoints: []string) -> ^Host {
-	hs   := app.hosts
-	heap := os.heap_allocator()
+	hs := app.hosts
 	sync.mutex_lock(&hs.lock)
+	hosts_local_store_locked(hs, label, label, endpoints)
+	added: ^Host
 
-	// Replace any existing saved entry with the same label (case-insensitive)
+	for h in collections.to_slice(&hs.list)[1:] {
+		if ascii.equal_fold(h.label, label) { added = h; break }
+	}
+
+	sync.mutex_unlock(&hs.lock)
+	hosts_save_async(app)
+	host_settle(app)
+	return added
+}
+
+@(private)
+hosts_local_store_locked :: proc(hs: ^Hosts, previous_label, label: string, endpoints: []string) {
+	heap := os.heap_allocator()
+
 	for i := hs.saved_list.count - 1; i >= 0; i -= 1 {
-		if ascii.equal_fold(hs.saved_list.data[i].label, label) {
+		if ascii.equal_fold(hs.saved_list.data[i].label, previous_label) {
 			host_entry_free(hs.saved_list.data[i])
 			_ = collections.unordered_remove(&hs.saved_list, i)
 		}
@@ -707,16 +752,6 @@ hosts_local_add :: proc(app: ^App, label: string, endpoints: []string) -> ^Host 
 
 	_ = collections.append(&hs.saved_list, entry)
 	hosts_rebuild_locked(hs)
-	added: ^Host
-
-	for h in collections.to_slice(&hs.list)[1:] {
-		if ascii.equal_fold(h.label, label) { added = h; break }
-	}
-
-	sync.mutex_unlock(&hs.lock)
-	hosts_save_async(app)
-	host_settle(app)
-	return added
 }
 
 // Adds a computer from the dialog (`host_raw`: hostname/IP/URL, `name_raw`: optional label, `ssh_mode`: per-host SSH override).
@@ -817,30 +852,13 @@ host_edit :: proc(app: ^App, target: ^Host, host_raw, name_raw: string, ssh_mode
 		}
 	}
 
-	hs   := app.hosts
-	heap := os.heap_allocator()
+	hs := app.hosts
 	sync.mutex_lock(&hs.lock)
 	if !ascii.equal_fold(target.label, label) {
 		hosts_set_mode_locked(hs, target.label, .Default)
 	}
 	hosts_set_mode_locked(hs, label, ssh_mode)
-
-	for i := hs.saved_list.count - 1; i >= 0; i -= 1 {
-		if ascii.equal_fold(hs.saved_list.data[i].label, target.label) {
-			host_entry_free(hs.saved_list.data[i])
-			_ = collections.unordered_remove(&hs.saved_list, i)
-		}
-	}
-
-	entry         := Host_Entry {}
-	entry.id       = fmt.to_string("local:{}", label, allocator = heap)
-	entry.label, _ = strings.clone(label, heap)
-	entry.endpoints, _ = memory.make_slice(string, len(endpoints), heap)
-
-	for ep, i in endpoints { entry.endpoints[i], _ = strings.clone(ep, heap) }
-
-	_ = collections.append(&hs.saved_list, entry)
-	hosts_rebuild_locked(hs)
+	hosts_local_store_locked(hs, target.label, label, endpoints)
 	sync.mutex_unlock(&hs.lock)
 	hosts_save_async(app)
 	host_settle(app)

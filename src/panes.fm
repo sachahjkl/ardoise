@@ -40,8 +40,8 @@ Pane_View :: struct {
 	prompt_jump:     int, // pending motion from the interface
 	copy_output_due: bool,
 	copy_selection_due: bool,
-	mark_toggle_due:    bool,
-	find_open_due:      bool,
+	mark_toggle\  _due: bool,
+	find_open\    _due: bool,
 	find_window:        Maybe(Tab_Address),
 	inspection_busy:    sync.Futex,
 	inspection_done:    Atomic(^Pane_Inspection),

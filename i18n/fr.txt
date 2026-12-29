@@ -271,6 +271,24 @@ fr Un ordinateur porte déjà ce nom
 en This computer cannot be edited here
 fr Cet ordinateur ne peut pas être modifié ici
 
+en Enter an absolute Unix socket path that fits the macOS limit.
+fr Saisissez un chemin absolu de socket Unix qui respecte la limite de macOS.
+
+en Enter a host and port, a ws:// URL, or an absolute Unix socket path.
+fr Saisissez un hôte avec son port, une URL ws:// ou un chemin absolu de socket Unix.
+
+en Direct SSH is unavailable on macOS. Enter a plain WebSocket address or a Unix socket path.
+fr La connexion SSH directe est indisponible sur macOS. Saisissez une URL ws:// ou un chemin de socket Unix.
+
+en Secure WebSockets are unavailable on macOS. Enter a plain ws:// URL or a Unix socket path.
+fr Les connexions WebSocket sécurisées sont indisponibles sur macOS. Saisissez une URL ws:// ou un chemin de socket Unix.
+
+en The computer could not be saved. Try again.
+fr Ardoise ne peut pas enregistrer cet ordinateur. Réessayez.
+
+en The computer could not be saved for the next launch.
+fr Ardoise ne peut pas enregistrer cet ordinateur pour le prochain lancement.
+
 en A program copied to the clipboard
 fr Un programme a copié dans le presse-papiers
 
@@ -595,11 +613,17 @@ fr Copié
 en Add a computer
 fr Ajouter un ordinateur
 
+en Saving computer…
+fr Enregistrement de l’ordinateur…
+
 en Host
 fr Hôte
 
 en workhorse, ssh://workhorse, or 192.168.1.20:7297
 fr workhorse, ssh://workhorse ou 192.168.1.20:7297
+
+en Use a host and port, a plain ws:// URL, or an absolute Unix socket path.
+fr Utilisez un hôte avec son port, une URL ws:// ou un chemin absolu de socket Unix.
 
 en Name
 fr Nom
@@ -696,6 +720,9 @@ fr Aucun ordinateur connecté
 
 en No local Rex server is running. Add a remote computer to open its sessions.
 fr Aucun serveur Rex local ne tourne. Ajoutez un ordinateur distant pour ouvrir ses sessions.
+
+en Connect to a running Rex server to open its sessions.
+fr Connectez-vous à un serveur Rex déjà en cours d’exécution pour ouvrir ses sessions.
 
 en Connecting to {}…
 fr Connexion à {}…

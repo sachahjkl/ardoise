@@ -84,7 +84,7 @@ fd_transport :: proc(fd: posix.FD) -> ^Transport {
 		_  = posix.close(f.fd)
 		memory.free(f, os.heap_allocator())
 	}
-	return t
+	return &t.tr
 }
 
 // Connects a stream Unix domain socket at `path`.

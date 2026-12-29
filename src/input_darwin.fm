@@ -1,0 +1,22 @@
+#+build darwin
+#module ardoise
+
+#import "trame:platform"
+
+// Keep a release with its Command press even if the person lets go of Command first.
+darwin_interface_key :: proc(command_keys: ^platform.Keys, event: platform.Event) -> bool {
+	#partial switch event.kind {
+	case .Activate: command_keys^ = {}
+	case .Key_Press:
+		if !event.repeat {
+			if event.super { command_keys^ += { event.key } } else { command_keys^ -= { event.key } }
+		}
+		if event.repeat && event.key in command_keys^ do return true
+		return event.super
+	case .Key_Release:
+		command       := event.key in command_keys^
+		command_keys^ -= {event.key}
+		return command || event.super
+	}
+	return false
+}

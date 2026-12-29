@@ -123,9 +123,9 @@ ERROR_IO_PENDING :: win.DWORD(997)
 Pipe_Transport :: struct {
 	using tr: Transport,
 	h:        win.HANDLE,
-	read_ev:  win.HANDLE,
-	write_ev: win.HANDLE,
-	closed:   Atomic(bool),
+	read\  _ev: win.HANDLE,
+	write\ _ev: win.HANDLE,
+	closed:     Atomic(bool),
 }
 
 @(private = "file")
@@ -175,7 +175,7 @@ pipe_transport :: proc(h: win.HANDLE) -> ^Transport {
 		_ = win.CloseHandle(p.h)
 		memory.free(p, os.heap_allocator())
 	}
-	return t
+	return &t.tr
 }
 
 @(private = "file")
@@ -317,7 +317,7 @@ tcp_transport :: proc(s: uintptr) -> ^Transport {
 		_   = closesocket(tc.s)
 		memory.free(tc, os.heap_allocator())
 	}
-	return t
+	return &t.tr
 }
 
 @(private = "file")

@@ -1,5 +1,7 @@
 #module ardoise
 
+#import "base:target"
+
 // The window's connection to the Rex server (src/rex). Its worker thread connects via rex.control_connect, runs
 // session.bootstrap (fetching sessions, active session view, and initial data tickets in one round trip), creates a
 // first session when the server is empty, and keeps the model fresh from Rex server events. All requests and terminal
@@ -25,14 +27,14 @@ termview :: #import "termview"
 Conn_State :: enum u8 { Connecting, Ready, Lost, Refused }
 
 @(private = "file")
-Out_Kind :: enum u8 { Request, Input, Size, Stop }
+Out_Kind :: enum u8 { Request, Safe_Request, Input, Size, Stop }
 
 @(private = "file")
 Out :: struct {
 	kind:   Out_Kind,
-	method: string,
+	method: string, // owned only for Safe_Request
 	session_rex_id: string, // owned
-	block_rex_id:   string, // owned
+	block_rex\ _id: string, // owned
 	data: string, // owned: JSON payload (Request) or bytes (Input)
 	size: Pane_Size,
 	done: rex.Reply_Proc,
@@ -123,7 +125,7 @@ RETRY_ATTEMPTS :: 5
 Write_Lane :: struct {
 	conn: ^Conn,
 	session_rex_id: string, // owned
-	block_rex_id:   string, // owned
+	block_rex\ _id: string, // owned
 	in_flight:      bool,
 	pending:        collections.Array(u8),
 }
@@ -195,6 +197,7 @@ conn_stop :: proc(c: ^Conn) {
 		sync.mutex_unlock(&pv.stream_lock)
 		if st != nil { rex.stream_close(st) }
 	}
+
 	for pv in collections.to_slice(&c.graveyard) {
 		for pv.inspection_busy.load(.Acquire) != 0 { sync.futex_wait(&pv.inspection_busy, 1) }
 	}
@@ -361,6 +364,7 @@ conn_apply_theme :: proc(data: rawptr) {
 	colors         := &request.colors
 	args := term_colors_rex_json(colors)
 	sync.mutex_lock(&c.lock)
+
 	for entry in c.panes.entries {
 		if entry.state != .Occupied do continue
 		pv := entry.value
@@ -370,6 +374,7 @@ conn_apply_theme :: proc(data: rawptr) {
 			json_quoted(pv.session_rex_id), json_quoted(pv.rex_id), args)
 		conn_call(c, "com.superlogical.terminal.set_theme", payload)
 	}
+
 	sync.mutex_unlock(&c.lock)
 	conn_wake(c)
 }
@@ -377,6 +382,7 @@ conn_apply_theme :: proc(data: rawptr) {
 @(private = "file")
 out_free :: proc(o: Out) {
 	heap := os.heap_allocator()
+	if o.kind == .Safe_Request { memory.free(o.method, heap) }
 	memory.free(o.session_rex_id, heap)
 	memory.free(o.block_rex_id, heap)
 	memory.free(o.data, heap)
@@ -440,12 +446,14 @@ conn_out :: proc(c: ^Conn, o: Out) {
 @(private = "file")
 conn_out_publish :: proc(c: ^Conn, node: ^Out_Node) {
 	first := c.out_pending.load(.Acquire)
+
 	for {
 		node.next     = first
 		seen, stored := c.out_pending.compare_exchange(first, node, .Acq_Rel, .Acquire)
 		if stored do break
 		first = seen
 	}
+
 	if first == nil {
 		_ = c.out_serial.add(1, .Release)
 		sync.futex_signal(&c.out_serial)
@@ -454,12 +462,14 @@ conn_out_publish :: proc(c: ^Conn, node: ^Out_Node) {
 
 conn_out_take :: proc(c: ^Conn) -> ^Out_Node {
 	first: ^Out_Node
+
 	for node := c.out_pending.exchange(nil, .Acq_Rel); node != nil; {
 		next     := node.next
 		node.next = first
 		first     = node
 		node      = next
 	}
+
 	return first
 }
 
@@ -507,6 +517,7 @@ conn_send :: proc(c: ^Conn) {
 	scratch := memory.growing_arena_make(heap)
 	defer memory.destroy(&scratch)
 	context = Context {allocator = heap, temp_allocator = memory.allocator(&scratch)}
+
 	for {
 		serial := c.out_serial.load(.Acquire)
 		batch  := conn_out_take(c)
@@ -515,6 +526,7 @@ conn_send :: proc(c: ^Conn) {
 			continue
 		}
 		stopped := false
+
 		for node := batch; node != nil; {
 			current := node
 			node     = node.next
@@ -522,13 +534,14 @@ conn_send :: proc(c: ^Conn) {
 			defer conn_out_free(c, current)
 			if o.kind == .Stop { stopped = true; continue }
 			if stopped do continue
+			if o.kind == .Safe_Request { o = retry_first(c, o) }
 			ctrl := c.ctrl
 			if ctrl == nil || c.state.load(.Acquire) != .Ready {
 				if o.done != nil { o.done(o.user, "", "offline", "not connected") }
 				continue
 			}
 			switch o.kind {
-			case .Stop:
+			case .Stop, .Safe_Request:
 			case .Request:
 				rex.control_call(ctrl, o.method, o.data, o.done, o.user)
 			case .Input:
@@ -548,6 +561,7 @@ conn_send :: proc(c: ^Conn) {
 				rex.control_call(ctrl, "com.superlogical.terminal.resize", payload)
 			}
 		}
+
 		if stopped do return
 
 		memory.clear(&scratch)
@@ -559,19 +573,33 @@ conn_send :: proc(c: ^Conn) {
 conn_call_safe :: proc(c: ^Conn, method, payload: string, done: rex.Reply_Proc = nil, user: rawptr = nil) {
 	if c == nil do return
 	heap := os.heap_allocator()
-	key: [16]u8
-	crypto.rand_bytes(key)
-	hex_buf: [32]u8
-	hex_out, _ := base.hex_encode_into(hex_buf, key)
-	body       := strings.trim_left_space(payload)
+	body := strings.trim_left_space(payload)
 	if !strings.has_prefix(body, "{") do return
-	sep       := strings.trim_space(body[1:]) == "}" ?"": ","
-	r, _      := memory.new(Retry, heap)
-	m_copy, _ := strings.clone(method, heap)
-	r^         = {conn = c, method = m_copy, .done, .user}
+	method_copy := strings.clone(method, heap) or { return }
+	data := strings.clone(body, heap) or {
+		memory.free(method_copy, heap)
+		return
+	}
+	conn_out(c, {kind = .Safe_Request, method = method_copy, .data, .done, .user})
+}
+
+@(private = "file")
+retry_first :: proc(c: ^Conn, request: Out) -> Out {
+	heap := os.heap_allocator()
+	// Match the 128-bit request identifiers accepted by Rex.
+	IDEMPOTENCY_KEY_BYTES :: 16
+	key: [IDEMPOTENCY_KEY_BYTES]u8
+	crypto.rand_bytes(key)
+	hex_buf: [IDEMPOTENCY_KEY_BYTES * 2]u8 // Each byte uses two hexadecimal digits.
+	hex_out, _ := base.hex_encode_into(hex_buf, key)
+	body       := request.data
+	sep        := strings.trim_space(body[1:]) == "}" ?"": ","
+	r, _       := memory.new(Retry, heap)
+	m_copy, _  := strings.clone(request.method, heap)
+	r^ = {conn = c, method = m_copy, done = request.done, user = request.user}
 	r.payload = fmt.to_string(`{{"idempotency_key":"{}"{}{}`,
 		string(hex_out), sep, body[1:], allocator = heap)
-	retry_send(r)
+	return retry_request(r)
 }
 
 // How many calls wait for the host (a test reads it).
@@ -583,8 +611,14 @@ conn_retries_pending :: proc(c: ^Conn) -> int {
 
 @(private = "file")
 retry_send :: proc(r: ^Retry) {
+	request := retry_request(r)
+	conn_call(r.conn, request.method, request.data, request.done, request.user)
+}
+
+@(private = "file")
+retry_request :: proc(r: ^Retry) -> Out {
 	r.attempts += 1
-	conn_call(r.conn, r.method, r.payload, proc(user: rawptr, res, ec, em: string) {
+	return { kind = .Request, method = r.method, data = r.payload, user = r, done = proc(user: rawptr, res, ec, em: string) {
 			r := (^Retry)(user)
 			c := r.conn
 			// (the reader may hold the control's lock on this path: no call from here, only the list)
@@ -597,7 +631,7 @@ retry_send :: proc(r: ^Retry) {
 			}
 			if r.done != nil { r.done(r.user, res, ec, em) }
 			retry_free(r)
-		}, r)
+		}}
 }
 
 // The connection is back: every kept call goes again, with its key.
@@ -821,8 +855,7 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 			}
 		}
 	}
-	empty := c.sessions.count == 0
-	ask   := empty && !c.asked_session && c.local
+	ask := target.OS != .Darwin && c.sessions.count == 0 && !c.asked_session && c.local
 	if ask { c.asked_session = true }
 	conn_rebuild_model_locked(c)
 	kept := collections.array_make(^Pane_View, c.panes.count, context.temp_allocator)
@@ -1089,6 +1122,7 @@ model_take :: proc(app: ^App) {
 	list := hosts_shown(app.hosts)
 
 	for h in list { host_take(app, h) }
+
 	for h in list {
 		c := h.conn
 		if c == nil do continue
@@ -1096,6 +1130,7 @@ model_take :: proc(app: ^App) {
 			session := h == app.host ?model_session(h.model, app.session): nil
 			window_panes(app, h, c, h.model, session)
 		}
+
 		for entry in c.panes.entries {
 			if entry.state != .Occupied do continue
 			pane := entry.value
@@ -1226,6 +1261,7 @@ host_take :: proc(app: ^App, h: ^Host) {
 		app.model_serial = h.model_serial
 		model_reconcile(app)
 	}
+
 	for e in events {
 		event_take(app, e, c)
 		memory.free(e, heap)

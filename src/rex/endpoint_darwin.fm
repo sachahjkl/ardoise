@@ -1,0 +1,37 @@
+#+build darwin
+#module rex
+
+#import "std:strings"
+#import "std:text/unicode"
+
+Darwin_Endpoint_Error :: enum {
+	None,
+	Unix_Path,
+	Secure,
+	Ssh,
+	Address,
+}
+
+// Validate the address before saving a host, with the same parser and Unix path limit as the dialer.
+darwin_endpoint_error :: proc(endpoint: string) -> Darwin_Endpoint_Error {
+	if strings.has_prefix(endpoint, "/") || strings.has_prefix(endpoint, "unix://") {
+		path := strings.trim_prefix(endpoint, "unix://")
+		if strings.has_suffix(path, "/") do return .Unix_Path
+		_, valid := unix_address(path)
+		return valid ? .None: .Unix_Path
+	}
+	if strings.has_prefix(endpoint, "ssh://") do return .Ssh
+	if strings.has_prefix(endpoint, "wss://") || strings.has_prefix(endpoint, "https://") do return .Secure
+	if !strings.has_prefix(endpoint, "ws://") && !has_port(endpoint) do return .Address
+
+	for character in endpoint {
+		if unicode.is_control(character) do return .Address
+	}
+
+	if strings.index_any(endpoint, "?#\\") >= 0 do return .Address
+
+	url := endpoint_url(endpoint, "")
+	if strings.has_prefix(url, "wss://") do return .Secure
+	host, _, _, valid := parse_tcp_url(url)
+	return valid && strings.index_any(host, "[]") < 0 ? .None: .Address
+}

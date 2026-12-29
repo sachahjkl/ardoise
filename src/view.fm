@@ -5,6 +5,7 @@
 // place when they are open. A frame computes nothing in proportion to a pane's output: each pane's view takes its
 // screen's changed rows and draws its visible ones (termview).
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
@@ -22,9 +23,9 @@ prefs_page :: #import "trame:prefs_page"
 update :: #import "trame:update"
 termview :: #import "termview"
 
-TOOL_EM :: 2.1
-STATUS_EM :: 1.8
-TAB_BAR_EM :: 2.4
+TOOL\    _EM :: 2.1
+STATUS\  _EM :: 1.8
+TAB_BAR\ _EM :: 2.4
 PANE_PAD :: 4
 // How long the window waits before it says that it is still reaching the server (a start finds it in milliseconds).
 CONNECTING_SAY_MS :: 400.0
@@ -61,6 +62,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	if ui.parent(page) {
 		reset_list := false
 		corner: Terminal_Sidebar_Corner
+		sidebar_header_in_body := full || (target.OS == .Darwin && !app.settings.system_title)
 		if !full {
 			top: ^ui.Box
 			if ui.tags("bar") {
@@ -68,7 +70,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 				top = ui.build_box({.Draw_Background}, "###window_top")
 			}
 			if ui.parent(top) {
-				if side_width > 0 {
+				if side_width > 0 && !sidebar_header_in_body {
 					width := side_width + SIDEBAR_HANDLE_PX - max(1, math.round(ui.scale()))
 					ui.next({width = ui.px(width), height = ui.pct(1), axis = .X, cross = .Center})
 					if ui.parent(ui.build_box({}, "###sidebar_top")) {
@@ -95,7 +97,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 				search_build(app)
 				ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 				if ui.column() {
-					if app.settings_open { settings_build(app) } else { divider = build_main(app, em, side_width, full, reset_list) }
+					if app.settings_open { settings_build(app) } else { divider = build_main(app, em, side_width, sidebar_header_in_body, reset_list) }
 				}
 				menus_build(app, em)
 				drag_follow(app)
@@ -233,6 +235,10 @@ build_title :: proc(app: ^App, em, side_width: f32) -> (corner: Terminal_Sidebar
 	if ui.title_bar("###titlebar") {
 		caption := ui.parent_box()
 		if caption.custom == nil { caption.custom, caption.custom_user = ui.tab_line_draw, ui.tab_strip_look({}) }
+		#if target.OS == .Darwin {
+			ui.space(ui.SPACE_2)
+			if !app.native_menu { darwin_menu_button(app, em) }
+		}
 		s := shown_session(app)
 		tabs: []^Tab_M
 		boxes: []^ui.Box
@@ -256,7 +262,9 @@ build_title :: proc(app: ^App, em, side_width: f32) -> (corner: Terminal_Sidebar
 			width := ui.children_sum(0)
 			if locked, ok := app.tab_return_strip_width.?; ok { width = ui.px(locked) }
 			surface := terminal_tab_surface(app, s, tabs[selected])
-			if side_width > 0 && !surface.flush && tabs[selected].layout != nil {
+			// A tab above the sidebar does not share the edge of the terminal pane.
+			sidebar_in_title := side_width > 0 && (target.OS != .Darwin || app.settings.system_title)
+			if sidebar_in_title && !surface.flush && tabs[selected].layout != nil {
 				radius := min(math.round(em * surface.radius_em), math.floor(PANE_PAD * ui.scale()))
 				corner  = {ground = surface.ground, edge = ui.theme_color("border"), .radius}
 				ui.spacer(ui.px(radius))
@@ -370,12 +378,12 @@ build_title :: proc(app: ^App, em, side_width: f32) -> (corner: Terminal_Sidebar
 			ui.space(ui.CONTROL_GAP)
 			tool(app, .Settings, em)
 		}
-		if app.settings.system_title {
+		if target.OS == .Darwin || app.settings.system_title {
 			ui.space(ui.SPACE_2)
 		} else {
 			ui.space(ui.TOOL_GAP)
-			ui.window_buttons()
 		}
+		ui.window_buttons()
 	}
 	return
 }
@@ -419,11 +427,11 @@ program_icon :: proc(program: string) -> string {
 // The body: the sidebar of hosts, then the tab's panes
 
 @(private = "file")
-build_main :: proc(app: ^App, em, side_width: f32, full, reset_list: bool) -> (divider: ^ui.Box) {
+build_main :: proc(app: ^App, em, side_width: f32, header_in_body, reset_list: bool) -> (divider: ^ui.Box) {
 	if side_width == 0 { build_body(app, em); return }
 	ui.next({width = ui.fill(), height = ui.fill(), axis = .X})
 	if ui.row() {
-		divider = sidebar_build(app, em, side_width, full, reset_list)
+		divider = sidebar_build(app, em, side_width, header_in_body, reset_list)
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		if ui.column() { build_body(app, em) }
 	}
@@ -472,6 +480,9 @@ build_empty_state :: proc(app: ^App, em: f32) {
 	icon    := lucide.SERVER
 	heading := i18n.tr("No computer connected")
 	detail  := i18n.tr("No local Rex server is running. Add a remote computer to open its sessions.")
+	#if target.OS == .Darwin {
+		detail = i18n.tr("Connect to a running Rex server to open its sessions.")
+	}
 	show_new_session := false
 	show_add_host    := true
 
@@ -819,7 +830,7 @@ build_status :: proc(_: ^App, em: f32, msg: string) {
 
 MENU_WIDTH_EM :: 15
 SESSION_MENU :: "###session_menu"
-TAB_MENU :: "###tab_menu"
+TAB\   _MENU :: "###tab_menu"
 
 menus_build :: proc(app: ^App, em: f32) {
 	host_menu_build(app, em)
@@ -888,9 +899,9 @@ tab_menu_build :: proc(app: ^App, em: f32) {
 	}
 }
 
-item :: proc(app: ^App, a: Action) {
+item :: proc(app: ^App, a: Action, disabled: bool = false) {
 	c   := ACTIONS[a]
-	sig := ui.menu_item(i18n.tr(c.label), ui.command_shortcut(c), checked = c.toggle && action_on(app, a), disabled = !action_enabled(app, a), icon = c.icon)
+	sig := ui.menu_item(i18n.tr(c.label), ui.command_shortcut(c), checked = c.toggle && action_on(app, a), disabled = disabled || !action_enabled(app, a), icon = c.icon)
 	ui.act_command(sig.box, c.id)
 	if sig.clicked { action_run(app, a) }
 }

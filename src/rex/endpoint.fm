@@ -4,6 +4,7 @@
 // gets Ardoise's own framing over its transport; a server on the network gets trame:http's WebSocket, whose TCP, TLS
 // and proxy are the system's (src/md/features/hosts.md).
 
+#import "base:target"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
@@ -120,7 +121,7 @@ parse_tcp_url :: proc(url: string) -> (host: string, port: u16, path: string, ok
 }
 
 // Whether "name:port" ends with a port (an IPv6 literal is in brackets: [::1]:7297).
-@(private = "file")
+@(private)
 has_port :: proc(e: string) -> bool {
 	i := strings.last_index_byte(e, ':')
 	if i < 0 || i == len(e) - 1 || strings.index_byte(e, '/') >= 0 do return false
@@ -136,6 +137,10 @@ has_port :: proc(e: string) -> bool {
 // goes through trame:http's WebSocket.
 ws_connect_endpoint :: proc(endpoint, path, subprotocol: string, autostart: bool = false) -> (ws: ^WS, why: string) {
 	url := endpoint_url(endpoint, path)
+	#if target.OS == .Darwin {
+		if strings.has_prefix(strings.trim_space(endpoint), "ssh://") do return nil, "Direct SSH is unavailable on macOS; use an existing Rex endpoint"
+		if strings.has_prefix(url, "wss://") do return nil, "Secure WebSockets are unavailable on macOS; specify a Rex Unix socket or a plain ws:// endpoint"
+	}
 	if url == "" {
 		tr, dwhy := dial_endpoint(endpoint, autostart)
 		if tr == nil do return nil, dwhy

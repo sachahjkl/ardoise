@@ -1,0 +1,109 @@
+#+build darwin
+#module ardoise
+
+i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
+#import "trame:platform"
+#import "trame:ui"
+
+@(private)
+Darwin_Menu_Entry :: struct {
+	group:  platform.Menu_Group,
+	action: Action,
+}
+
+// AppKit already supplies About, Hide, Quit, Close Window, editing and Minimize.
+@(private)
+DARWIN_MENU := Darwin_Menu_Entry.[
+	{.Application, .Settings},
+	{.File, .New_Session},
+	{.File, .New_Tab},
+	{.File, .Add_Host},
+	{.Edit, .Find},
+	{.Edit, .Global_Search},
+	{.View, .Sidebar},
+	{.View, .Commands},
+	{.Go, .Sessions},
+	{.Go, .Review},
+	{.Window, .Split_Right},
+	{.Window, .Split_Down},
+	{.Window, .Zoom_Pane},
+	{.Help, .Shortcuts},
+]
+
+@(private)
+darwin_menu_enabled :: proc(app: ^App, action: Action) -> bool {
+	if ui.file_dialog_shown(&app.main.state) || !action_enabled(app, action) do return false
+	#partial switch action {
+	case .New_Session, .New_Tab, .Split_Right, .Split_Down:
+		return app.conn != nil && app.conn.state.load(.Acquire) == .Ready
+	case .Add_Host: return !app.host_save_due && app.host_save_darwin == nil
+	}
+	return true
+}
+
+@(private)
+darwin_menu_model :: proc(app: ^App, items: ^[len(DARWIN_MENU)]platform.Menu_Command) -> []platform.Menu_Command {
+	for entry, index in DARWIN_MENU {
+		command := ACTIONS[entry.action]
+		item := platform.Menu_Command {
+			menu = entry.group, command = command.id, title = i18n.tr(command.label),
+			checked  = command.toggle && action_on(app, entry.action),
+			disabled = !darwin_menu_enabled(app, entry.action),
+		}
+		item.key, item.mods = ui.command_menu_key(command, &app.keymap)
+		items^[index]       = item
+	}
+
+	return items^[:]
+}
+
+darwin_menu_publish :: proc(app: ^App, window: ^platform.Window) {
+	if window.offscreen || app.quit do return
+	ui.use(&app.main.state)
+	items: [len(DARWIN_MENU)]platform.Menu_Command
+	accepted := platform.set_menu_commands(window, darwin_menu_model(app, &items))
+	if app.native_menu != accepted {
+		app.native_menu = accepted
+		host_settle(app)
+	}
+}
+
+@(private)
+darwin_menu_choose :: proc(app: ^App, command: string) -> bool {
+	for entry in DARWIN_MENU {
+		if ACTIONS[entry.action].id != command do continue
+		if !darwin_menu_enabled(app, entry.action) do return false
+		action_run(app, entry.action)
+		return true
+	}
+
+	return false
+}
+
+darwin_menu_input :: proc(app: ^App) {
+	for {
+		command := platform.take_menu_command(app.main.win, context.temp_allocator)
+		if command == "" do return
+		if darwin_menu_choose(app, command) { host_settle(app) }
+	}
+}
+
+darwin_menu_button :: proc(app: ^App, em: f32) {
+	MENU :: "###application_menu"
+	ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM)})
+	button := ui.button("###appmenu", icon = lucide.MENU, o = {icon_font = ui.lucide_icons(), tip = APP_TITLE})
+	if button.clicked { ui.menu_open(MENU, button.box.rect, button.box.key) }
+	if ui.menu(MENU, em * MENU_WIDTH_EM) {
+		group := DARWIN_MENU[0].group
+
+		for entry in DARWIN_MENU {
+			if group != entry.group {
+				ui.menu_separator()
+				group = entry.group
+			}
+			item(app, entry.action, disabled = !darwin_menu_enabled(app, entry.action))
+		}
+	}
+	ui.space(ui.CONTROL_GAP)
+}

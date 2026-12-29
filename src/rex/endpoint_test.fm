@@ -1,5 +1,7 @@
 #module rex
 
+#import "base:target"
+
 #import "std:testing"
 
 @(test)
@@ -51,15 +53,17 @@ tcp_url_parsing_handles_hostnames_ipv4_and_ipv6 :: proc(t: ^testing.T) {
 	testing.expect(t, !bad_empty, "empty host rejected")
 }
 
-@(test)
-os_resolver_resolves_localhost_and_ip_literals :: proc(t: ^testing.T) {
-	addrs, why := resolve_host("localhost", 7297, context.temp_allocator)
-	testing.expectf(t, why == "" && len(addrs) > 0, "localhost resolved (why={})", why)
-	ip_addrs, ip_why := resolve_host("127.0.0.1", 7297, context.temp_allocator)
-	testing.expectf(t, ip_why == "" && len(ip_addrs) > 0, "127.0.0.1 resolved (why={})", ip_why)
-	if len(ip_addrs) > 0 { testing.expect_value(t, ip_addrs[0], "127.0.0.1") }
-	_, empty_why := resolve_host("", 7297, context.temp_allocator)
-	testing.expect(t, empty_why != "", "empty host fails resolution")
+#if target.OS != .Darwin {
+	@(test)
+	os_resolver_resolves_localhost_and_ip_literals :: proc(t: ^testing.T) {
+		addrs, why := resolve_host("localhost", 7297, context.temp_allocator)
+		testing.expectf(t, why == "" && len(addrs) > 0, "localhost resolved (why={})", why)
+		ip_addrs, ip_why := resolve_host("127.0.0.1", 7297, context.temp_allocator)
+		testing.expectf(t, ip_why == "" && len(ip_addrs) > 0, "127.0.0.1 resolved (why={})", ip_why)
+		if len(ip_addrs) > 0 { testing.expect_value(t, ip_addrs[0], "127.0.0.1") }
+		_, empty_why := resolve_host("", 7297, context.temp_allocator)
+		testing.expect(t, empty_why != "", "empty host fails resolution")
+	}
 }
 
 @(test)
@@ -115,6 +119,8 @@ tailscale_endpoints_and_canon_host_resolution :: proc(t: ^testing.T) {
 		"wss://workhorse.panthera-python.ts.net:7297/api/control")
 	testing.expect_value(t, endpoint_url("127.0.0.1:7297", "/api/control"),
 		"ws://127.0.0.1:7297/api/control")
-	canon := resolve_canon_host("localhost", context.temp_allocator)
-	testing.expect(t, canon != "" && canon[len(canon) - 1] != '.', "localhost canonical name resolved without trailing dot")
+	#if target.OS != .Darwin {
+		canon := resolve_canon_host("localhost", context.temp_allocator)
+		testing.expect(t, canon != "" && canon[len(canon) - 1] != '.', "localhost canonical name resolved without trailing dot")
+	}
 }

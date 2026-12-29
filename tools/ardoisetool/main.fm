@@ -30,7 +30,7 @@ project :: proc() -> toolbox.Project {
 	return {
 		name = "ardoise", repository = REPOSITORY, changelog = "CHANGELOG.md",
 		version_file = "src/main.fm", version_line = "APP_VERSION :: ", program = PROGRAM,
-		systems = {.Windows, .Linux},
+		systems = {.Windows, .Linux, .Darwin},
 		title = "Ardoise", description = DESCRIPTION,
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
 		// (only the icons ardoise names are compiled in; the DevTools endpoint in a release too, for the live test;

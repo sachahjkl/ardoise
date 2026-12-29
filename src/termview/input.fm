@@ -5,6 +5,7 @@
 // pointer to the one that holds a press, else to the one under it. What needs the program (the clipboard, a menu,
 // keeping a zoom) comes back as an Outcome.
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
@@ -137,6 +138,14 @@ modifier_key :: proc(k: platform.Key) -> bool { return k == .Shift || k == .Ctrl
 key_event :: proc(v: ^View, e: platform.Event) -> Outcome {
 	v.last_key, v.last_mods = e.key, e.mods
 	v.hover_ctrl = .Ctrl in e.mods || e.key == .Ctrl
+	#if target.OS == .Darwin {
+		if .Ctrl in e.mods && !e.super {
+			if typed(v) && !modifier_key(e.key) {
+				if s := encode_key(v, { key = e.key, mods = e.mods, repeat = e.repeat }, any_key = true); s != "" { send_typed(v, s) }
+			}
+			return .Taken
+		}
+	}
 	// (the zoom keys are never the shell's: the interface routes them to the grid's zone, which has the keyboard)
 	if ui.zoom_key_action(e.key, e.mods) != .None do return .Ignored
 	switch {

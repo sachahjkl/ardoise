@@ -30,7 +30,7 @@ Screen :: struct {
 	owner:   Owner_Effects,
 	// the interface's alone
 	state:       vt.Render_State,
-	rows_it:     vt.Render_State_Row_Iterator,
+	rows\ _it:   vt.Render_State_Row_Iterator,
 	images_it:   vt.Render_State_Image_Iterator,
 	cells:       vt.Render_State_Row_Cells,
 	colors:      vt.Render_State_Colors,
@@ -266,12 +266,12 @@ screen_lines_raw :: proc(s: ^Screen, allocator: Allocator = context.allocator) -
 @(private)
 screen_lines_locked :: proc(s: ^Screen, allocator: Allocator) -> (raw: string, lines: []string) {
 	unwrap_off := false
-	trim_off   := false
+	trim\ _off := false
 	_   = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap_off)
 	_   = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_TRIM, &trim_off)
 	raw = format_text(s, allocator)
 	unwrap_on := true
-	trim_on   := true
+	trim\ _on := true
 	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_UNWRAP, &unwrap_on)
 	_ = vt.formatter_set(s.formatter, vt.FORMATTER_OPT_TRIM, &trim_on)
 	if len(raw) == 0 do return raw, nil

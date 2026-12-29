@@ -1,0 +1,466 @@
+#+build darwin
+#module rex
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+net :: #import "std:net/address"
+http_wire :: #import "std:net/http"
+#import "std:net/socket"
+#import "std:net/websocket"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:sys/darwin"
+time :: #import "std:temporal"
+#import "std:testing"
+thread :: #import "std:threads"
+
+@(test)
+darwin_unix_address_uses_xnu_length_and_terminator :: proc(t: ^testing.T) {
+	path := "/tmp/ardoise-test.sock"
+	address, valid := unix_address(path)
+	testing.expect(t, valid)
+	testing.expect_value(t, address.sun_family, u8(darwin.AF_UNIX))
+	testing.expect_value(t, address.sun_len, u8(offset_of(darwin.Sockaddr_Un, sun_path) + len(path) + size_of(u8)))
+	testing.expect_value(t, string(address.sun_path[:len(path)]), path)
+	testing.expect_value(t, address.sun_path[len(path)], u8(0))
+	_, relative  := unix_address("ardoise-test.sock")
+	_, truncated := unix_address("/tmp/part\x00extra")
+	testing.expect(t, !relative && !truncated, "Only complete absolute socket paths are accepted")
+}
+
+@(test)
+darwin_unix_address_reserves_space_for_terminator :: proc(t: ^testing.T) {
+	path: [darwin.SOCKADDR_UN_PATH_BYTES]u8
+	path[0] = '/'
+
+	for index in 1..<len(path) { path[index] = 'a' }
+
+	longest_path_bytes := len(path) - size_of(u8)
+	address, valid     := unix_address(string(path[:longest_path_bytes]))
+	testing.expect(t, valid, "the longest absolute path with room for a terminator must fit")
+	testing.expect_value(t, address.sun_len, u8(size_of(darwin.Sockaddr_Un)))
+	testing.expect_value(t, address.sun_path[longest_path_bytes], u8(0))
+	_, too_long := unix_address(string(path[:]))
+	testing.expect(t, !too_long, "a path that leaves no room for a terminator must fail")
+}
+
+@(test)
+darwin_unavailable_endpoints_do_not_dial :: proc(t: ^testing.T) {
+	// The reserved .invalid suffix keeps these fixtures independent of any actual Rex installation.
+	for endpoint in ([]string { "ssh://rex.invalid", "wss://rex.invalid", "https://rex.invalid", "rex.invalid" }) {
+		connection, reason := ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL)
+		testing.expect(t, connection == nil && reason != "")
+	}
+}
+
+// The runner can be busy, but teardown must beat both the send timeout and the peer's fallback close.
+@(private = "file") TEST_CLOSE_LIMIT :: 3 * time.Second
+// Allow scheduler delay on top of the production upgrade and welcome budget.
+@(private = "file") TEST_STARTUP_LIMIT :: REX_HANDSHAKE_TIMEOUT + TEST_CLOSE_LIMIT
+// Keep the peer open past the assertion, while still letting a failed test reap every thread.
+@(private = "file") TEST_PEER_LIMIT :: TEST_STARTUP_LIMIT + TEST_CLOSE_LIMIT
+// One small buffer fits the fixture's HTTP headers and frames. No test sends bulk data.
+@(private = "file") TEST_WIRE_BYTES :: 4096
+// The client sends six headers in its upgrade. Leave room for harmless additions.
+@(private = "file") TEST_HEADERS :: 16
+// Only one client connects to each listener.
+@(private = "file") TEST_BACKLOG :: i32(1)
+// Port zero lets the kernel allocate a free loopback port.
+@(private = "file") TEST_EPHEMERAL_PORT :: u16(0)
+// Use numeric hosts so the tests only dial loopback.
+@(private = "file") TEST_IPV4_LOOPBACK_URL :: "ws://127.0.0.1"
+@(private = "file") TEST_IPV6_LOOPBACK_URL :: "ws://[::1]"
+// XNU selects the protocol for AF_UNIX and SOCK_STREAM.
+@(private = "file") TEST_UNIX_PROTOCOL :: i32(0)
+// Rex data HELLO carries a 16-byte ticket; WELCOME carries a token, timing and nonce.
+@(private = "file") TEST_DATA_TICKET :: "AAAAAAAAAAAAAAAAAAAAAA"
+@(private = "file") TEST_TICKET_BYTES :: 16
+@(private = "file") TEST_DATA_HELLO :: u8(0x01)
+@(private = "file") TEST_DATA_WELCOME :: u8(0x81)
+@(private = "file") TEST_DATA_WELCOME_BYTES :: 32
+// Match the zero nonce in WELCOME. Use a marker instead of a Ghostty snapshot: the Rex client only splits the stream.
+@(private = "file") TEST_SNAPSHOT :: "GHOSTSNP"
+@(private = "file") TEST_OUTPUT :: "loopback terminal output"
+@(private = "file") TEST_INITIAL_RESIZE :: "\x1b_rex1;0;{\"type\":\"resize\",\"cols\":80,\"rows\":24}\x1b\\"
+@(private = "file") TEST_PING :: "reader active"
+
+@(private = "file")
+Peer_Mode :: enum { Control, Data, Incomplete_Upgrade, Incomplete_Welcome }
+
+@(private = "file")
+Peer_State :: enum u32 { Pending, Pong, Exited }
+
+@(private = "file")
+Darwin_Peer :: struct {
+	listener: i32,
+	mode:     Peer_Mode,
+	state:    sync.Futex,
+	problem:  string,
+}
+
+@(private = "file")
+Peer_Wire :: struct {
+	descriptor: i32,
+	deadline:   time.Monotonic_Instant,
+	input:      [TEST_WIRE_BYTES]u8,
+	count:      int,
+}
+
+@(private = "file")
+peer_read :: proc(wire: ^Peer_Wire, buffer: []u8) -> int {
+	for darwin_wait_socket(wire.descriptor, darwin.POLLIN, wire.deadline) {
+		count := darwin.recvfrom(wire.descriptor, raw_data(buffer), uint(len(buffer)), darwin.MSG_DONTWAIT, nil, nil)
+		if count >= 0 do return count
+		if code := darwin.__error()^; code != darwin.EAGAIN && code != darwin.EINTR do break
+	}
+
+	return -1
+}
+
+@(private = "file")
+peer_fill :: proc(wire: ^Peer_Wire) -> bool {
+	if wire.count == len(wire.input) do return false
+	count := peer_read(wire, wire.input[wire.count:])
+	if count <= 0 do return false
+	wire.count += count
+	return true
+}
+
+@(private = "file")
+peer_write :: proc(wire: ^Peer_Wire, data: []u8) -> bool {
+	remaining := data
+
+	for len(remaining) > 0 && darwin_wait_socket(wire.descriptor, darwin.POLLOUT, wire.deadline) {
+		count := darwin.sendto(wire.descriptor, raw_data(remaining), uint(len(remaining)), darwin.MSG_DONTWAIT, nil, 0)
+		if count > 0 { remaining = remaining[count:]; continue }
+		if count == 0 do return false
+		if code := darwin.__error()^; code != darwin.EAGAIN && code != darwin.EINTR do return false
+	}
+
+	return len(remaining) == 0
+}
+
+@(private = "file")
+peer_receive :: proc(wire: ^Peer_Wire, payload: []u8, opcode: websocket.Opcode) -> ([]u8, bool) {
+	for {
+		frame, consumed, err := websocket.websocket_decode_frame(wire.input[:wire.count], payload)
+		if err == .Incomplete {
+			if peer_fill(wire) do continue
+			return nil, false
+		}
+		if err != .None || !frame.fin || !frame.masked || frame.opcode != opcode do return nil, false
+		wire.count -= consumed
+		copy(wire.input[:wire.count], wire.input[consumed:consumed + wire.count])
+		return frame.payload, true
+	}
+}
+
+@(private = "file")
+peer_send :: proc(wire: ^Peer_Wire, opcode: websocket.Opcode, payload: []u8) -> bool {
+	buffer: [TEST_WIRE_BYTES]u8
+	frame, err := websocket.websocket_encode_frame(buffer, {.opcode, fin = true, .payload})
+	return err == .None && peer_write(wire, frame)
+}
+
+@(private = "file")
+peer_upgrade :: proc(wire: ^Peer_Wire, mode: Peer_Mode, path, protocol: string) -> bool {
+	headers: [TEST_HEADERS]http_wire.Header
+
+	for peer_fill(wire) {
+		request, err := http_wire.parse_request(wire.input[:wire.count], headers)
+		if err == .Incomplete do continue
+		if err != .None || request.method != .Get || request.target != path || request.consumed != wire.count do return false
+		wire.count = 0
+		key, subprotocol: string
+
+		for header in request.headers {
+			if strings.ascii_equal_fold(header.name, "Sec-WebSocket-Key") { key = header.value }
+			if strings.ascii_equal_fold(header.name, "Sec-WebSocket-Protocol") { subprotocol = header.value }
+		}
+
+		if subprotocol != protocol do return false
+		accept_buffer: [websocket.WEBSOCKET_ACCEPT_KEY_LEN]u8
+		accept, accept_error := websocket.websocket_accept_key(accept_buffer, key)
+		if accept_error != .None do return false
+		upgrade := fmt.temp("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\nSec-WebSocket-Protocol: {}\r\n", accept, protocol)
+		// Withhold the blank line so the client must wait for the rest of the response.
+		if mode != .Incomplete_Upgrade { upgrade = fmt.temp("{}\r\n", upgrade) }
+		return peer_write(wire, transmute([]u8) upgrade)
+	}
+
+	return false
+}
+
+@(private = "file")
+peer_control :: proc(wire: ^Peer_Wire, mode: Peer_Mode) -> string {
+	payload: [TEST_WIRE_BYTES]u8
+	hello, ok := peer_receive(wire, payload, .Text)
+	if !ok do return "missing masked control hello"
+	message, err := json.parse(string(hello), allocator = context.temp_allocator)
+	if err.kind != .None || jstr(message, "type") != "hello" || jint(message, "api_revision", 0) != API_REVISION do return "invalid control hello"
+	welcome := fmt.temp(`{{"type":"welcome","protocol":{},"api_revision":{}}}`, json_quote(CONTROL_SUBPROTOCOL), API_REVISION)
+	if mode == .Incomplete_Welcome {
+		frame, frame_error := websocket.websocket_encode_frame(payload, {opcode = .Text, fin = true, payload = transmute([]u8) welcome})
+		// Leave exactly one byte missing so a partial welcome cannot count as success.
+		if frame_error != .None || !peer_write(wire, frame[:len(frame) - 1]) do return "could not send partial welcome"
+		return ""
+	}
+	if !peer_send(wire, .Text, transmute([]u8) welcome) do return "could not send control welcome"
+	request, received := peer_receive(wire, payload, .Text)
+	if !received do return "missing masked request"
+	call, call_error := json.parse(string(request), allocator = context.temp_allocator)
+	id := jstr(call, "id")
+	if call_error.kind != .None || id == "" || jstr(call, "type") != "request" || jstr(call, "method") != "test.echo" do return "invalid control request"
+	reply := fmt.temp(`{{"type":"response","id":{},"payload":{{"echo":true}}}}`, json_quote(id))
+	if !peer_send(wire, .Text, transmute([]u8) reply) do return "could not send control reply"
+	return ""
+}
+
+@(private = "file")
+peer_data :: proc(wire: ^Peer_Wire) -> string {
+	payload: [TEST_WIRE_BYTES]u8
+	hello, ok := peer_receive(wire, payload, .Binary)
+	if !ok || len(hello) != 1 + TEST_TICKET_BYTES || hello[0] != TEST_DATA_HELLO do return "invalid masked data hello"
+
+	for octet in hello[1:] { if octet != 0 do return "unexpected data ticket" }
+
+	welcome: [TEST_DATA_WELCOME_BYTES]u8
+	welcome[0] = TEST_DATA_WELCOME
+	if !peer_send(wire, .Binary, welcome) do return "could not send data welcome"
+	snapshot := TEST_SNAPSHOT + TEST_INITIAL_RESIZE + TEST_OUTPUT
+	if !peer_send(wire, .Binary, transmute([]u8) string(snapshot)) do return "could not send terminal output"
+	return ""
+}
+
+@(private = "file")
+serve_peer :: proc(peer: ^Darwin_Peer, wire: ^Peer_Wire) -> string {
+	if peer.mode == .Data {
+		if !peer_upgrade(wire, peer.mode, DATA_PATH, DATA_SUBPROTOCOL) do return "invalid data upgrade"
+		if problem := peer_data(wire); problem != "" do return problem
+	} else {
+		if !peer_upgrade(wire, peer.mode, CONTROL_PATH, CONTROL_SUBPROTOCOL) do return "invalid control upgrade"
+		if peer.mode != .Incomplete_Upgrade {
+			if problem := peer_control(wire, peer.mode); problem != "" do return problem
+		}
+	}
+
+	if peer.mode == .Control || peer.mode == .Data {
+		outgoing: [TEST_WIRE_BYTES]u8
+		incoming: [TEST_WIRE_BYTES]u8
+		ping, ping_error := websocket.websocket_encode_frame(outgoing, {opcode = .Ping, fin = true, payload = transmute([]u8) string(TEST_PING)})
+		if ping_error != .None do return "could not encode ping"
+		// Pipeline the next frame with Ping. Pong proves the reader reached this point on the wire.
+		next, frame_error := websocket.websocket_encode_frame(outgoing[len(ping):], {opcode = .Binary, fin = true, payload = {0}})
+		if frame_error != .None || !peer_write(wire, outgoing[:len(ping) + len(next) - 1]) do return "could not send ping and partial frame"
+		pong, ok := peer_receive(wire, incoming, .Pong)
+		if !ok || string(pong) != TEST_PING do return "missing masked pong"
+		peer.state.store(u32(Peer_State.Pong), .Release)
+		sync.futex_broadcast(&peer.state)
+	}
+	extra: [1]u8
+	if wire.count != 0 || peer_read(wire, extra) != 0 do return "client did not shut down the socket"
+	return ""
+}
+
+@(private = "file")
+run_darwin_peer :: proc(peer: ^Darwin_Peer) {
+	defer {
+		_ = peer.state.compare_exchange(u32(Peer_State.Pending), u32(Peer_State.Exited), .Acq_Rel, .Acquire)
+		sync.futex_broadcast(&peer.state)
+	}
+	flags := darwin.fcntl(peer.listener, darwin.F_GETFL)
+	if flags < 0 || darwin.fcntl(peer.listener, darwin.F_SETFL, flags | darwin.O_NONBLOCK) < 0 {
+		peer.problem = "could not set nonblocking accept"
+		return
+	}
+	deadline := time.monotonic_advance(time.monotonic_now(), TEST_PEER_LIMIT)
+	if !darwin_wait_socket(peer.listener, darwin.POLLIN, deadline) {
+		peer.problem = "client did not connect"
+		return
+	}
+	descriptor := darwin.accept(peer.listener, nil, nil)
+	if descriptor < 0 {
+		peer.problem = "could not accept the client"
+		return
+	}
+	defer _ = darwin.close(descriptor)
+	enabled := i32(1)
+	if darwin.setsockopt(descriptor, darwin.SOL_SOCKET, darwin.SO_NOSIGPIPE, &enabled, size_of(enabled)) < 0 {
+		peer.problem = "could not suppress SIGPIPE"
+		return
+	}
+	wire        := Peer_Wire {.descriptor, .deadline}
+	peer.problem = serve_peer(peer, &wire)
+}
+
+@(private = "file")
+wait_for_pong :: proc(peer: ^Darwin_Peer) -> bool {
+	deadline := time.monotonic_advance(time.monotonic_now(), TEST_CLOSE_LIMIT)
+
+	for peer.state.load(.Acquire) == u32(Peer_State.Pending) {
+		left := time.monotonic_diff(time.monotonic_now(), deadline)
+		if left <= 0 do return false
+		_ = sync.futex_wait_with_timeout(&peer.state, u32(Peer_State.Pending), left)
+	}
+
+	return peer.state.load(.Acquire) == u32(Peer_State.Pong)
+}
+
+@(test)
+darwin_unix_control_frames_and_close_while_reading :: proc(t: ^testing.T) {
+	directory, err := os.make_directory_temp("", "rex-*", context.temp_allocator)
+	if !testing.expect_value(t, err, os.Error.None) do return
+	defer _ = os.remove(directory)
+	path := fmt.temp("{}/s", directory)
+	address, valid := unix_address(path)
+	if !testing.expect(t, valid, "TMPDIR must leave room for a private path in sockaddr_un") do return
+	listener := darwin.socket(darwin.AF_UNIX, darwin.SOCK_STREAM, TEST_UNIX_PROTOCOL)
+	if !testing.expect(t, listener >= 0, "could not open a Unix socket") do return
+	defer _ = darwin.close(listener)
+	if !testing.expect(t, darwin.bind(listener, &address, darwin.Socklen(address.sun_len)) == 0, "could not bind the private Unix socket") do return
+	defer _ = os.remove(path)
+	if !testing.expect(t, darwin.listen(listener, TEST_BACKLOG) == 0, "could not listen on the private Unix socket") do return
+
+	peer    := Darwin_Peer {.listener, mode = .Control}
+	witness := thread.create_and_start_with_poly_data(&peer, run_darwin_peer)
+	if !testing.expect(t, witness != nil, "could not start the peer") do return
+	defer {
+		thread.join(witness)
+		thread.destroy(witness)
+		testing.expect_value(t, peer.problem, "")
+	}
+	lost         := false
+	hooks        := Control_Hooks { user = &lost, lost = proc(user: rawptr) { (^bool)(user)^ = true } }
+	control, why := control_connect(fmt.temp("unix://{}", path), "test", "1", hooks, autostart = false)
+	if !testing.expect(t, control != nil, why) do return
+	got_reply := false
+	sent := control_call(control, "test.echo", done = proc(user: rawptr, reply, code, _: string) {
+			(^bool)(user)^ = code == "" && reply == `{"echo":true}`
+		}, user = &got_reply)
+	testing.expect(t, sent, "could not send the control request")
+	testing.expect(t, wait_for_pong(&peer), "reader did not answer the peer's ping")
+	started := time.monotonic_now()
+	control_destroy(control)
+	testing.expect(t, time.monotonic_since(started) < TEST_CLOSE_LIMIT, "control reader did not stop promptly")
+	testing.expect(t, got_reply, "missing the expected control reply")
+	testing.expect(t, !lost, "the reader reported a remote disconnect before local close")
+}
+
+@(private = "file")
+Data_Probe :: struct { snapshot, output, clean_close: bool }
+
+@(private = "file")
+expect_tcp_stream_and_close :: proc(t: ^testing.T, loopback: net.Socket_Address, url: string) {
+	listener, err := socket.tcp_listen(loopback, TEST_BACKLOG)
+	if !testing.expect_value(t, err, socket.Socket_Error.None) do return
+	defer socket.listener_close(&listener)
+	address, local_error := socket.tcp_local_address(listener)
+	if !testing.expect_value(t, local_error, socket.Socket_Error.None) do return
+	peer    := Darwin_Peer {listener = i32(listener.handle.raw), mode = .Data}
+	witness := thread.create_and_start_with_poly_data(&peer, run_darwin_peer)
+	if !testing.expect(t, witness != nil, "could not start the peer") do return
+	defer {
+		thread.join(witness)
+		thread.destroy(witness)
+		testing.expect_value(t, peer.problem, "")
+	}
+
+	probe: Data_Probe
+	hooks := Stream_Hooks {
+		user     = &probe,
+		snapshot = proc(user: rawptr, data: []u8, _, _, _, _: int) { (^Data_Probe)(user).snapshot = string(data) == TEST_SNAPSHOT },
+		output   = proc(user: rawptr, data: []u8) { (^Data_Probe)(user).output = string(data) == TEST_OUTPUT },
+		closed   = proc(user: rawptr, clean: bool) { (^Data_Probe)(user).clean_close = clean },
+	}
+	stream, why := stream_open(fmt.temp("{}:{}", url, address.port), TEST_DATA_TICKET, hooks)
+	if !testing.expect(t, stream != nil, why) do return
+	testing.expect(t, wait_for_pong(&peer), "reader did not answer the peer's ping")
+	started := time.monotonic_now()
+	stream_close(stream)
+	testing.expect(t, time.monotonic_since(started) < TEST_CLOSE_LIMIT, "data reader did not stop promptly")
+	testing.expect(t, probe.snapshot && probe.output && probe.clean_close, "expected snapshot, output and local close callbacks")
+}
+
+@(test)
+darwin_tcp_stream_frames_and_close_while_reading :: proc(t: ^testing.T) {
+	expect_tcp_stream_and_close(t, net.socket_address(net.IP4_LOOPBACK, TEST_EPHEMERAL_PORT), TEST_IPV4_LOOPBACK_URL)
+}
+
+@(test)
+darwin_ipv6_stream_frames_and_close_while_reading :: proc(t: ^testing.T) {
+	expect_tcp_stream_and_close(t, net.socket_address(net.IP6_LOOPBACK, TEST_EPHEMERAL_PORT), TEST_IPV6_LOOPBACK_URL)
+}
+
+@(test)
+darwin_tcp_rejects_embedded_nul_before_resolution :: proc(t: ^testing.T) {
+	listener, err := socket.tcp_listen(net.socket_address(net.IP4_LOOPBACK, TEST_EPHEMERAL_PORT), TEST_BACKLOG)
+	if !testing.expect_value(t, err, socket.Socket_Error.None) do return
+	defer socket.listener_close(&listener)
+	address, local_error := socket.tcp_local_address(listener)
+	if !testing.expect_value(t, local_error, socket.Socket_Error.None) do return
+
+	// If libc sees only the prefix, the TCP connection can succeed against this listener.
+	endpoint := fmt.temp("{}\x00extra:{}", TEST_IPV4_LOOPBACK_URL, address.port)
+	connection, reason := ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL)
+	defer ws_destroy(connection)
+	testing.expect(t, connection == nil, "the host must not be truncated to loopback")
+	testing.expect_value(t, reason, "invalid Rex host")
+}
+
+@(test)
+darwin_tcp_reports_refused_connection :: proc(t: ^testing.T) {
+	// Keep the kernel's port reservation without accepting any connection.
+	descriptor := darwin.socket(darwin.AF_INET, darwin.SOCK_STREAM, darwin.IPPROTO_TCP)
+	if !testing.expect(t, descriptor >= 0, "could not open a TCP socket") do return
+	defer _ = darwin.close(descriptor)
+	address := darwin.Sockaddr_In {
+		sin_len    = size_of(darwin.Sockaddr_In),
+		sin_family = u8(darwin.AF_INET),
+		sin_port   = u16be(TEST_EPHEMERAL_PORT),
+		sin_addr   = net.IP4_LOOPBACK,
+	}
+	length := darwin.Socklen(size_of(darwin.Sockaddr_In))
+	if !testing.expect(t, darwin.bind(descriptor, &address, length) == 0, "could not bind TCP loopback") do return
+	if !testing.expect(t, darwin.getsockname(descriptor, &address, &length) == 0, "could not get the reserved port") do return
+
+	port := u16(address.sin_port)
+	connection, reason := ws_connect_endpoint(fmt.temp("{}:{}", TEST_IPV4_LOOPBACK_URL, port), CONTROL_PATH, CONTROL_SUBPROTOCOL)
+	defer ws_destroy(connection)
+	testing.expect(t, connection == nil)
+	testing.expect_value(t, reason, fmt.temp("cannot connect to Rex at 127.0.0.1:{}", port))
+}
+
+@(private = "file")
+expect_startup_timeout :: proc(t: ^testing.T, mode: Peer_Mode, reason: string) {
+	listener, err := socket.tcp_listen(net.socket_address(net.IP4_LOOPBACK, TEST_EPHEMERAL_PORT), TEST_BACKLOG)
+	if !testing.expect_value(t, err, socket.Socket_Error.None) do return
+	defer socket.listener_close(&listener)
+	address, local_error := socket.tcp_local_address(listener)
+	if !testing.expect_value(t, local_error, socket.Socket_Error.None) do return
+	peer    := Darwin_Peer {listener = i32(listener.handle.raw), .mode}
+	witness := thread.create_and_start_with_poly_data(&peer, run_darwin_peer)
+	if !testing.expect(t, witness != nil, "could not start the peer") do return
+	defer {
+		thread.join(witness)
+		thread.destroy(witness)
+		testing.expect_value(t, peer.problem, "")
+	}
+	started         := time.monotonic_now()
+	connection, why := control_connect(fmt.temp("{}:{}", TEST_IPV4_LOOPBACK_URL, address.port), "test", "1", {}, autostart = false)
+	elapsed         := time.monotonic_since(started)
+	control_destroy(connection)
+	testing.expect(t, connection == nil, "an incomplete handshake must fail")
+	testing.expect_value(t, why, reason)
+	testing.expect(t, elapsed >= REX_HANDSHAKE_TIMEOUT && elapsed < TEST_STARTUP_LIMIT, "startup did not respect the handshake deadline")
+}
+
+@(test)
+darwin_startup_timeout_on_partial_upgrade :: proc(t: ^testing.T) {
+	expect_startup_timeout(t, .Incomplete_Upgrade, "websocket upgrade closed")
+}
+
+@(test)
+darwin_startup_timeout_on_partial_rex_welcome :: proc(t: ^testing.T) {
+	expect_startup_timeout(t, .Incomplete_Welcome, "Rex server did not answer hello")
+}

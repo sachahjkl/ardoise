@@ -3,6 +3,7 @@
 // Minimal RFC 6455 WebSocket client (client-masked frames, text/binary/ping/pong/close, fragmentation reassembly)
 // over an abstract byte Transport (Unix domain socket on Linux, named pipe / TCP on Windows).
 
+#import "base:target"
 #import "std:bytes"
 #import "std:collections"
 #import "std:crypto"
@@ -145,6 +146,13 @@ ws_send_close :: proc(ws: ^WS, code: u16 = 1000) {
 	payload: [2]u8
 	put_u16_be(payload, code)
 	_ = ws_send(ws, .Close, payload)
+}
+
+@(private)
+ws_stop_reader :: proc(ws: ^WS) {
+	// Darwin shutdown wakes both directions without waiting for the frame writer or its lock.
+	#if target.OS != .Darwin { ws_send_close(ws) }
+	ws_close(ws)
 }
 
 ws_destroy :: proc(ws: ^WS) {

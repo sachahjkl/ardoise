@@ -1,0 +1,17 @@
+#+build darwin
+#module termview
+
+#import "std:testing"
+
+@(test)
+darwin_control_k_sends_the_terminal_control_character :: proc(t: ^testing.T) {
+	output: string
+	view := View {source = {
+			data  = &output,
+			write = proc(data: rawptr, text: string) { (^string)(data)^ = text },
+		}}
+	event_result := event(&view, {kind = .Key_Press, key = .K, mods = {.Ctrl}})
+	testing.expect_value(t, event_result, Outcome.Taken)
+	// ASCII maps Control+K to vertical tab.
+	testing.expect_value(t, output, "\x0b")
+}

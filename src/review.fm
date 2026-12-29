@@ -157,13 +157,13 @@ review_time :: proc(ms: i64) -> string {
 }
 
 review_label :: proc(phase: Review_Phase) -> string {
-	switch phase {
+	#partial switch phase {
 	case .Waiting: return i18n.tr("Waiting")
 	case .Working: return i18n.tr("Working")
 	case .Failed: return i18n.tr("Failed")
 	case .Done: return i18n.tr("Done")
-	case .None: return ""
 	}
+	return ""
 }
 
 review_ready :: proc(h: ^Host) -> bool {

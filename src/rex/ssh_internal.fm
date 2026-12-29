@@ -184,66 +184,68 @@ ssh_session_open_ws :: proc(sess: ^Ssh_Session, path, subprotocol: string) -> (w
 	return ws_open(&tr.base, "rex", path, subprotocol)
 }
 
-// Dials `dest` with the built-in `std:net/ssh` client and opens the initial control WebSocket to `remote_sock`.
-@(private)
-ssh_internal_open :: proc(dest, remote_sock: string) -> (sess: ^Ssh_Session, ws: ^WS, why: string) {
-	user, host, port := parse_ssh_dest(dest)
-	if host == "" do return nil, nil, "empty ssh destination"
-	rsock := remote_sock != "" ?remote_sock: DEFAULT_REMOTE_REX_SOCK
-	heap  := os.heap_allocator()
+#if target.OS != .Darwin {
+	// Dials `dest` with the built-in `std:net/ssh` client and opens the initial control WebSocket to `remote_sock`.
+	@(private)
+	ssh_internal_open :: proc(dest, remote_sock: string) -> (sess: ^Ssh_Session, ws: ^WS, why: string) {
+		user, host, port := parse_ssh_dest(dest)
+		if host == "" do return nil, nil, "empty ssh destination"
+		rsock := remote_sock != "" ?remote_sock: DEFAULT_REMOTE_REX_SOCK
+		heap  := os.heap_allocator()
 
-	opts := ssh.Client_Options {
-		.host,
-		.port,
-		.user,
-		use_ssh_config  = true,
-		host_key_policy = .Trust_On_First_Use,
-		timeout         = 8 * time.Second,
-	}
-	// Apply ~/.ssh/config before OS resolution so HostName/User/Port/IdentityFile overrides are honored,
-	// then resolve via OS getaddrinfo / GetAddrInfoW so Tailscale MagicDNS short names work on both Linux and Windows.
-	target_host := host
-	cfg_path    := ""
-	#if target.OS == .Windows {
-		if home := os.get_env("USERPROFILE", context.temp_allocator); home != "" {
-			cfg_path = fmt.temp("{}\\.ssh\\config", home)
+		opts := ssh.Client_Options {
+			.host,
+			.port,
+			.user,
+			use_ssh_config  = true,
+			host_key_policy = .Trust_On_First_Use,
+			timeout         = 8 * time.Second,
 		}
-	} else {
-		if home := os.get_env("HOME", context.temp_allocator); home != "" {
-			cfg_path = fmt.temp("{}/.ssh/config", home)
+		// Apply ~/.ssh/config before OS resolution so HostName/User/Port/IdentityFile overrides are honored,
+		// then resolve via OS getaddrinfo / GetAddrInfoW so Tailscale MagicDNS short names work on both Linux and Windows.
+		target_host := host
+		cfg_path    := ""
+		#if target.OS == .Windows {
+			if home := os.get_env("USERPROFILE", context.temp_allocator); home != "" {
+				cfg_path = fmt.temp("{}\\.ssh\\config", home)
+			}
+		} else {
+			if home := os.get_env("HOME", context.temp_allocator); home != "" {
+				cfg_path = fmt.temp("{}/.ssh/config", home)
+			}
 		}
-	}
-	if cfg_path != "" {
-		if cfg_bytes, cerr := os.read_entire_file(cfg_path, context.temp_allocator); cerr == .None && len(cfg_bytes) > 0 {
-			cfg := ssh.parse_ssh_config(string(cfg_bytes), host)
-			if cfg.hostname != "" { target_host = cfg.hostname }
-			if opts.user == "" && cfg.user != "" { opts.user = cfg.user }
-			if opts.port == 0 && cfg.port != 0 { opts.port = cfg.port }
-			if opts.identity_file == "" && cfg.identity_file != "" { opts.identity_file = cfg.identity_file }
-			if opts.agent_path == "" && cfg.identity_agent != "" { opts.agent_path = cfg.identity_agent }
-			if cfg.identities_only { opts.identities_only = true }
-			opts.use_ssh_config = false
+		if cfg_path != "" {
+			if cfg_bytes, cerr := os.read_entire_file(cfg_path, context.temp_allocator); cerr == .None && len(cfg_bytes) > 0 {
+				cfg := ssh.parse_ssh_config(string(cfg_bytes), host)
+				if cfg.hostname != "" { target_host = cfg.hostname }
+				if opts.user == "" && cfg.user != "" { opts.user = cfg.user }
+				if opts.port == 0 && cfg.port != 0 { opts.port = cfg.port }
+				if opts.identity_file == "" && cfg.identity_file != "" { opts.identity_file = cfg.identity_file }
+				if opts.agent_path == "" && cfg.identity_agent != "" { opts.agent_path = cfg.identity_agent }
+				if cfg.identities_only { opts.identities_only = true }
+				opts.use_ssh_config = false
+			}
 		}
-	}
-	if addrs, rwhy := resolve_host(target_host, opts.port != 0 ?opts.port: 22, context.temp_allocator); rwhy == "" && len(addrs) > 0 {
-		opts.host = addrs[0]
-	} else {
-		opts.host = target_host
-	}
+		if addrs, rwhy := resolve_host(target_host, opts.port != 0 ?opts.port: 22, context.temp_allocator); rwhy == "" && len(addrs) > 0 {
+			opts.host = addrs[0]
+		} else {
+			opts.host = target_host
+		}
 
-	client, err := ssh.ssh_connect(opts, heap)
-	if err != .None || client == nil {
-		return nil, nil, fmt.temp("ssh to {}: {}", dest, ssh_error_text(err))
-	}
-	sess, _     = memory.new(Ssh_Session, heap)
-	sess.client = client
-	sess.remote_sock, _ = strings.clone(rsock, heap)
-	sess.refs = 1
+		client, err := ssh.ssh_connect(opts, heap)
+		if err != .None || client == nil {
+			return nil, nil, fmt.temp("ssh to {}: {}", dest, ssh_error_text(err))
+		}
+		sess, _     = memory.new(Ssh_Session, heap)
+		sess.client = client
+		sess.remote_sock, _ = strings.clone(rsock, heap)
+		sess.refs = 1
 
-	ws, why = ssh_session_open_ws(sess, CONTROL_PATH, CONTROL_SUBPROTOCOL)
-	if ws == nil {
-		ssh_session_release(sess)
-		return nil, nil, why
+		ws, why = ssh_session_open_ws(sess, CONTROL_PATH, CONTROL_SUBPROTOCOL)
+		if ws == nil {
+			ssh_session_release(sess)
+			return nil, nil, why
+		}
+		return sess, ws, ""
 	}
-	return sess, ws, ""
 }

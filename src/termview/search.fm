@@ -141,7 +141,7 @@ find_draw :: proc(v: ^View, dc: ^draw.Context, left, top: f32) {
 	st := &v.style
 	// Opaque fills + pure black ink guarantee > 9:1 WCAG AAA contrast on both dark and light themes.
 	match_fill := draw.Color {0.90, 0.78, 0.32, 1.0}
-	cur_fill   := draw.Color {1.0, 0.55, 0.10, 1.0}
+	cur\ _fill := draw.Color {1.0, 0.55, 0.10, 1.0}
 	ink        := draw.Color {0.0, 0.0, 0.0, 1.0}
 
 	for y in 0..<v.lines.count {

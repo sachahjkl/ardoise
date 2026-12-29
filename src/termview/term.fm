@@ -41,7 +41,7 @@ Cell :: struct {
 	has_bg:    bool, // false: the grid's background (Picture.background)
 	flags:     Cell_Flags,
 	underline: Underline,
-	underline_color:     Color,
+	underline\   _color: Color,
 	has_underline_color: bool, // false: the text's colour
 	wide: bool, // its grapheme takes this cell and the next
 	link: u32, // its hyperlink (OSC 8), an id the source keeps (0: none)

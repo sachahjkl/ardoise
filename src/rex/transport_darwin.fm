@@ -1,0 +1,170 @@
+#+build darwin
+#module rex
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/darwin"
+time :: #import "std:temporal"
+
+// A local connection must complete before the handshake budget starts.
+@(private = "file") REX_UNIX_CONNECT_TIMEOUT :: 5 * time.Second
+// Give the HTTP upgrade and Rex welcome one budget. An idle reader has no deadline after welcome.
+@(private) REX_HANDSHAKE_TIMEOUT :: 5 * time.Second
+// Keep a stalled frame from holding the write lock indefinitely after welcome.
+@(private = "file") REX_SEND_TIMEOUT :: 5 * time.Second
+// XNU poll waits indefinitely for a negative timeout.
+@(private = "file") POLL_INDEFINITELY :: i32(-1)
+
+@(private = "file") Darwin_Transport :: struct {
+	using base:         Transport,
+	descriptor:         i32,
+	handshake_deadline: time.Monotonic_Instant,
+	closed: Atomic(bool),
+}
+
+@(private)
+unix_address :: proc(path: string) -> (address: darwin.Sockaddr_Un, valid: bool) {
+	if !strings.has_prefix(path, "/") do return {}, false
+	return darwin.unix_socket_address(path)
+}
+
+@(private)
+darwin_server_endpoint :: proc(endpoint: string) -> string {
+	if endpoint == "" { return os.get_env("REX_SERVER", context.temp_allocator) }
+	return endpoint
+}
+
+@(private)
+dial_endpoint :: proc(endpoint: string, _: bool) -> (transport: ^Transport, why: string) {
+	if endpoint == "" do return nil, "Specify a running Rex server with -S or Add a computer"
+	path := strings.trim_prefix(strings.trim_space(endpoint), "unix://")
+	address, valid := unix_address(path)
+	if !valid do return nil, "Expected an absolute Rex Unix socket path that fits sockaddr_un"
+	default_protocol :: i32(0) // XNU selects the protocol for AF_UNIX and SOCK_STREAM.
+	deadline := time.monotonic_advance(time.monotonic_now(), REX_UNIX_CONNECT_TIMEOUT)
+	if transport = darwin_dial(darwin.AF_UNIX, default_protocol, &address, darwin.Socklen(address.sun_len), deadline); transport != nil do return transport, ""
+	return nil, fmt.temp("cannot reach Rex server at {}", path)
+}
+
+@(private)
+dial_tcp :: proc(host: string, port: u16, timeout: time.Duration) -> (transport: ^Transport, why: string) {
+	if strings.index_byte(host, 0) >= 0 do return nil, "invalid Rex host"
+	host_name, host_error  := strings.clone_to_cstring(host, context.temp_allocator)
+	service, service_error := strings.clone_to_cstring(fmt.temp("{}", port), context.temp_allocator)
+	if host_error != .None || service_error != .None do return nil, "cannot allocate the Rex address"
+	hints := darwin.Addrinfo {ai_flags = darwin.AI_NUMERICSERV, ai_socktype = darwin.SOCK_STREAM, ai_protocol = darwin.IPPROTO_TCP}
+	result: ^darwin.Addrinfo
+	if darwin.getaddrinfo(host_name, service, &hints, &result) != 0 do return nil, fmt.temp("cannot resolve Rex host {}", host)
+	defer darwin.freeaddrinfo(result)
+	deadline := time.monotonic_advance(time.monotonic_now(), timeout)
+
+	for address := result; address != nil && time.monotonic_diff(time.monotonic_now(), deadline) > 0; address = address.ai_next {
+		if transport = darwin_dial(address.ai_family, address.ai_protocol, address.ai_addr, address.ai_addrlen, deadline); transport != nil do return transport, ""
+	}
+
+	return nil, fmt.temp("cannot connect to Rex at {}:{}", host, port)
+}
+
+@(private)
+darwin_wait_socket :: proc(descriptor: i32, events: i16, deadline: time.Monotonic_Instant) -> bool {
+	pending := darwin.Poll_Descriptor {.descriptor, .events}
+
+	for {
+		milliseconds := POLL_INDEFINITELY
+		if deadline != {} {
+			left := time.monotonic_diff(time.monotonic_now(), deadline)
+			if left <= 0 do return false
+			milliseconds = i32(clamp(i64(left / time.Millisecond), 1, i64(max(i32))))
+		}
+		result := darwin.poll(&pending, 1, milliseconds)
+		if result > 0 do return pending.returned_events & darwin.POLLNVAL == 0
+		if result < 0 && darwin.__error()^ != darwin.EINTR do return false
+	}
+}
+
+@(private = "file")
+darwin_dial :: proc(family, protocol: i32, address: rawptr, length: darwin.Socklen, deadline: time.Monotonic_Instant) -> ^Transport {
+	descriptor := darwin.socket(family, darwin.SOCK_STREAM, protocol)
+	if descriptor < 0 do return nil
+	owned := true
+	defer if owned { _ = darwin.close(descriptor) }
+	flags   := darwin.fcntl(descriptor, darwin.F_GETFL)
+	enabled := i32(true)
+	if flags < 0 ||
+	darwin.fcntl(descriptor, darwin.F_SETFD, darwin.FD_CLOEXEC) < 0 ||
+	darwin.setsockopt(descriptor, darwin.SOL_SOCKET, darwin.SO_NOSIGPIPE, &enabled, size_of(i32)) < 0 ||
+	darwin.fcntl(descriptor, darwin.F_SETFL, flags | darwin.O_NONBLOCK) < 0 do return nil
+	if protocol == darwin.IPPROTO_TCP {
+		_ = darwin.setsockopt(descriptor, protocol, darwin.TCP_NODELAY, &enabled, size_of(i32))
+	}
+	if darwin.connect(descriptor, address, length) < 0 {
+		code := darwin.__error()^
+		if code != darwin.EINPROGRESS && code != darwin.EINTR do return nil
+		if !darwin_wait_socket(descriptor, darwin.POLLOUT, deadline) do return nil
+		option_length := darwin.Socklen(size_of(i32))
+		if darwin.getsockopt(descriptor, darwin.SOL_SOCKET, darwin.SO_ERROR, &code, &option_length) < 0 || code != 0 do return nil
+	}
+	transport, failure := memory.new(Darwin_Transport, os.heap_allocator())
+	if failure != .None do return nil
+	owned = false
+	transport.descriptor         = descriptor
+	transport.handshake_deadline = time.monotonic_advance(time.monotonic_now(), REX_HANDSHAKE_TIMEOUT)
+	transport.read = proc(base: ^Transport, buffer: []u8) -> (int, bool) {
+		socket := (^Darwin_Transport)(base)
+
+		for !socket.closed.load(.Acquire) {
+			if socket.handshake_deadline != {} && time.monotonic_diff(time.monotonic_now(), socket.handshake_deadline) <= 0 do return 0, false
+			count := darwin.recvfrom(socket.descriptor, raw_data(buffer), uint(len(buffer)), 0, nil, nil)
+			if count >= 0 do return count, count > 0
+			switch darwin.__error()^ {
+			case darwin.EINTR: continue
+			case darwin.EAGAIN:
+				if darwin_wait_socket(socket.descriptor, darwin.POLLIN, socket.handshake_deadline) do continue
+			}
+			return 0, false
+		}
+
+		return 0, false
+	}
+	transport.write = proc(base: ^Transport, data: []u8) -> bool {
+		socket   := (^Darwin_Transport)(base)
+		deadline := socket.handshake_deadline
+		if deadline == {} { deadline = time.monotonic_advance(time.monotonic_now(), REX_SEND_TIMEOUT) }
+		remaining := data
+
+		for len(remaining) > 0 && !socket.closed.load(.Acquire) && time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
+			count := darwin.sendto(socket.descriptor, raw_data(remaining), uint(len(remaining)), 0, nil, 0)
+			if count > 0 { remaining = remaining[count:]; continue }
+			if count == 0 do break
+			switch darwin.__error()^ {
+			case darwin.EINTR: continue
+			case darwin.EAGAIN:
+				if darwin_wait_socket(socket.descriptor, darwin.POLLOUT, deadline) do continue
+			}
+			break
+		}
+
+		if len(remaining) == 0 do return true
+		// If the peer has a partial frame, the next write cannot repair it.
+		base.close(base)
+		return false
+	}
+	transport.close = proc(base: ^Transport) {
+		socket := (^Darwin_Transport)(base)
+		if !socket.closed.exchange(true, .Acq_Rel) { _ = darwin.shutdown(socket.descriptor, darwin.SHUT_RDWR) }
+	}
+	transport.free = proc(base: ^Transport) {
+		socket := (^Darwin_Transport)(base)
+		_       = darwin.close(socket.descriptor)
+		memory.free(socket, os.heap_allocator())
+	}
+	return &transport.base
+}
+
+// Called before the Rex reader starts. The stream can now wait for output until shutdown.
+@(private)
+darwin_welcome_received :: proc(ws: ^WS) {
+	(^Darwin_Transport)(ws.tr).handshake_deadline = {}
+}

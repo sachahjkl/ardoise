@@ -34,7 +34,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	if o.prepare != nil && !o.prepare(o.project) do return .Failed
 	exe  := fmt.temp("build/test_shots{}", toolbox.EXE_SUFFIX)
 	defs := collections.array_make(string, 8, context.temp_allocator)
-	_     = collections.append_slice(&defs, toolbox.project_defines(o.project, target.OS, linked = false))
+	_     = collections.append_slice(&defs, toolbox.project_defines(o.project, target.OS, linked = false, lucide = toolbox.lucide_subset_path()))
 	_     = collections.append(&defs, fmt.temp("ARDOISE_SHOTS={}", abs))
 	opts := toolbox.Formula_Build_Options {
 		pkg         = "src",

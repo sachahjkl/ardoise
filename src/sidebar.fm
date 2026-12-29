@@ -2,6 +2,7 @@
 
 // One pitch keeps the visible range independent of the mix of headings, sessions and terminals.
 
+#import "base:target"
 #import "std:collections"
 #import "trame:draw"
 #import "std:math"
@@ -90,7 +91,7 @@ sidebar_rows :: proc(app: ^App, list: ^ui.Box, em: f32) {
 	sidebar_drag_end(app)
 }
 
-sidebar_build :: proc(app: ^App, em, width: f32, full, reset_list: bool) -> ^ui.Box {
+sidebar_build :: proc(app: ^App, em, width: f32, header_in_body, reset_list: bool) -> ^ui.Box {
 	// Distinct bar surface for the sidebar, separated from the terminal by a draggable resize handle.
 	side: ^ui.Box
 	if ui.tags("bar") {
@@ -103,7 +104,7 @@ sidebar_build :: proc(app: ^App, em, width: f32, full, reset_list: bool) -> ^ui.
 		ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
 		if ui.column() {
 			reset := reset_list
-			if full {
+			if header_in_body {
 				ui.space(ui.SPACE_2)
 				reset = sidebar_header(app, em)
 			}
@@ -440,10 +441,12 @@ host_menu_build :: proc(app: ^App, em: f32) {
 			if h.from_saved {
 				if ui.menu_item(i18n.tr("Edit computer…"), "", icon = lucide.PENCIL).clicked { host_edit_ask(app, h) }
 			}
-			ui.menu_separator()
-			if ui.menu_item(i18n.tr("SSH: Default"), "", checked = h.ssh_mode == .Default).clicked { host_mode_ask(app, h, .Default) }
-			if ui.menu_item(i18n.tr("SSH: Built-in"), "", checked = h.ssh_mode == .Internal).clicked { host_mode_ask(app, h, .Internal) }
-			if ui.menu_item(i18n.tr("SSH: System"), "", checked = h.ssh_mode == .System).clicked { host_mode_ask(app, h, .System) }
+			#if target.OS != .Darwin {
+				ui.menu_separator()
+				if ui.menu_item(i18n.tr("SSH: Default"), "", checked = h.ssh_mode == .Default).clicked { host_mode_ask(app, h, .Default) }
+				if ui.menu_item(i18n.tr("SSH: Built-in"), "", checked = h.ssh_mode == .Internal).clicked { host_mode_ask(app, h, .Internal) }
+				if ui.menu_item(i18n.tr("SSH: System"), "", checked = h.ssh_mode == .System).clicked { host_mode_ask(app, h, .System) }
+			}
 			ui.menu_separator()
 			if ui.menu_item(i18n.tr("Remove this computer…"), "", icon = lucide.TRASH_2).clicked { host_remove_ask(app, h) }
 		}

@@ -2,9 +2,10 @@
 
 // The window's state. Everything here belongs to the interface's thread; the connection's threads hand over what they
 // receive under its lock, and a post wakes the window. Reading the preferences, the themes file and
-// the last crash at the start is the one exception to "no file on this thread": they size and style the window before
-// it is shown. Whatever else waits on the system is a task.
+// the last crash establishes the window's size and appearance before it opens. The Darwin startup worker reads
+// the saved state before AppKit creates the window.
 
+#import "base:target"
 #import "std:collections"
 json :: #import "std:encoding/json"
 fmt :: #import "std:format"
@@ -35,6 +36,8 @@ App :: struct {
 	review:       Review_State,
 	shared:       host.Shared,
 	main:         host.Host,
+	command_keys: platform.Keys,
+	native_menu:  bool,
 	headless:     bool,
 	frame:        u64,
 	quit:         bool,
@@ -130,8 +133,9 @@ App :: struct {
 	host_add_focus:     bool, // focus the Host field on the first frame after opening
 	host_asked:         ^Host, // the host whose removal is asked
 	host_remove_due:    ^Host,
-	host_save_due:      bool,
-	host_mode_due:      Maybe(struct { host: ^Host, mode: Ssh_Mode }),
+	host_save\ _due:    bool,
+	host_save_darwin:   ^Host_Save_Request,
+	host_mode\    _due: Maybe(struct { host: ^Host, mode: Ssh_Mode }),
 	host_reconnect_due: ^Host,
 	host_transport_due: bool,
 
@@ -156,7 +160,13 @@ App_Options :: struct {
 	last_crash:   string,
 	hosts_path:   string, // override path for saved remote computers (non-headless defaults to hosts_file())
 	last_session_path: string, // override path for last focused session (non-headless defaults to last_session_path())
-	zoom_path:         string, // tests use a private state folder
+	zoom\       _path: string, // tests use a private state folder
+}
+
+Host_Save_Request :: struct {
+	app: ^App,
+	address, name, previous_label, error: string,
+	write_failed: bool,
 }
 
 app_open :: proc(o: App_Options) -> ^App {
@@ -167,37 +177,30 @@ app_open :: proc(o: App_Options) -> ^App {
 	app, _       := memory.new(App, heap)
 	app.headless  = o.headless
 	app.opened    = collections.array_make(string, 0, heap)
-	hpath        := o.hosts_path != "" ?o.hosts_path: (!o.headless ?hosts_file(context.temp_allocator): "")
-	app.hosts     = hosts_make(o.conn, hpath)
-	lpath        := o.last_session_path != "" ?o.last_session_path: (!o.headless ?last_session_path(context.temp_allocator): "")
-	if lpath != "" {
-		app.last_session_path, _ = strings.clone(lpath, heap)
-		last_session_load(app)
+	Startup :: struct { app: ^App, options: App_Options }
+	startup := Startup {app, o}
+	prepare := proc(data: rawptr) {
+		startup := (^Startup)(data)
+		app_startup(startup.app, startup.options)
 	}
-	app.host   = app.hosts.local
-	app.conn   = o.conn
-	app.exe, _ = strings.clone(process.executable_path(), heap)
+	#if target.OS == .Darwin {
+		if o.headless {
+			// A headless fixture can open again on a test thread that has drawn a frame.
+			prepare(&startup)
+		} else if !tasks.run_startup(prepare, &startup) {
+			memory.free(app, heap)
+			return nil
+		}
+	} else {
+		prepare(&startup)
+	}
 	crash_bar.init(&app.crash_bar, o.last_crash)
-	rest, problems := prefs_open(&app.prefs, o.pref_args, read_file = !o.headless)
-
-	for p in collections.to_slice(&problems) {
-		log.warnf("ardoise: {}", p)
-	}
-
-	collections.destroy(&rest)
-	collections.destroy(&problems)
-	app.settings = prefs_read(&app.prefs)
-	if !o.headless {
-		prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
-		app.prefs_path = prefs_file(heap)
-		config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
-	}
-	prefs_page.themes_file_init(&app.themes_file, o.headless ?"": themes_file(), themes())
 	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
 	if !o.headless { platform.set_app_id(APP_NAME) }
 	size := o.size != {}?o.size: app.settings.size
 	if !host.host_open(&app.main, &app.shared, { title = APP_TITLE, .size, integrated_title = !o.headless && !app.settings.system_title, headless = o.headless, headless_gpu = o.headless_gpu }, view_build, app) {
 		app.hosts.local.conn = nil // (the caller stops it)
+		ui.views_destroy(&app.views)
 		app_free(app)
 		return nil
 	}
@@ -229,7 +232,6 @@ app_open :: proc(o: App_Options) -> ^App {
 		if !tasks.add(&app.pool, load_window_state, app) { app.zooms_ready = true }
 	}
 	if app.zooms_ready { sidebar_open(&app.sidebar, "") }
-	if !o.headless { ui.views_init(&app.views, { path = views_path() }) } else { ui.views_init(&app.views, {}) }
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
 	tab_windows_init(app)
@@ -243,6 +245,12 @@ app_open :: proc(o: App_Options) -> ^App {
 	h.params      = app_params
 	h.input       = app_input
 	h.after_frame = folder_activate_after_frame
+	#if target.OS == .Darwin {
+		h.after_frame = proc(h: ^host.Host) {
+			folder_activate_after_frame(h)
+			darwin_menu_publish((^App)(h.user), h.win)
+		}
+	}
 	h.before_input = proc(h: ^host.Host) {
 		app := (^App)(h.user)
 		host_dialogs_apply(app)
@@ -267,9 +275,6 @@ app_open :: proc(o: App_Options) -> ^App {
 	debug_panel_register(app)
 	host_add_register(app)
 	app.ratios = collections.map_make(u32, f32, 8, heap)
-	// Apply global SSH transport preference, load locally saved remote computers, and wire the window wake hook.
-	hosts_set_ssh_transport(app.hosts, app.settings.ssh_transport)
-	hosts_load_saved(app.hosts)
 	hosts_set_wake(app.hosts, proc(user: rawptr) {
 			app := (^App)(user)
 			// (every host's connection wakes the window this way; model_take answers each)
@@ -278,7 +283,46 @@ app_open :: proc(o: App_Options) -> ^App {
 					host.host_settle(&app.main)
 				}, app)
 		}, app)
+	#if target.OS == .Darwin { darwin_menu_publish(app, h.win) }
 	return app
+}
+
+@(private = "file")
+app_startup :: proc(app: ^App, o: App_Options) {
+	heap := os.heap_allocator()
+	ctx  := context
+	ctx.allocator = heap
+	context       = ctx
+	hpath        := o.hosts_path != "" ?o.hosts_path: (!o.headless ?hosts_file(context.temp_allocator): "")
+	app.hosts     = hosts_make(o.conn, hpath)
+	lpath        := o.last_session_path != "" ?o.last_session_path: (!o.headless ?last_session_path(context.temp_allocator): "")
+	if lpath != "" {
+		app.last_session_path, _ = strings.clone(lpath, heap)
+		last_session_load(app)
+	}
+	app.host = app.hosts.local
+	app.conn = o.conn
+	if target.OS != .Darwin || !o.headless {
+		app.exe, _ = strings.clone(process.executable_path(), heap)
+	}
+	rest, problems := prefs_open(&app.prefs, o.pref_args, read_file = !o.headless)
+
+	for p in collections.to_slice(&problems) {
+		log.warnf("ardoise: {}", p)
+	}
+
+	collections.destroy(&rest)
+	collections.destroy(&problems)
+	app.settings = prefs_read(&app.prefs)
+	if !o.headless {
+		prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
+		app.prefs_path = prefs_file(heap)
+		config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
+	}
+	prefs_page.themes_file_init(&app.themes_file, o.headless ?"": themes_file(), themes())
+	if !o.headless { ui.views_init(&app.views, { path = views_path() }) } else { ui.views_init(&app.views, {}) }
+	hosts_set_ssh_transport(app.hosts, app.settings.ssh_transport)
+	hosts_load_saved(app.hosts)
 }
 
 // Publish the saved window state before panes and tab menus accept changes.
@@ -322,10 +366,15 @@ app_close :: proc(app: ^App) {
 	for w in collections.to_slice(&app.tab_windows) { memory.free(w.paste.text, heap) }
 
 	collections.destroy(&app.tab_windows)
+	#if target.OS == .Darwin {
+		// A host save can still own the saved list after the post queue closes.
+		tasks.stop(&app.pool)
+		host_dialog_save_free_darwin(app)
+	}
 	// (the window closed: its panes are let go; the servers keep them)
 	hosts_free(app.hosts)
 	app.hosts, app.host, app.conn, app.model = nil, nil, nil, nil
-	tasks.stop(&app.pool)
+	#if target.OS != .Darwin { tasks.stop(&app.pool) }
 	prefs_page.updates_stop(&app.updates)
 	devtools.stop(app.devtools)
 	ui.chores_stop()

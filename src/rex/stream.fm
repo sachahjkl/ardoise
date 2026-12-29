@@ -11,6 +11,7 @@
 #import "std:encoding/base"
 #import "std:encoding/json"
 fmt :: #import "std:format"
+#import "base:target"
 #import "std:memory"
 #import "std:os"
 thread :: #import "std:threads"
@@ -95,15 +96,15 @@ stream_open :: proc(endpoint, ticket_b64: string, hooks: Stream_Hooks, ssh_sess:
 	copy(st.reconnect_token[:], wdata[1:17])
 	st.nonce        = get_u64_le(wdata[24:32])
 	st.nonce_prefix = fmt.to_string("\x1b_rex1;{};", st.nonce, allocator = heap)
-	st.reader       = thread.create_and_start_with_poly_data(st, stream_reader, context)
+	#if target.OS == .Darwin { darwin_welcome_received(ws) }
+	st.reader = thread.create_and_start_with_poly_data(st, stream_reader, context)
 	return st, ""
 }
 
 stream_close :: proc(st: ^Stream) {
 	if st == nil do return
 	st.stopping.store(true, .Release)
-	ws_send_close(st.ws, 1000)
-	ws_close(st.ws)
+	ws_stop_reader(st.ws)
 	if st.reader != nil {
 		thread.join(st.reader)
 		thread.destroy(st.reader)

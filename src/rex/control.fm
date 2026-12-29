@@ -73,58 +73,63 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 	ssh_sess: ^Ssh_Session
 	dial_ep := endpoint
 
-	open_ssh :: proc(dest, rsock: string, mode: Ssh_Transport) -> (ws: ^WS, tunnel: ^Ssh_Tunnel, sess: ^Ssh_Session, ep: string, why: string) {
-		if mode == .Internal {
-			sess, ws, why = ssh_internal_open(dest, rsock)
-			return ws, nil, sess, "", why
+	#if target.OS == .Darwin {
+		dial_ep  = darwin_server_endpoint(endpoint)
+		ws, wwhy = ws_connect_endpoint(dial_ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
+	} else {
+		open_ssh :: proc(dest, rsock: string, mode: Ssh_Transport) -> (ws: ^WS, tunnel: ^Ssh_Tunnel, sess: ^Ssh_Session, ep: string, why: string) {
+			if mode == .Internal {
+				sess, ws, why = ssh_internal_open(dest, rsock)
+				return ws, nil, sess, "", why
+			}
+			tunnel, why = ssh_tunnel_open(dest, rsock)
+			if tunnel == nil do return nil, nil, nil, "", why
+			ep      = tunnel.local_endpoint
+			ws, why = ws_connect_endpoint(ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
+			return ws, tunnel, nil, ep, why
 		}
-		tunnel, why = ssh_tunnel_open(dest, rsock)
-		if tunnel == nil do return nil, nil, nil, "", why
-		ep      = tunnel.local_endpoint
-		ws, why = ws_connect_endpoint(ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
-		return ws, tunnel, nil, ep, why
-	}
 
-	if dest, rsock, is_ssh := parse_ssh_endpoint(endpoint); is_ssh {
-		ws, tunnel, ssh_sess, dial_ep, wwhy = open_ssh(dest, rsock, ssh_transport)
-		if ws == nil {
-			ssh_tunnel_close(tunnel)
-			ssh_session_release(ssh_sess)
-			return nil, wwhy
-		}
-	} else if is_bare_host(endpoint) {
-		bare  := strings.trim_space(endpoint)
-		canon := resolve_canon_host(bare, context.temp_allocator)
-		if strings.has_suffix(canon, ".ts.net") {
-			// Native Rex Tailscale Serve listens on HTTPS port 7297 by default; also try port 443 for embedded tsnet nodes.
-			ts_ep   := fmt.temp("wss://{}:{}", canon, REX_TAILSCALE_SERVE_PORT)
-			ws, wwhy = ws_connect_endpoint(ts_ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
-			if ws != nil {
-				dial_ep = ts_ep
+		if dest, rsock, is_ssh := parse_ssh_endpoint(endpoint); is_ssh {
+			ws, tunnel, ssh_sess, dial_ep, wwhy = open_ssh(dest, rsock, ssh_transport)
+			if ws == nil {
+				ssh_tunnel_close(tunnel)
+				ssh_session_release(ssh_sess)
+				return nil, wwhy
+			}
+		} else if is_bare_host(endpoint) {
+			bare  := strings.trim_space(endpoint)
+			canon := resolve_canon_host(bare, context.temp_allocator)
+			if strings.has_suffix(canon, ".ts.net") {
+				// Native Rex Tailscale Serve listens on HTTPS port 7297 by default; also try port 443 for embedded tsnet nodes.
+				ts_ep   := fmt.temp("wss://{}:{}", canon, REX_TAILSCALE_SERVE_PORT)
+				ws, wwhy = ws_connect_endpoint(ts_ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
+				if ws != nil {
+					dial_ep = ts_ep
+				} else {
+					ts_443        := fmt.temp("wss://{}", canon)
+					ws443, why443 := ws_connect_endpoint(ts_443, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
+					if ws443 != nil {
+						ws, wwhy, dial_ep = ws443, "", ts_443
+					} else if why443 != "" {
+						wwhy = why443
+					}
+				}
 			} else {
-				ts_443        := fmt.temp("wss://{}", canon)
-				ws443, why443 := ws_connect_endpoint(ts_443, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
-				if ws443 != nil {
-					ws, wwhy, dial_ep = ws443, "", ts_443
-				} else if why443 != "" {
-					wwhy = why443
+				ws, wwhy = ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL, autostart)
+			}
+			if ws == nil {
+				sws, st, ss, sep, swhy := open_ssh(bare, DEFAULT_REMOTE_REX_SOCK, ssh_transport)
+				if sws != nil {
+					ws, tunnel, ssh_sess, dial_ep, wwhy = sws, st, ss, sep, ""
+				} else {
+					ssh_tunnel_close(st)
+					ssh_session_release(ss)
+					if swhy != "" { wwhy = fmt.temp("{}; {}", wwhy, swhy) }
 				}
 			}
 		} else {
 			ws, wwhy = ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL, autostart)
 		}
-		if ws == nil {
-			sws, st, ss, sep, swhy := open_ssh(bare, DEFAULT_REMOTE_REX_SOCK, ssh_transport)
-			if sws != nil {
-				ws, tunnel, ssh_sess, dial_ep, wwhy = sws, st, ss, sep, ""
-			} else {
-				ssh_tunnel_close(st)
-				ssh_session_release(ss)
-				if swhy != "" { wwhy = fmt.temp("{}; {}", wwhy, swhy) }
-			}
-		}
-	} else {
-		ws, wwhy = ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL, autostart)
 	}
 	if ws == nil {
 		ssh_tunnel_close(tunnel)
@@ -136,6 +141,8 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 		plat :: "windows"
 	} else #if target.OS == .Linux {
 		plat :: "linux"
+	} else #if target.OS == .Darwin {
+		plat :: "darwin"
 	} else {
 		plat :: "other"
 	}
@@ -188,6 +195,7 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 		c.client_id, _       = strings.clone(jstr(cl, "id"), heap)
 		c.reconnect_token, _ = strings.clone(jstr(cl, "reconnect_token"), heap)
 	}
+	#if target.OS == .Darwin { darwin_welcome_received(ws) }
 	c.reader = thread.create_and_start_with_poly_data(c, control_reader, context)
 	return c, ""
 }
@@ -195,8 +203,7 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 control_destroy :: proc(c: ^Control) {
 	if c == nil do return
 	c.closed.store(true, .Release)
-	ws_send_close(c.ws, 1000)
-	ws_close(c.ws)
+	ws_stop_reader(c.ws)
 	if c.reader != nil {
 		thread.join(c.reader)
 		thread.destroy(c.reader)

@@ -1,0 +1,114 @@
+#+build darwin
+#module ardoise
+
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+filepath :: #import "std:path"
+#import "std:strings"
+#import "std:sync"
+ascii :: #import "std:text/ascii"
+fsx :: #import "trame:fsx"
+i18n :: #import "trame:i18n"
+tasks :: #import "trame:tasks"
+#import "trame:ui"
+rex :: #import "rex"
+
+host_validate_endpoint_darwin :: proc(endpoint: string) -> string {
+	switch rex.darwin_endpoint_error(endpoint) {
+	case .None: return ""
+	case .Unix_Path: return i18n.tr("Enter an absolute Unix socket path that fits the macOS limit.")
+	case .Address: return i18n.tr("Enter a host and port, a ws:// URL, or an absolute Unix socket path.")
+	case .Ssh: return i18n.tr("Direct SSH is unavailable on macOS. Enter a plain WebSocket address or a Unix socket path.")
+	case .Secure: return i18n.tr("Secure WebSockets are unavailable on macOS. Enter a plain ws:// URL or a Unix socket path.")
+	}
+	return ""
+}
+
+host_unix_label_darwin :: proc(endpoint: string) -> string {
+	path := strings.trim_prefix(endpoint, "unix://")
+	if !strings.has_prefix(path, "/") do return ""
+	return filepath.base_name(path)
+}
+
+host_dialog_save_darwin :: proc(app: ^App, address, name: string) {
+	if app.host_save_darwin != nil do return
+	heap := os.heap_allocator()
+	save := memory.new(Host_Save_Request, heap) or {
+		host_add_set_error(app, i18n.tr("The computer could not be saved. Try again."))
+		return
+	}
+	app.host_save_darwin = save
+	save.app = app
+	address_error, name_error, label_error: memory.Allocator_Error
+	save.address, address_error = strings.clone(address, heap)
+	save.name, name_error       = strings.clone(name, heap)
+	if previous := app.host_edit_target; previous != nil {
+		save.previous_label, label_error = strings.clone(previous.label, heap)
+	}
+	if address_error != .None || name_error != .None || label_error != .None ||
+	!tasks.submit(&app.pool, host_dialog_save_work_darwin, save) {
+		host_dialog_save_free_darwin(app)
+		host_add_set_error(app, i18n.tr("The computer could not be saved. Try again."))
+	}
+}
+
+@(private = "file")
+host_dialog_save_work_darwin :: proc(data: rawptr) {
+	save := (^Host_Save_Request)(data)
+	app  := save.app
+	label, endpoints, error := host_parse_input(save.address, save.name)
+	if error == "" {
+		hosts := app.hosts
+		sync.mutex_lock(&hosts.lock)
+
+		for computer in collections.to_slice(&hosts.list)[1:] {
+			if ascii.equal_fold(computer.label, label) && !ascii.equal_fold(computer.label, save.previous_label) {
+				error = i18n.tr("A computer with this name already exists")
+				break
+			}
+		}
+
+		if error == "" {
+			hosts_set_mode_locked(hosts, save.previous_label, .Default)
+			hosts_local_store_locked(hosts, save.previous_label, label, endpoints)
+		}
+		sync.mutex_unlock(&hosts.lock)
+		if error == "" { save.write_failed = !hosts_save_darwin(hosts) }
+	}
+	save.error, _ = strings.clone(error, os.heap_allocator())
+	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
+			save := (^Host_Save_Request)(data)
+			app  := save.app
+			host_dialog_saved(app, save.error)
+			if save.write_failed { say(app, i18n.tr("The computer could not be saved for the next launch.")) }
+			host_dialog_save_free_darwin(app)
+		}, save)
+}
+
+hosts_save_darwin :: proc(hosts: ^Hosts) -> bool {
+	if hosts.saved_path == "" do return true
+	// Take the snapshot after claiming the writer so an older job cannot overwrite newer settings.
+	sync.mutex_lock(&hosts.save_lock)
+	defer sync.mutex_unlock(&hosts.save_lock)
+	sync.mutex_lock(&hosts.lock)
+	save := hosts_save_snapshot_locked(hosts)
+	sync.mutex_unlock(&hosts.lock)
+	heap := os.heap_allocator()
+	defer memory.free(save.path, heap)
+	defer memory.free(save.body, heap)
+	return save.path != "" && fsx.make_dirs(filepath.parent(save.path)) &&
+	fsx.write_atomic(save.path, transmute([]u8) save.body, {private = true})
+}
+
+host_dialog_save_free_darwin :: proc(app: ^App) {
+	save := app.host_save_darwin
+	if save == nil do return
+	app.host_save_darwin = nil
+	heap := os.heap_allocator()
+	memory.free(save.address, heap)
+	memory.free(save.name, heap)
+	memory.free(save.previous_label, heap)
+	memory.free(save.error, heap)
+	memory.free(save, heap)
+}

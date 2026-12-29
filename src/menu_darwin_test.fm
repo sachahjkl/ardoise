@@ -1,0 +1,102 @@
+#+build darwin
+#module ardoise
+
+#import "std:os"
+#import "std:testing"
+#import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:render"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+macos_menu_uses_registered_commands_on_a_fresh_profile :: proc(t: ^testing.T) {
+	view, app := start_ui(t)
+	session.wait_box(view, "appmenu")
+	testing.expect(t, app.main.win.offscreen && render.renderer_backend(&app.shared.r) == .Metal)
+	testing.expect(t, !app.native_menu)
+	testing.expect(t, platform.is_integrated_title(app.main.win))
+	testing.expect(t, session.find(view, "sidebar_top") == nil)
+
+	ui.use(&app.main.state)
+	items: [len(DARWIN_MENU)]platform.Menu_Command
+	settings: ^platform.Menu_Command
+	seen_host, seen_session, seen_zoom: bool
+
+	for entry, index in darwin_menu_model(app, &items) {
+		switch entry.command {
+		case ACTIONS[.Settings].id:
+			settings = &items[index]
+			testing.expect(t, entry.menu == .Application && entry.key == "," && entry.mods == {.Ctrl} && !entry.checked)
+		case ACTIONS[.Add_Host].id:
+			seen_host = entry.menu == .File && entry.title == "Add a computer…" && !entry.disabled
+		case ACTIONS[.New_Session].id:
+			seen_session = entry.menu == .File && entry.key == "n" && entry.mods == {.Ctrl, .Shift} && entry.disabled
+		case ACTIONS[.Zoom_Pane].id:
+			seen_zoom = entry.menu == .Window && entry.key == "z" && entry.mods == {.Ctrl, .Alt} && entry.disabled
+		case ACTIONS[.About].id, ACTIONS[.Quit].id, ACTIONS[.Minimize].id,
+			ACTIONS[.Copy].id, ACTIONS[.Paste].id, ACTIONS[.Select_All].id:
+			testing.expect(t, false, "AppKit already provides this command")
+		case:
+		}
+		if entry.mods == { .Ctrl } {
+			testing.expect(t, entry.key != "h" && entry.key != "m" && entry.key != "q" && entry.key != "w")
+		}
+	}
+
+	if !testing.expect(t, settings != nil && seen_host && seen_session && seen_zoom) do return
+	// Command-Option-J is free and differs from the default key and modifiers.
+	custom := ui.Chord {.J, {.Ctrl, .Alt}}
+	ui.keymap_bind(&app.keymap, ACTIONS[.Settings].id, {{custom, {}}})
+	_ = darwin_menu_model(app, &items)
+	testing.expect(t, settings.key == "j" && settings.mods == custom.mods && !settings.disabled)
+
+	// AppKit cannot advertise a sequence, but the menu item stays enabled.
+	ui.keymap_bind(&app.keymap, ACTIONS[.Settings].id, {{custom, {.K, {.Ctrl}}}})
+	_ = darwin_menu_model(app, &items)
+	testing.expect(t, settings.key == "" && settings.mods == {} && !settings.disabled)
+
+	testing.expect(t, !darwin_menu_choose(app, "missing"))
+	testing.expect(t, !darwin_menu_choose(app, ACTIONS[.New_Session].id))
+	{
+		// A queued command must not run after the connection drops.
+		connection: Conn
+		app.conn = &connection
+		defer app.conn = nil
+		connection.state.store(.Ready, .Release)
+		testing.expect(t, darwin_menu_enabled(app, .New_Session))
+		connection.state.store(.Lost, .Release)
+		testing.expect(t, !darwin_menu_choose(app, ACTIONS[.New_Session].id))
+	}
+	testing.expect(t, darwin_menu_choose(app, ACTIONS[.Settings].id))
+	testing.expect(t, app.settings_open)
+	_ = darwin_menu_model(app, &items)
+	testing.expect(t, settings.checked)
+	if !testing.expect(t, darwin_menu_choose(app, ACTIONS[.Add_Host].id)) do return
+	session.wait_box(view, "host_addr")
+	testing.expect(t, app.conn == nil)
+}
+
+@(test)
+macos_menu_hides_the_fallback_after_appkit_accepts_it :: proc(t: ^testing.T) {
+	view, app := start_ui(t, prefs = {"--pref", prefs_page.SYSTEM_TITLE_PREF + "=true"})
+	session.wait_box(view, "appmenu")
+	session.wait_box(view, "sidebar_top")
+	testing.expect(t, !platform.is_integrated_title(app.main.win))
+	darwin_menu_publish(app, app.main.win)
+	testing.expect(t, !app.native_menu)
+
+	// The hosted Mac runner is the only test environment that opens a native window.
+	if os.get_env("ARDOISE_TEST_APPKIT_MENU", context.temp_allocator) != "1" do return
+	window := platform.open_window(APP_TITLE, app.settings.size, integrated_title = true)
+	if !testing.expect(t, window != nil) do return
+	defer platform.destroy_window(window)
+	darwin_menu_publish(app, window)
+	if !testing.expect(t, app.native_menu) do return
+	session.wait_until(view, app, proc(view: ^session.Session, _: ^App) -> bool {
+			return session.find(view, "appmenu") == nil
+		}, "the accepted native menu replaces the fallback button")
+	testing.expect(t, session.find(view, "titlebar") != nil)
+	testing.expect(t, session.find(view, "sidebar_top") != nil)
+	_ = os.write_standard_output("Ardoise: AppKit accepted the menu.\n")
+}

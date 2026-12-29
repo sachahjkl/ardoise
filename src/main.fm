@@ -1,6 +1,7 @@
 // ardoise: a terminal that keeps your shells alive. src/md/README.md says how it is built.
 #module ardoise
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
@@ -87,20 +88,28 @@ run :: proc(given: []string) -> cli.Exit {
 	token := platform.activation_token_from_env(context.temp_allocator)
 	outcome: instance.Outcome = .Other_Instance
 	owner: instance.Owner
-	if remote == "" {
-		path := dir
-		if path == "" { path, _ = os.working_directory(context.temp_allocator) }
-		message       := instance.launch_encode({.token, args = []string {setup_asked ?"--setup": path}})
-		outcome, owner = instance.acquire({name = app_instance_name()}, message)
-		if outcome == .Forwarded do return .Done
-		if !setup_asked && dir == "" {
-			// Classeur changes the working directory. Desktop launchers normally start at home.
-			home, _ := os.user_home_dir(context.temp_allocator)
-			if path != home { dir = path }
+	#if target.OS != .Darwin {
+		if remote == "" {
+			path := dir
+			if path == "" { path, _ = os.working_directory(context.temp_allocator) }
+			message       := instance.launch_encode({.token, args = []string {setup_asked ?"--setup": path}})
+			outcome, owner = instance.acquire({name = app_instance_name()}, message)
+			if outcome == .Forwarded do return .Done
+			if !setup_asked && dir == "" {
+				// Classeur changes the working directory. Desktop launchers normally start at home.
+				home, _ := os.user_home_dir(context.temp_allocator)
+				if path != home { dir = path }
+			}
 		}
 	}
 
-	conn      := conn_start(remote != "" ? []string {remote}: nil, folder_requested = dir != "")
+	conn: ^Conn
+	#if target.OS == .Darwin {
+		if remote == "" { remote = os.get_env("REX_SERVER", context.temp_allocator) }
+		if remote != "" { conn = conn_start([]string { remote }, folder_requested = dir != "") }
+	} else {
+		conn = conn_start(remote != "" ? []string {remote}: nil, folder_requested = dir != "")
+	}
 	p         := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
 	ctx       := context
 	ctx.logger = p.logger
@@ -114,7 +123,7 @@ run :: proc(given: []string) -> cli.Exit {
 		fmt.eprintln("ardoise: no window could be opened")
 		return .Failed
 	}
-	local_folder(app, dir)
+	if target.OS != .Darwin || conn != nil { local_folder(app, dir) }
 	trace_mark(.Window)
 	service: host.Instance_Service
 	if outcome == .First { _ = host.instance_serve(&service, &app.main, owner, app_launch) }
@@ -128,6 +137,7 @@ run :: proc(given: []string) -> cli.Exit {
 		app_step(app)
 	}
 
+	#if target.OS == .Darwin { platform.hide_window(app.main.win) }
 	host.instance_serve_stop(&service)
 	app_close(app)
 	return .Done

@@ -17,7 +17,7 @@ prefs_page :: #import "trame:prefs_page"
 update :: #import "trame:update"
 #import "trame:ui"
 
-SITE_URL :: "https://ardoise.froment.software/"
+SITE\     _URL :: "https://ardoise.froment.software/"
 REPOSITORY_URL :: "https://github.com/sachahjkl/ardoise"
 
 ////////////////////////////////

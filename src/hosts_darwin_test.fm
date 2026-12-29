@@ -1,0 +1,89 @@
+#+build darwin
+#module ardoise
+
+fmt :: #import "std:format"
+#import "std:strings"
+#import "std:testing"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+rex :: #import "rex"
+
+@(test)
+darwin_accepts_plain_tcp_and_unix_server_addresses :: proc(t: ^testing.T) {
+	// A socket in a long directory still needs only the socket name for its default label.
+	LONG_SOCKET_PARENT_LENGTH :: 72
+	folder       := strings.repeat("a", LONG_SOCKET_PARENT_LENGTH, context.temp_allocator) or_else ""
+	long_address := fmt.temp("/tmp/{}/rex.sock", folder)
+	port         := rex.REX_TAILSCALE_SERVE_PORT
+
+	// A bracketed address keeps the IPv6 colons separate from Rex's port.
+	for address in ([]string {
+			fmt.temp("rex.example:{}", port),
+			fmt.temp("[::1]:{}", port),
+			fmt.temp("ws://rex.example:{}", port),
+			fmt.temp("ws://rex.tailnet.ts.net:{}", port),
+			"/tmp/rex.sock",
+			"unix:///tmp/rex.sock",
+			long_address,
+		}) {
+		label, endpoints, error := host_parse_input(address, "")
+		testing.expectf(t, error == "", "address {} rejected: {}", address, error)
+		testing.expect(t, label != "")
+		// Each row supplies one endpoint. Parsing does not start a connection.
+		testing.expect(t, len(endpoints) == 1 && endpoints[0] == address)
+	}
+
+	// XNU reserves one byte of sun_path for the terminator.
+	FIRST_OVERLONG_SOCKET_PATH_LENGTH :: 104
+	path := strings.repeat("a", FIRST_OVERLONG_SOCKET_PATH_LENGTH - len("/"), context.temp_allocator) or_else ""
+	RESERVED_TCP_PORT :: 0 // This port identifies no server.
+	FIRST_OUT_OF_RANGE_TCP_PORT :: int(max(u16)) + 1
+
+	for address in ([]string {
+			"unix://relative.sock",
+			"unix:///tmp/rex\x00.sock",
+			fmt.temp("/{}", path),
+			fmt.temp("ws://:{}", port),
+			fmt.temp("ws://rex.example:{}", RESERVED_TCP_PORT),
+			fmt.temp("ws://rex.example:{}", FIRST_OUT_OF_RANGE_TCP_PORT),
+			"ws://rex.example/path?query",
+			fmt.temp("rex.tailnet.ts.net:{}", port),
+			fmt.temp("http://rex.example:{}", port),
+			fmt.temp("ws://rex.example:{} ssh://rex.example", port),
+		}) {
+		_, endpoints, error := host_parse_input(address, "")
+		testing.expectf(t, error != "" && endpoints == nil, "address {} was accepted", address)
+	}
+}
+
+@(test)
+darwin_first_window_offers_rex_and_rejects_unsupported_addresses :: proc(t: ^testing.T) {
+	view, app := start_ui(t)
+	session.wait_text(view, "No computer connected")
+	session.wait_text(view, "Connect to a running Rex server to open its sessions.")
+	session.wait_box(view, "empty_add_host")
+	session.click(view, "empty_add_host")
+	session.wait_box(view, "host_addr")
+	session.wait_text(view, "Use a host and port, a plain ws:// URL, or an absolute Unix socket path.")
+	testing.expect(t, session.find(view, "host_ssh_default") == nil)
+
+	for example in ([]struct { address, message: string } {
+			{"", "Enter a host and port, a ws:// URL, or an absolute Unix socket path."},
+			{"ssh://rex.example", "Direct SSH is unavailable on macOS. Enter a plain WebSocket address or a Unix socket path."},
+			{"wss://rex.example", "Secure WebSockets are unavailable on macOS. Enter a plain ws:// URL or a Unix socket path."},
+			{"https://rex.example", "Secure WebSockets are unavailable on macOS. Enter a plain ws:// URL or a Unix socket path."},
+			{"rex.example", "Enter a host and port, a ws:// URL, or an absolute Unix socket path."},
+		}) {
+		ui.line_edit_set(&app.host_addr_field, example.address)
+		host_add_set_error(app, "")
+		session.wait_box(view, "host_add_ok")
+		session.click(view, "host_add_ok")
+		session.wait_until(view, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return !app.host_save_due && app.host_save_darwin == nil && app.host_add_error != ""
+			}, "the inline validation result")
+		testing.expect_value(t, app.host_add_error, example.message)
+		session.wait_box(view, "host_add_error")
+		// The initial host list contains only the disconnected local entry.
+		testing.expect_value(t, len(hosts_shown(app.hosts)), 1)
+	}
+}

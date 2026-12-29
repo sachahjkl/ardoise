@@ -13,7 +13,7 @@ Effects :: struct {
 	write_pty: proc(user: rawptr, data: []u8), // the terminal's answers to the program (reports, DA)
 	bell:      proc(user: rawptr),
 	title_changed: proc(user: rawptr, title: string),
-	pwd_changed:   proc(user: rawptr, pwd: string), // OSC 7: a file:// address, as the program said it
+	pwd\ _changed: proc(user: rawptr, pwd: string), // OSC 7: a file:// address, as the program said it
 	// OSC 52 and its kin: the text to put on the clipboard. False: refused.
 	clipboard_write: proc(user: rawptr, location: Clipboard_Location, text: string) -> bool,
 	notification:    proc(user: rawptr, title, body: string), // OSC 9, OSC 777

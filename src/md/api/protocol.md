@@ -15,6 +15,19 @@ answers the programs. Ardoise draws, takes the keyboard and the pointer, and cal
   theme, child_exited) as APC sequences signed with the stream's nonce. The window parses them into its own terminal.
 - **Transport**: a Unix socket or a named pipe for the local server, with Ardoise's own WebSocket framing; `ws://` or
   `wss://` for a host on the network, through trame:http ([../features/hosts.md](../features/hosts.md)).
+  On macOS, Ardoise uses its existing Rex framing over Darwin Unix sockets and plain TCP. See
+  [the macOS client](../features/macos.md) for the available endpoints.
+  Darwin uses Formula's system bindings for Unix addresses and TCP name resolution. Reject embedded NUL bytes
+  before a path or host reaches the system so its C representation cannot select a different endpoint.
+  The system resolver runs on the connection worker. Its result list stays live through the last connect attempt.
+  After resolution, all TCP candidates share one connect deadline. The HTTP upgrade and Rex welcome share a
+  separate deadline, even when the peer sends partial frames. After welcome, an idle reader waits for either peer
+  traffic or local shutdown.
+  Darwin teardown shuts down both directions before joining the reader. It does not take the frame write lock
+  to send a close frame to a stalled peer. The interface queues requests while the window is active.
+  The Darwin tests use a private Unix listener and ephemeral IPv4 and IPv6 loopback ports.
+  A bound TCP socket that does not listen tests connection refusal without a race for a free port.
+  A minimal Rex peer withholds startup replies or leaves a frame incomplete to exercise the deadline and shutdown.
 
 ## Decisions
 

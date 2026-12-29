@@ -5,6 +5,7 @@
 // the keys, the updates and the messages are the toolkit's standard settings (prefs_page.standard_register); ardoise adds
 // its own after them. Each one here has its line in docs/configuration.md (the settings test checks it).
 
+#import "base:target"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
@@ -16,20 +17,20 @@ prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
 rex :: #import "rex"
 
-TERM_SIZE_PREF :: "terminal.font_size"
-LINE_HEIGHT_PREF :: "terminal.line_height"
-SCROLLBACK_PREF :: "terminal.scrollback"
-BLINK_PREF :: "terminal.cursor_blink"
-LIGATURES_PREF :: "terminal.ligatures"
-COPY_SELECT_PREF :: "terminal.copy_on_select"
+TERM_SIZE\   _PREF :: "terminal.font_size"
+LINE_HEIGHT\ _PREF :: "terminal.line_height"
+SCROLLBACK\  _PREF :: "terminal.scrollback"
+BLINK\       _PREF :: "terminal.cursor_blink"
+LIGATURES\   _PREF :: "terminal.ligatures"
+COPY_SELECT\ _PREF :: "terminal.copy_on_select"
 DIM_PREF :: "terminal.dim_inactive"
-SHELL_PREF :: "terminal.shell"
-RESUME_PREF :: "sessions.resume_programs"
-SIDEBAR_PREF :: "sessions.sidebar"
-CLIPBOARD_PREF :: "terminal.clipboard_write"
+SHELL\       _PREF :: "terminal.shell"
+RESUME\      _PREF :: "sessions.resume_programs"
+SIDEBAR\     _PREF :: "sessions.sidebar"
+CLIPBOARD\   _PREF :: "terminal.clipboard_write"
 SSH_TRANSPORT_PREF :: "ssh.transport"
 
-@(private = "file")
+@(private)
 standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 	d := prefs_page.STANDARD_DEFAULTS
 	d.theme, d.app_name = THEME_TERMINAL.name, APP_TITLE
@@ -119,6 +120,9 @@ prefs_open :: proc(p: ^config.Prefs, args: []string, read_file: bool = true, des
 	p^ = config.prefs_make()
 	prefs_page.standard_register(p, prefs_page.STANDARD_ALL, standard_defaults(), descriptions)
 	config.register(p, PREF_DEFS)
+	#if target.OS == .Darwin {
+		config.entry(p, config.ref_of(p, SSH_TRANSPORT_PREF)).def.hidden = true
+	}
 	prefs_page.changelog_register(p)
 	file_problems: collections.Array(string)
 	if read_file { _, file_problems = config.load_file(p, prefs_file(), .User) }

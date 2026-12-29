@@ -1,0 +1,102 @@
+name: Apple Silicon
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: darwin-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  compiler:
+    name: Cross-compile Formula
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@942e4fcca1f1b13e99c3338903e95fa75ddec9b1 # v6.2.0
+      - uses: ./ext/trame/.github/actions/build-formula-darwin
+        with:
+          trame: ext/trame
+
+  mac:
+    name: Build, install and test Ardoise
+    needs: compiler
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./ext/trame/.github/actions/setup-formula-darwin
+      - uses: ./ext/trame/.github/actions/build-app-darwin
+        id: app
+        with:
+          program: ardoise
+      - name: Check the deployment target
+        run: |
+          set -euo pipefail
+          xcrun vtool -show-build build/ardoise | grep -Eq '^[[:space:]]*minos[[:space:]]+13\.0(\.0)?$'
+      - uses: ./ext/trame/.github/actions/package-darwin
+        timeout-minutes: 20
+        with:
+          executable: build/ardoise
+          name: Ardoise
+          id: software.froment.ardoise
+          version: ${{ steps.app.outputs.version }}
+          icon: assets/logo.png
+          launch-test: --version
+          window-test: "true"
+          window-screenshot: "true"
+      - name: Keep the installed window with its AppKit frame
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ardoise-window
+          path: build/macos/window.png
+          if-no-files-found: error
+      - name: Check Darwin input, server addresses and transport
+        timeout-minutes: 10
+        env:
+          FORMULA_TEST_FILTER: darwin_
+        run: |
+          set -euo pipefail
+          # Keep the absolute paths within the Unix socket address limit.
+          umask 077
+          fixture="$(mktemp -d /tmp/ardoise.XXXXXX)"
+          trap 'rm -rf -- "$fixture"' EXIT
+          export TMPDIR="$fixture" XDG_RUNTIME_DIR="$fixture"
+          nice -n 16 ./build/ardoisetool test
+          for pair in src:4 src_termview:1 src_rex:10; do
+            package="${pair%:*}"
+            expected="${pair#*:}"
+            nice -n 16 "./build/test_$package" 2>&1 | tee "$fixture/$package.log"
+            grep -Fx "PASS $expected FAIL 0 TOTAL $expected" "$fixture/$package.log"
+          done
+      - name: Check native menu installation and command dispatch
+        timeout-minutes: 10
+        env:
+          ARDOISE_TEST_APPKIT_MENU: "1"
+          FORMULA_TEST_FILTER: macos_menu_
+        run: |
+          set -euo pipefail
+          nice -n 16 ./build/test_src 2>&1 | tee "$RUNNER_TEMP/menu.log"
+          grep -Fx 'Ardoise: AppKit accepted the menu.' "$RUNNER_TEMP/menu.log"
+          grep -Fx 'PASS 2 FAIL 0 TOTAL 2' "$RUNNER_TEMP/menu.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ardoise-darwin-arm64
+          path: build/macos/Ardoise.dmg
+          if-no-files-found: error

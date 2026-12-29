@@ -23,7 +23,7 @@ Node_M :: struct {
 Pane_M :: struct {
 	review:     Review_Clock,
 	id:         u32,
-	rex_id:     string,
+	rex\   _id: string,
 	session_id: string,
 	title, pwd, dir, program: string,
 	cols, rows: int,

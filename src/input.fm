@@ -25,15 +25,16 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 			if source == nil do return events
 			old := tab_enter(app, &w, source)
 			defer tab_leave(app, &w, old)
-			return terminal_input(h, events)
+			return terminal_input(h, events, &w.command_keys)
 		}
 
 		return events
 	}
-	return terminal_input(h, events)
+	#if target.OS == .Darwin { if !app.quit { darwin_menu_input(app) } }
+	return terminal_input(h, events, &app.command_keys)
 }
 
-terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
+terminal_input :: proc(h: ^host.Host, events: []platform.Event, command_keys: ^platform.Keys) -> []platform.Event {
 	app     := (^App)(h.user)
 	kept    := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	st      := &h.state
@@ -44,6 +45,23 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Ev
 
 	for e in events {
 		if review_notification_event(app, e) do continue
+		#if target.OS == .Darwin {
+			if darwin_interface_key(command_keys, e) {
+				if keyboard != nil && e.kind == .Key_Press && e.mods == { .Ctrl } {
+					#partial switch e.key {
+					case .C: copy_selection(app); continue
+					case .V: paste_ask(app); continue
+					case .A: select_all_of(keyboard); continue
+					}
+				}
+				_ = collections.append(&kept, e)
+				continue
+			}
+			if keyboard != nil && .Ctrl in e.mods && (e.kind == .Key_Press || e.kind == .Key_Release) {
+				_ = termview.event(&keyboard.view, e)
+				continue
+			}
+		}
 		if quick_input(app, keyboard, e) do continue
 		if app.tab_out.phase != .Idle && e.kind == .Key_Press && e.key == .Escape {
 			ui.tab_out_cancel(&app.tab_out)
@@ -126,6 +144,7 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Ev
 		if out == .Ignored { _ = collections.append(&kept, e) }
 	}
 
+	_ = command_keys
 	return collections.to_slice(&kept)
 }
 

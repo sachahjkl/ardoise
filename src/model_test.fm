@@ -1,0 +1,28 @@
+#module ardoise
+
+#import "std:collections"
+#import "std:testing"
+
+@(test)
+existing_rex_sessions_keep_their_server_ids :: proc(t: ^testing.T) {
+	session\ _id :: "session:work"
+	window\  _id :: "window:editor"
+	block\   _id :: "block:editor"
+	entries := []Rex_Session_Entry {{rex_id = session_id, label = "Work"}, {rex_id = "session:notes", label = "Notes"}}
+	views   := collections.map_make(string, string, len(entries), context.temp_allocator)
+	live    := collections.map_make(string, ^Pane_Live, 0, context.temp_allocator)
+	view := `{"label":"Work","active_window_id":"window:editor","windows":[{"window_id":"window:editor","label":"Editor",
+		"focused_block_id":"block:editor","layers":[{"kind":"tiled","blocks":[{"block_id":"block:editor"}]}]}]}`
+	_      = collections.set(&views, session_id, view)
+	model := model_from_rex(entries, &views, &live, "Fixture")
+	defer model_free(model)
+	// A session without an attached view still belongs in the list.
+	testing.expect_value(t, len(model.sessions), len(entries))
+	session := model_session(model, rex_id_u32(session_id))
+	if !testing.expect(t, session != nil, "The session keeps its Rex identity") do return
+	testing.expect_value(t, session.name, "Work")
+	tab := session_tab(session, session.active)
+	if !testing.expect(t, tab != nil, "The view selects the existing tab") do return
+	testing.expect_value(t, tab.rex_id, window_id)
+	testing.expect_value(t, tab.active, rex_id_u32(block_id))
+}

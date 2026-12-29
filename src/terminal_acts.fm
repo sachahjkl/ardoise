@@ -3,6 +3,7 @@
 // What the person does to sessions, tabs (Rex windows) and panes (Rex blocks): calls Rex control RPCs; Rex pushes
 // session_view_changed / session_created / session_label_changed back to connection module.
 
+#import "base:target"
 #import "std:collections"
 json :: #import "std:encoding/json"
 fmt :: #import "std:format"
@@ -403,7 +404,7 @@ host_add_register :: proc(app: ^App) {
 			dialog = {width_em = 28, quick = true}})
 }
 
-@(private = "file")
+@(private)
 host_add_set_error :: proc(app: ^App, msg: string) {
 	heap := os.heap_allocator()
 	memory.free(app.host_add_error, heap)
@@ -412,6 +413,7 @@ host_add_set_error :: proc(app: ^App, msg: string) {
 
 // "Add a computer": Host (required), Name (optional), and per-host SSH client selector, with inline validation.
 host_add_ask :: proc(app: ^App) {
+	#if target.OS == .Darwin { if app.host_save_darwin != nil do return }
 	app.host_edit_target = nil
 	ui.line_edit_set(&app.host_addr_field, "")
 	ui.line_edit_set(&app.host_name_field, "")
@@ -423,6 +425,7 @@ host_add_ask :: proc(app: ^App) {
 
 // Opens the computer dialog pre-filled to edit an existing saved computer.
 host_edit_ask :: proc(app: ^App, h: ^Host) {
+	#if target.OS == .Darwin { if app.host_save_darwin != nil do return }
 	if h == nil || h == app.hosts.local || !h.from_saved do return
 	app.host_edit_target = h
 	joined, _ := strings.join(h.endpoints, " ", context.temp_allocator)
@@ -455,14 +458,22 @@ host_dialogs_apply :: proc(app: ^App) {
 	app.host_save_due = false
 	addr := ui.line_edit_string(&app.host_addr_field)
 	name := ui.line_edit_string(&app.host_name_field)
-	ok: bool
+	#if target.OS == .Darwin {
+		host_dialog_save_darwin(app, addr, name)
+		return
+	}
 	err: string
 	if app.host_edit_target != nil {
-		ok, err = host_edit(app, app.host_edit_target, addr, name, app.host_ssh_mode)
+		_, err = host_edit(app, app.host_edit_target, addr, name, app.host_ssh_mode)
 	} else {
-		ok, err = host_add(app, addr, name, app.host_ssh_mode)
+		_, err = host_add(app, addr, name, app.host_ssh_mode)
 	}
-	if !ok {
+	host_dialog_saved(app, err)
+}
+
+@(private)
+host_dialog_saved :: proc(app: ^App, err: string) {
+	if err != "" {
 		host_add_set_error(app, err)
 		return
 	}
@@ -473,6 +484,12 @@ host_dialogs_apply :: proc(app: ^App) {
 
 @(private = "file")
 host_add_view :: proc(v: ^ui.View, app: ^App) {
+	#if target.OS == .Darwin {
+		if app.host_save_darwin != nil {
+			if ui.dialog_body("host_add_body") { ui.paragraph(i18n.tr("Saving computer…")) }
+			return
+		}
+	}
 	em     := ui.font_size()
 	submit := false
 	cancel := false
@@ -481,7 +498,9 @@ host_add_view :: proc(v: ^ui.View, app: ^App) {
 		ui.label(fmt.temp("{}###host_addr_label", i18n.tr("Host")))
 		ui.space(ui.SPACE_1)
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.2))})
-		addr_res := ui.line_edit("###host_addr", &app.host_addr_field, {placeholder = i18n.tr("workhorse, ssh://workhorse, or 192.168.1.20:7297")})
+		placeholder := i18n.tr("workhorse, ssh://workhorse, or 192.168.1.20:7297")
+		#if target.OS == .Darwin { placeholder = fmt.temp("rex.example:{}", rex.REX_TAILSCALE_SERVE_PORT) }
+		addr_res := ui.line_edit("###host_addr", &app.host_addr_field, {.placeholder})
 		if app.host_add_focus {
 			ui.set_focus(addr_res.box.key)
 			app.host_add_focus = false
@@ -489,6 +508,11 @@ host_add_view :: proc(v: ^ui.View, app: ^App) {
 		if addr_res.changed { host_add_set_error(app, "") }
 		if addr_res.committed { submit = true }
 		if addr_res.cancelled { cancel = true }
+		#if target.OS == .Darwin {
+			ui.space(ui.SPACE_2)
+			ui.next({width = ui.fill()})
+			ui.paragraph(i18n.tr("Use a host and port, a plain ws:// URL, or an absolute Unix socket path."))
+		}
 
 		ui.space(ui.SPACE_3)
 		ui.next({width = ui.fill()})
@@ -500,23 +524,25 @@ host_add_view :: proc(v: ^ui.View, app: ^App) {
 		if name_res.committed { submit = true }
 		if name_res.cancelled { cancel = true }
 
-		ui.space(ui.SPACE_3)
-		ui.next({width = ui.fill()})
-		ui.label(fmt.temp("{}###host_ssh_label", i18n.tr("SSH client")))
-		ui.space(ui.SPACE_1)
-		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.1))})
-		if ui.row(.Center) {
-			modes := [3]struct { mode: Ssh_Mode, label: string, id: string } {
-				{.Default, i18n.tr("Default"), "###host_ssh_default"},
-				{.Internal, i18n.tr("Built-in"), "###host_ssh_internal"},
-				{.System, i18n.tr("System"), "###host_ssh_system"},
-			}
+		#if target.OS != .Darwin {
+			ui.space(ui.SPACE_3)
+			ui.next({width = ui.fill()})
+			ui.label(fmt.temp("{}###host_ssh_label", i18n.tr("SSH client")))
+			ui.space(ui.SPACE_1)
+			ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 2.1))})
+			if ui.row(.Center) {
+				modes := [3]struct { mode: Ssh_Mode, label: string, id: string } {
+					{.Default, i18n.tr("Default"), "###host_ssh_default"},
+					{.Internal, i18n.tr("Built-in"), "###host_ssh_internal"},
+					{.System, i18n.tr("System"), "###host_ssh_system"},
+				}
 
-			for m, i in modes {
-				if i > 0 { ui.space(ui.SPACE_1) }
-				sel := app.host_ssh_mode == m.mode
-				if ui.button(m.id, m.label, o = { face = sel ?ui.Button_Face.Toggled: ui.Button_Face.Ghost, width = ui.fill(), selected = sel }).clicked {
-					app.host_ssh_mode = m.mode
+				for m, i in modes {
+					if i > 0 { ui.space(ui.SPACE_1) }
+					sel := app.host_ssh_mode == m.mode
+					if ui.button(m.id, m.label, o = { face = sel ?ui.Button_Face.Toggled: ui.Button_Face.Ghost, width = ui.fill(), selected = sel }).clicked {
+						app.host_ssh_mode = m.mode
+					}
 				}
 			}
 		}

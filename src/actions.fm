@@ -5,6 +5,7 @@
 // window's: a pane never gets them (input module leaves them to the interface). Ctrl+K is the command palette;
 // Ctrl+Shift+K is the sessions' switcher.
 
+#import "base:target"
 #import "std:collections"
 #import "std:slice"
 i18n :: #import "trame:i18n"
@@ -83,6 +84,13 @@ Action :: enum u8 {
 	Quit,
 }
 
+#if target.OS == .Darwin {
+	// AppKit sends Command-Shift-Z to the focused control for Redo.
+	ZOOM_PANE_CHORD :: ui.Chord {.Z, {.Ctrl, .Alt}}
+} else {
+	ZOOM_PANE_CHORD :: ui.Chord {.Z, {.Ctrl, .Shift}}
+}
+
 ACTIONS := [Action]ui.Command {
 	.Duplicate_Tab = {id = "duplicate_tab", label = i18n.later("Duplicate tab"), group = i18n.later("Tabs"), keys = {{.T, {.Ctrl, .Alt}}}, icon = lucide.COPY, scope = .Window},
 	.Reopen = {id = "reopen", label = i18n.later("Reopen last closed tab or pane"), group = i18n.later("Tabs"), keys = {{.T, {.Ctrl, .Shift, .Alt}}}, icon = lucide.UNDO_2, scope = .Window},
@@ -109,7 +117,7 @@ ACTIONS := [Action]ui.Command {
 	.Close_Tab = {id = "close_tab", label = i18n.later("Close the tab"), group = i18n.later("Tabs"), icon = lucide.X, tags = {"close", "exit"}, scope = .Window},
 	.Split_Right = {id = "split_right", label = i18n.later("Split right"), group = i18n.later("Panes"), keys = {{.D, {.Ctrl, .Shift}}}, icon = lucide.COLUMNS_2, tags = {"split", "vertical", "side by side", "pane"}, scope = .Window},
 	.Split_Down = {id = "split_down", label = i18n.later("Split down"), group = i18n.later("Panes"), keys = {{.E, {.Ctrl, .Shift}}}, icon = lucide.ROWS_2, tags = {"split", "horizontal", "below", "pane"}, scope = .Window},
-	.Zoom_Pane = {id = "zoom_pane", label = i18n.later("Zoom pane"), group = i18n.later("Panes"), keys = {{.Z, {.Ctrl, .Shift}}}, icon = lucide.MAXIMIZE_2, tags = {"zoom", "maximize", "expand", "split", "pane"}, scope = .Window, toggle = true},
+	.Zoom_Pane = {id = "zoom_pane", label = i18n.later("Zoom pane"), group = i18n.later("Panes"), keys = {ZOOM_PANE_CHORD}, icon = lucide.MAXIMIZE_2, tags = {"zoom", "maximize", "expand", "split", "pane"}, scope = .Window, toggle = true},
 	.Next_Tab = {id = "next_tab", label = i18n.later("Next tab"), group = i18n.later("Tabs"), keys = {{.Tab, {.Ctrl}}, {.Page_Down, {.Ctrl}}}, icon = lucide.CHEVRON_RIGHT, tags = {"tab", "switch"}, scope = .Window},
 	.Previous_Tab = {id = "previous_tab", label = i18n.later("Previous tab"), group = i18n.later("Tabs"), keys = {{.Tab, {.Ctrl, .Shift}}, {.Page_Up, {.Ctrl}}}, icon = lucide.CHEVRON_LEFT, tags = {"tab", "switch"}, scope = .Window},
 	.Focus_Left = {id = "focus_left", label = i18n.later("Pane on the left"), group = i18n.later("Panes"), keys = {{.Left, {.Ctrl, .Alt}}}, icon = lucide.ARROW_LEFT, tags = {"pane", "move", "focus"}, scope = .Window},
@@ -292,7 +300,7 @@ action_run :: proc(app: ^App, a: Action) {
 
 // The window's keys, read in every page before anything else; the palette's first.
 window_keys :: proc(app: ^App) {
-	if ui.key_press(.K, { .Ctrl }) && !ui.palette_is_open(&app.palette) { action_run(app, .Commands); return }
+	if !ui.palette_is_open(&app.palette) && ui.command_pressed(ACTIONS[.Commands]) { action_run(app, .Commands); return }
 	if palette_keys(app) do return
 
 	for k := platform.Key.N1; k <= .N9; k = platform.Key(int(k) + 1) {

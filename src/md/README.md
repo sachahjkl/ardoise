@@ -8,7 +8,7 @@ code has its shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's 
 
 ## Overview
 
-- Formula on Trame (`ext/trame`, collection `trame`), for Windows and Linux. Emulation: libghostty-vt (MIT),
+- Formula on Trame (`ext/trame`, collection `trame`), for Windows, Linux and Apple Silicon macOS 13 or later. Emulation: libghostty-vt (MIT),
   linked statically (`src/vt`).
   The editor opens a source file without running ardoisetool. The root module declares both collections in
   `src/collections.fm` so the language provider can resolve imports and sibling declarations together.
@@ -54,6 +54,7 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
 
 ## File Index
 
+- [features/macos.md](features/macos.md): AppKit window, input routing and supported Rex endpoints
 - [features/sidebar.md](features/sidebar.md): local ordering, pins, filters and Rex session order
 - [features/review.md](features/review.md): task states, clocks, notification destinations and tab previews
 - [features/global-search.md](features/global-search.md): search cursors and shell command history
