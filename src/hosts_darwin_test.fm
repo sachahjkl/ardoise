@@ -74,13 +74,24 @@ darwin_first_window_offers_rex_and_rejects_unsupported_addresses :: proc(t: ^tes
 			{"https://rex.example", "Secure WebSockets are unavailable on macOS. Enter a plain ws:// URL or a Unix socket path."},
 			{"rex.example", "Enter a host and port, a ws:// URL, or an absolute Unix socket path."},
 		}) {
-		ui.line_edit_set(&app.host_addr_field, example.address)
-		host_add_set_error(app, "")
+		if example.address != "" {
+			session.wait_idle(view)
+			session.click(view, "host_addr")
+			session.key(view, .A, {.Ctrl})
+			session.type_text(view, example.address)
+			session.wait_gone(view, "host_add_error")
+		}
+		if !testing.expect_value(t, ui.line_edit_string(&app.host_addr_field), example.address) do return
+		if !testing.expect_value(t, app.host_add_error, "") do return
 		session.wait_box(view, "host_add_ok")
+		// Removing a wrapped error moves the button before the next press.
+		session.wait_idle(view)
 		session.click(view, "host_add_ok")
+		if !testing.expectf(t, app.host_save_due || app.host_save_darwin != nil || app.host_add_error != "",
+			"Add did not submit the address {:q}", example.address) do return
 		session.wait_until(view, app, proc(_: ^session.Session, app: ^App) -> bool {
 				return !app.host_save_due && app.host_save_darwin == nil && app.host_add_error != ""
-			}, "the inline validation result")
+			}, fmt.temp("validation of {:q}", example.address))
 		testing.expect_value(t, app.host_add_error, example.message)
 		session.wait_box(view, "host_add_error")
 		// The initial host list contains only the disconnected local entry.

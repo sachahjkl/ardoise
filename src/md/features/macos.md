@@ -32,6 +32,10 @@ The dialog offers an absolute Unix socket path, `unix://`, `ws://`, or a host an
 Reject endpoints that require secure WebSocket or direct SSH before saving them. A Unix socket path must fit
 the system socket address. The dialog keeps the existing space-separated endpoint list for ordered fallback.
 
+The first-window test submits through the visible field and button. An edit clears the previous validation
+message and moves the button. Wait for the new layout before resolving the click position. A visible button
+in the preceding layout can still carry its old coordinates.
+
 Headless windows can reopen on a test thread that has already drawn a frame. They render to an offscreen Metal
 target without a software device. The headless startup path skips the installed app's filesystem setup and
 AppKit startup worker.

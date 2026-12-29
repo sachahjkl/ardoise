@@ -85,6 +85,13 @@ jobs:
             nice -n 16 "./build/test_$package" 2>&1 | tee "$fixture/$package.log"
             grep -Fx "PASS $expected FAIL 0 TOTAL $expected" "$fixture/$package.log"
           done
+      - name: Keep the failed first-window layout
+        if: ${{ failure() && hashFiles('build/session/darwin_first_window_*/failure_tree.txt') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ardoise-first-window
+          path: build/session/darwin_first_window_*/failure*
+          if-no-files-found: error
       - name: Check native menu installation and command dispatch
         timeout-minutes: 10
         env:
