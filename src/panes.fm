@@ -22,8 +22,9 @@ Pane_Size :: struct {
 }
 
 Pane_View :: struct {
-	id:     u32,
-	rex_id: string, // Rex block_id (owned)
+	id: u32,
+	paste_identity: u64,
+	rex\       _id: string, // Rex block_id (owned)
 	session_rex_id: string, // Rex session_id (owned)
 	conn:        ^Conn,
 	screen:      termview.Screen,
@@ -66,10 +67,11 @@ pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string
 		if existing.session_rex_id == session_rex_id do return existing, false
 		pane_view_detach(c, existing)
 	}
-	heap        := os.heap_allocator()
-	pv, _        = memory.new(Pane_View, heap)
-	pv.id        = id
-	pv.rex_id, _ = strings.clone(block_rex_id, heap)
+	heap := os.heap_allocator()
+	pv, _ = memory.new(Pane_View, heap)
+	pv.id = id
+	pv.paste_identity    = paste_identity_next()
+	pv.rex_id, _         = strings.clone(block_rex_id, heap)
 	pv.session_rex_id, _ = strings.clone(session_rex_id, heap)
 	pv.conn = c
 	if live, ok := collections.get(&c.live, block_rex_id); ok { pv.history.store(live.history, .Relaxed) }

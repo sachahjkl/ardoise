@@ -36,6 +36,7 @@ Out :: struct {
 	session_rex_id: string, // owned
 	block_rex\ _id: string, // owned
 	data: string, // owned: JSON payload (Request) or bytes (Input)
+	paste_connection: Maybe(u64),
 	size: Pane_Size,
 	done: rex.Reply_Proc,
 	user: rawptr,
@@ -55,8 +56,9 @@ Conn :: struct {
 	ssh_transport: Atomic(rex.Ssh_Transport),
 	hosts:         ^Hosts, // the local connection reads the host list into it
 	state:         Atomic(Conn_State),
-	stopping:      Atomic(bool),
-	reconnect_now: Atomic(bool),
+	paste_connection: Atomic(u64),
+	stopping:         Atomic(bool),
+	reconnect_now:    Atomic(bool),
 	wake:      proc(user: rawptr),
 	wake_user: rawptr,
 	wake_owed: Atomic(bool),
@@ -127,7 +129,8 @@ Write_Lane :: struct {
 	session_rex_id: string, // owned
 	block_rex\ _id: string, // owned
 	in_flight:      bool,
-	pending:        collections.Array(u8),
+	connection_identity: u64,
+	pending: collections.Array(u8),
 }
 
 // A connection to a host's server. `endpoints`: where it is, tried in order (nil: the local default server).
@@ -486,15 +489,25 @@ conn_call :: proc(c: ^Conn, method: string, params: string = "", done: rex.Reply
 
 conn_input :: proc(c: ^Conn, session_rex_id, block_rex_id, bytes: string) {
 	if c == nil || session_rex_id == "" || block_rex_id == "" || bytes == "" { return }
-	heap    := os.heap_allocator()
-	sid, _  := strings.clone(session_rex_id, heap)
-	bid, _  := strings.clone(block_rex_id, heap)
-	data, _ := strings.clone(bytes, heap)
+	data, _ := strings.clone(bytes, os.heap_allocator())
+	conn_input_owned(c, session_rex_id, block_rex_id, data, nil)
+}
+
+@(private)
+conn_input_owned :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string, paste_connection: Maybe(u64)) {
+	heap := os.heap_allocator()
+	if c == nil || session_rex_id == "" || block_rex_id == "" || data == "" {
+		memory.free(data, heap)
+		return
+	}
+	sid, _ := strings.clone(session_rex_id, heap)
+	bid, _ := strings.clone(block_rex_id, heap)
 	conn_out(c, {
 			kind = .Input,
 			session_rex_id = sid,
 			block_rex_id   = bid,
 			.data,
+			.paste_connection,
 		})
 }
 
@@ -545,7 +558,7 @@ conn_send :: proc(c: ^Conn) {
 			case .Request:
 				rex.control_call(ctrl, o.method, o.data, o.done, o.user)
 			case .Input:
-				lane_write(c, o.session_rex_id, o.block_rex_id, o.data)
+				lane_write(c, o.session_rex_id, o.block_rex_id, o.data, o.paste_connection)
 			case .Size:
 				payload: string = if o.size.cell_w > 0 && o.size.cell_h > 0 {
 					fmt.temp(
@@ -655,9 +668,14 @@ retry_free :: proc(r: ^Retry) {
 
 // Adds typed bytes to the pane's lane, and sends them now when no write of that pane is in flight.
 @(private = "file")
-lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string) {
+lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string, paste_connection: Maybe(u64)) {
 	heap := os.heap_allocator()
 	sync.mutex_lock(&c.lanes_lock)
+	identity := c.paste_connection.load(.Acquire)
+	if stamp, guarded := paste_connection.?; guarded && stamp != identity {
+		sync.mutex_unlock(&c.lanes_lock)
+		return
+	}
 	l, _ := collections.get(&c.lanes, block_rex_id)
 	if l == nil {
 		l, _   = memory.new(Write_Lane, heap)
@@ -670,6 +688,11 @@ lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string) {
 		// Rex preserves the block ID when a tab moves between sessions.
 		memory.free(l.session_rex_id, heap)
 		l.session_rex_id, _ = strings.clone(session_rex_id, heap)
+	}
+	if l.connection_identity != identity {
+		collections.clear(&l.pending)
+		l.in_flight = false
+		l.connection_identity = identity
 	}
 	_     = collections.append_slice(&l.pending, transmute([]u8) data)
 	send := !l.in_flight
@@ -685,7 +708,9 @@ lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string) {
 lane_send :: proc(l: ^Write_Lane) {
 	c := l.conn
 	sync.mutex_lock(&c.lanes_lock)
-	if l.pending.count == 0 || c.ctrl == nil {
+	ctrl := c.ctrl
+	if l.pending.count == 0 || ctrl == nil || c.state.load(.Acquire) != .Ready ||
+	l.connection_identity != c.paste_connection.load(.Acquire) {
 		collections.clear(&l.pending)
 		l.in_flight = false
 		sync.mutex_unlock(&c.lanes_lock)
@@ -696,7 +721,6 @@ lane_send :: proc(l: ^Write_Lane) {
 		rex.json_quote(l.session_rex_id), rex.json_quote(l.block_rex_id),
 		rex.json_quote(string(collections.to_slice(&l.pending))), allocator = heap)
 	collections.clear(&l.pending)
-	ctrl := c.ctrl
 	sync.mutex_unlock(&c.lanes_lock)
 	defer memory.free(payload, heap)
 	rex.control_call(ctrl, "com.superlogical.terminal.write", payload, proc(user: rawptr, _res, ec, _em: string) {
@@ -771,6 +795,7 @@ conn_run :: proc(c: ^Conn) {
 		c.ssh_sess   = rex.ssh_session_retain(ctrl.ssh_sess)
 		sync.mutex_unlock(&c.lock)
 		rex.ssh_session_release(prev_sess)
+		c.paste_connection.store(paste_identity_next(), .Release)
 		c.state.store(.Ready, .Release)
 		conn_bootstrap(c, ctrl)
 		retries_send(c)

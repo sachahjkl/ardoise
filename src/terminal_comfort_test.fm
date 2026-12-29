@@ -1,9 +1,13 @@
 #module ardoise
 
+#import "base:target"
 #import "std:collections"
+#import "std:memory"
 #import "std:os"
+#import "std:strings"
 #import "std:testing"
 session :: #import "trame:testkit/session"
+#import "trame:platform"
 #import "trame:ui"
 termview :: #import "termview"
 
@@ -51,7 +55,8 @@ clipboard_paste_keeps_its_original_pane :: proc(t: ^testing.T) {
 	}
 	conn := Conn {panes = collections.map_make(u32, ^Pane_View, 2, os.heap_allocator())}
 	defer collections.destroy(&conn.panes)
-	_    = collections.set(&conn.panes, pane.id, &pane)
+	_ = collections.set(&conn.panes, pane.id, &pane)
+	conn.state.store(.Ready, .Release)
 	app := App {conn = &conn, focus = pane.id}
 	s := session.start(t, { user = &app, no_renderer = true, build = proc(s: ^session.Session) {
 				app := (^App)(s.user)
@@ -68,10 +73,165 @@ clipboard_paste_keeps_its_original_pane :: proc(t: ^testing.T) {
 	session.event(s, {kind = .Key_Press, key = .V, mods = {.Ctrl, .Shift}})
 	session.event(s, {kind = .Key_Release, key = .V, mods = {.Ctrl, .Shift}})
 	session.frame(s)
-	if !testing.expect(t, app.clipboard_paste.target == &pane) do return
+	if !testing.expect(t, app.paste_queue.first != nil && app.paste_queue.first.target.pane == &pane) do return
 	app.focus = 0
 	session.wait_until(s, &app, proc(_: ^session.Session, app: ^App) -> bool {
-			return app.clipboard_paste.target == nil
+			return app.paste_queue.first == nil
 		}, "the stale paste reply is consumed")
 	testing.expect_value(t, writes, 1)
+}
+
+@(test)
+drop_offer_path_then_text :: proc(t: ^testing.T) {
+	s, app := start_ui(t)
+	win    := app.main.win
+	if !testing.expect(t, platform.drop_target_enabled(win), "startup enables the drop target") do return
+
+	path :: "/tmp/dropped.txt"
+	text :: "next offer\nwith a line break"
+	pasted := collections.array_make(string, 1, os.heap_allocator())
+	defer {
+		for text in collections.to_slice(&pasted) { memory.free(text, os.heap_allocator()) }
+
+		collections.destroy(&pasted)
+	}
+	pane := Pane_View {id = 1}
+	pane.view.source.data = &pasted
+	pane.view.source.write = proc(data: rawptr, text: string) {
+		owned, _ := strings.clone(text, os.heap_allocator())
+		_         = collections.append((^collections.Array(string))(data), owned)
+	}
+	conn := Conn {panes = collections.map_make(u32, ^Pane_View, 1, os.heap_allocator())}
+	defer collections.destroy(&conn.panes)
+	_ = collections.set(&conn.panes, pane.id, &pane)
+	conn.state.store(.Ready, .Release)
+	app.conn, app.focus = &conn, pane.id
+	defer { app.conn, app.focus = nil, 0 }
+
+	files := collections.array_make(string, 1, context.temp_allocator)
+	defer collections.destroy(&files)
+	_ = collections.append(&files, path)
+	first, next := platform.Drag_Data {.files, text = "file offer fallback"}, platform.Drag_Data {.text}
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, {}, &first)) do return
+	if !testing.expect(t, platform.drop_inject(win, .Drop, {})) do return
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, {}, &next)) do return
+
+	events := platform.poll_events(win, false)
+	deposited, entered: u64
+
+	for e in events {
+		if e.kind == .Drop { deposited = e.drop_offer }
+		if e.kind == .Drop_Enter { entered = e.drop_offer }
+	}
+
+	if !testing.expect(t, deposited != 0 && entered != 0 && deposited != entered) do return
+	_ = app_input(&app.main, events)
+	session.wait_until(s, &pasted, proc(_: ^session.Session, pasted: ^collections.Array(string)) -> bool {
+			return pasted.count > 0
+		}, "the completed file drop reaches the pane")
+	if testing.expect_value(t, pasted.count, 1) { testing.expect_value(t, pasted.data[0], path) }
+	testing.expect_value(t, app.paste_preview.text, "")
+	testing.expect(t, platform.drop_data(win, deposited) == nil)
+	testing.expect(t, platform.drop_active(win, entered))
+
+	if !testing.expect(t, platform.drop_inject(win, .Drop, {})) do return
+	_ = app_input(&app.main, platform.poll_events(win, false))
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.paste_preview.text != ""
+		}, "the multiline text drop opens a preview")
+	testing.expect_value(t, pasted.count, 1)
+	testing.expect_value(t, app.paste_preview.text, text)
+	testing.expect(t, app.paste_preview.target == &pane)
+	testing.expect(t, !platform.drop_active(win, entered))
+}
+
+@(test)
+drop_offer_multiline_files_then_replacement :: proc(t: ^testing.T) {
+	s, app := start_ui(t)
+	win    := app.main.win
+	preview :: "'/tmp/first file' '/tmp/second\nfile'"
+	clipboard :: "clipboard after drop"
+	writes: int
+	pane := Pane_View {id = 1}
+	pane.view.source.data = &writes
+	pane.view.source.write = proc(data: rawptr, text: string) {
+		count := (^int)(data)
+		if text == clipboard && count^ == 0 { count^ = 1 } else { count^ = -1 }
+	}
+	conn := Conn {panes = collections.map_make(u32, ^Pane_View, 1, os.heap_allocator())}
+	defer collections.destroy(&conn.panes)
+	_ = collections.set(&conn.panes, pane.id, &pane)
+	conn.state.store(.Ready, .Release)
+	app.conn, app.focus = &conn, pane.id
+	defer { app.conn, app.focus = nil, 0 }
+
+	files := collections.array_make(string, 0, context.temp_allocator)
+	defer collections.destroy(&files)
+	_     = collections.append(&files, "/tmp/first file")
+	_     = collections.append(&files, "/tmp/second\nfile")
+	drop := platform.Drag_Data {.files}
+	session.set_clipboard(s, clipboard)
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, {}, &drop)) do return
+	if !testing.expect(t, platform.drop_inject(win, .Drop, {})) do return
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, {}, &drop)) do return
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Leave, {})) do return
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, {}, &drop)) do return
+	_ = app_input(&app.main, platform.poll_events(win, false))
+	paste_ask(app, win)
+	if !testing.expect(t, app.paste_queue.first != app.paste_queue.last,
+		"the clipboard paste queues behind the file drop") do return
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.paste_preview.text != ""
+		}, "the completed file drop opens a preview")
+	testing.expect_value(t, app.paste_preview.text, preview)
+	testing.expect_value(t, writes, 0)
+	testing.expect(t, platform.drop_active(win), "the replacement offer remains active")
+	session.wait_box(s, "confirm_cancel")
+	session.click(s, "confirm_cancel")
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.paste_queue.first == nil
+		}, "the cancelled preview releases the later clipboard paste")
+	testing.expect_value(t, writes, 1)
+}
+
+@(test)
+drop_offer_discards_stale_destination :: proc(t: ^testing.T) {
+	s, app := start_ui(t)
+	win    := app.main.win
+	writes: int
+	first := Pane_View {id = 1}
+	first.view.source.data  = &writes
+	first.view.source.write = proc(data: rawptr, _: string) { (^int)(data)^ += 1 }
+	second := Pane_View {id = 2}
+	second.view.source = first.view.source
+	conn := Conn {panes = collections.map_make(u32, ^Pane_View, 0, os.heap_allocator())}
+	defer collections.destroy(&conn.panes)
+	_ = collections.set(&conn.panes, first.id, &first)
+	_ = collections.set(&conn.panes, second.id, &second)
+	conn.state.store(.Ready, .Release)
+	app.conn, app.focus = &conn, first.id
+	defer { app.conn, app.focus = nil, 0 }
+
+	files := collections.array_make(string, 0, os.heap_allocator())
+	defer collections.destroy(&files)
+	_     = collections.append(&files, "/tmp/first")
+	_     = collections.append(&files, "/tmp/second")
+	drop := platform.Drag_Data {.files}
+	#if target.OS == .Darwin {
+		if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, {}, &drop, allowed = { .Move })) do return
+		if !testing.expect(t, platform.drop_inject(win, .Drop, {}, allowed = { .Move })) do return
+		_ = app_input(&app.main, platform.poll_events(win, false))
+		testing.expect(t, app.paste_queue.first == nil, "a Move-only source cannot queue a terminal paste")
+	}
+	if !testing.expect(t, platform.drop_inject(win, .Drop_Enter, {}, &drop)) do return
+	if !testing.expect(t, platform.drop_inject(win, .Drop, {})) do return
+	_ = app_input(&app.main, platform.poll_events(win, false))
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.paste_queue.first != nil && app.paste_queue.first.started
+		}, "the file worker starts before the pane changes")
+	app.focus = second.id
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.paste_queue.first == nil
+		}, "the completed drop with an outdated destination is discarded")
+	testing.expect_value(t, writes, 0)
 }

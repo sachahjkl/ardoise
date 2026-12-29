@@ -24,7 +24,7 @@ VT_COMMIT :: "0fa3d577a5614150ff8e2c152de5fb9d5c6d2dec"
 main :: proc() {
 	trace_mark(.Process)
 	args, _ := os.command_line_arguments(context.temp_allocator)
-	cli.exit(run(len(args) > 1 ?args[1:]: nil))
+	cli.exit(run(cli.launch_arguments(len(args) > 1 ?args[1:]: nil)))
 }
 
 USAGE :: `ardoise: a native terminal client for Rex

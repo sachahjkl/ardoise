@@ -114,17 +114,17 @@ App :: struct {
 	sidebar_width_em:    f32, // user-resized sidebar width in em (0: default SIDEBAR_EM)
 	sidebar_dragging:    bool, // true while dragging the sidebar resize handle
 	sidebar_auto_hidden: bool, // true when a narrow window auto-collapsed an open sidebar
-	clipboard_paste:     Clipboard_Paste,
-	paste_preview:       Paste_Preview,
-	quick_key:    platform.Key,
-	glyphs_seen:  bool, // (the start's trace: a frame drew a pane's text)
-	menu_host:    ^Host, // the host a right click opened the menu of
-	menu_tab:     u32, // the tab a right click opened the menu of
-	menu_pane:    u32, // the pane a right click opened the menu of, and where
-	menu_at:      [2]f32,
-	link_asked:   string, // a link that is not a web page, asked before it opens (owned)
-	rename:       Rename_What, // the rename prompt: of the session or of the tab
-	rename_field: ui.Line_Edit,
+	paste_queue, paste_retired: Paste_Queue,
+	paste_preview: Paste_Preview,
+	quick_key:     platform.Key,
+	glyphs_seen:   bool, // (the start's trace: a frame drew a pane's text)
+	menu_host:     ^Host, // the host a right click opened the menu of
+	menu_tab:      u32, // the tab a right click opened the menu of
+	menu_pane:     u32, // the pane a right click opened the menu of, and where
+	menu_at:       [2]f32,
+	link_asked:    string, // a link that is not a web page, asked before it opens (owned)
+	rename:        Rename_What, // the rename prompt: of the session or of the tab
+	rename_field:  ui.Line_Edit,
 	host_addr_field:    ui.Line_Edit, // "Add a computer": Host (required)
 	host_name_field:    ui.Line_Edit, // "Add a computer": Name (optional)
 	host_ssh_mode:      Ssh_Mode, // "Add / Edit computer": per-host SSH client override
@@ -363,7 +363,9 @@ app_close :: proc(app: ^App) {
 	ui.post_close(&app.main.state)
 	ui.tab_out_destroy(&app.tab_out)
 
-	for w in collections.to_slice(&app.tab_windows) { memory.free(w.paste.text, heap) }
+	paste_queue_retire(app, &app.paste_queue)
+
+	for &w in collections.to_slice(&app.tab_windows) { paste_queue_retire(app, &w.paste_queue) }
 
 	collections.destroy(&app.tab_windows)
 	#if target.OS == .Darwin {
@@ -375,6 +377,7 @@ app_close :: proc(app: ^App) {
 	hosts_free(app.hosts)
 	app.hosts, app.host, app.conn, app.model = nil, nil, nil, nil
 	#if target.OS != .Darwin { tasks.stop(&app.pool) }
+	paste_retired_destroy(app)
 	prefs_page.updates_stop(&app.updates)
 	devtools.stop(app.devtools)
 	ui.chores_stop()
@@ -402,7 +405,6 @@ app_free :: proc(app: ^App) {
 	memory.free(app.status, heap)
 	memory.free(app.exe, heap)
 	memory.free(app.link_asked, heap)
-	memory.free(app.paste_preview.text, heap)
 	memory.free(app.host_add_error, heap)
 	memory.free(app.last_session_path, heap)
 

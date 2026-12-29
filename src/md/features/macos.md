@@ -25,6 +25,9 @@ Ardoise uses the same Rex control and data protocols as on Linux and Windows. An
 plain TCP endpoint identifies a running Rex server. The client never starts Rex or creates a shell at startup on
 macOS. Rex still decides which requests the connected user can perform.
 
+Trame removes the LaunchServices process serial number before setup and option handling.
+The server override and early commands then use the same path as terminal launches.
+
 A Finder launch without a server override opens the saved server list. If no server is connected, the window
 offers Add a computer and explains that it needs a running Rex server. A new address belongs to this Mac's
 saved list. A worker validates and saves it, then starts the same connection and retry cycle as for saved hosts.

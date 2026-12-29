@@ -18,6 +18,7 @@ termview :: #import "termview"
 
 app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	app := (^App)(h.user)
+	if app.quit do return events
 	if h != &app.main {
 		for &w in collections.to_slice(&app.tab_windows) {
 			if w.win != h.win do continue
@@ -38,7 +39,7 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event, command_keys: ^p
 	app     := (^App)(h.user)
 	kept    := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	st      := &h.state
-	covered := (h == &app.main && app.settings_open) || ui.palette_is_open(&app.palette) || st.modals_open.count > 0 || st.menus.count > 0
+	covered := terminal_covered(app, st, h == &app.main)
 	find_open_now := ui.find_is_open(st, 0)
 	find_has_keys := find_open_now && (st.find.in_bar || st.find.focus_field)
 	keyboard      := (covered || find_has_keys || (h == &app.main && sidebar_filter_focused(app))) ? nil: focused_pane(app)
@@ -50,7 +51,7 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event, command_keys: ^p
 				if keyboard != nil && e.kind == .Key_Press && e.mods == { .Ctrl } {
 					#partial switch e.key {
 					case .C: copy_selection(app); continue
-					case .V: paste_ask(app); continue
+					case .V: paste_ask(app, h.win); continue
 					case .A: select_all_of(keyboard); continue
 					}
 				}
@@ -85,40 +86,31 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event, command_keys: ^p
 			pv = keyboard
 			if pv != nil { out = termview.event(&pv.view, e) }
 		case .Drop_Enter, .Drop_Over:
-			if !covered && pane_at(app, e.pos) != nil {
-				if dd := platform.drop_data(h.win); dd != nil && (dd.files.count > 0 || dd.text != "") {
-					platform.drop_set_effect(h.win, .Copy)
-				} else {
-					platform.drop_set_effect(h.win, nil)
+			if e.drop_offer == 0 do continue
+			effect: Maybe(platform.Drop_Effect)
+			if !covered && terminal_drop_allowed(e) && pane_at(app, e.pos) != nil {
+				if platform.drop_has_files(h.win, e.drop_offer) {
+					effect = .Copy
+				} else if data := platform.drop_data(h.win, e.drop_offer); data != nil && data.text != "" {
+					effect = .Copy
 				}
-			} else {
-				platform.drop_set_effect(h.win, nil)
 			}
+			platform.drop_set_effect(h.win, effect, e.drop_offer)
 			continue
 		case .Drop_Leave:
-			platform.drop_data_release(h.win)
+			if e.drop_offer != 0 { platform.drop_data_release(h.win, e.drop_offer) }
 			continue
 		case .Drop:
-			if !covered {
-				target_pv := pane_at(app, e.pos)
-				if target_pv == nil { target_pv = focused_pane(app) }
-				if target_pv != nil {
-					if dd := platform.drop_data(h.win); dd != nil {
-						if dd.files.count > 0 {
-							quoted := shell_quote_paths(collections.to_slice(&dd.files), context.temp_allocator)
-							if quoted != "" {
-								if target_pv.id != app.focus { pane_focus(app, target_pv.id) }
-								paste_request(app, target_pv, quoted)
-							}
-						} else if dd.text != "" {
-							if target_pv.id != app.focus { pane_focus(app, target_pv.id) }
-							paste_request(app, target_pv, dd.text)
-						}
-					}
-				}
-			}
-			platform.drop_data_release(h.win)
-			host_settle(app)
+			if e.drop_offer == 0 do continue
+			batch := platform.drop_data_take(h.win, e.drop_offer)
+			defer platform.drop_batch_destroy(&batch)
+			if batch.data.offer == 0 || covered || !terminal_drop_allowed(e) do continue
+			if batch.data.files.count == 0 && batch.data.text == "" do continue
+			target_pane := pane_at(app, e.pos)
+			if target_pane == nil { target_pane = focused_pane(app) }
+			if target_pane == nil do continue
+			if target_pane.id != app.focus { pane_focus(app, target_pane.id) }
+			paste_drop(app, h.win, target_pane, &batch)
 			continue
 		case .Key_Release, .Text:
 			pv = keyboard
@@ -140,7 +132,7 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event, command_keys: ^p
 				if text := termview.selection_text(&pv.view, context.temp_allocator); text != "" { ui.window_clipboard_set(text) }
 			}
 		}
-		outcome(app, pv, out, e.pos)
+		outcome(app, h.win, pv, out, e.pos)
 		if out == .Ignored { _ = collections.append(&kept, e) }
 	}
 
@@ -148,13 +140,24 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event, command_keys: ^p
 	return collections.to_slice(&kept)
 }
 
+terminal_covered :: proc(app: ^App, state: ^ui.State, main: bool) -> bool {
+	return (main && app.settings_open) || ui.palette_is_open(&app.palette) || state.modals_open.count > 0 || state.menus.count > 0
+}
+
 @(private = "file")
-outcome :: proc(app: ^App, pv: ^Pane_View, out: termview.Outcome, at: [2]f32) {
+terminal_drop_allowed :: proc(event: platform.Event) -> bool {
+	#if target.OS == .Darwin { return .Copy in event.drop_allowed }
+	_ = event
+	return true
+}
+
+@(private = "file")
+outcome :: proc(app: ^App, win: ^platform.Window, pv: ^Pane_View, out: termview.Outcome, at: [2]f32) {
 	if pv == nil do return
 	switch out {
 	case .Ignored, .Taken:
 	case .Copy: copy_selection(app)
-	case .Paste: paste_ask(app)
+	case .Paste: paste_ask(app, win)
 	case .Menu: app.menu_pane, app.menu_at = pv.id, at; ui.menu_open(PANE_MENU, at)
 	case .Open_Link:
 		open_target(app, pv, pv.view.link_uri, pv.view.link_path)
@@ -254,15 +257,15 @@ PANE_MENU :: "###pane_menu"
 // Shell-quotes dropped file paths (space-separated) so dropping files onto a terminal inserts safe arguments.
 shell_quote_paths :: proc(paths: []string, allocator: Allocator = context.temp_allocator) -> string {
 	if len(paths) == 0 do return ""
-	b := strings.builder_make(64, allocator)
+	b := strings.builder_make(0, allocator)
 
-	for p, i in paths {
+	for p in paths {
 		if p == "" do continue
-		if i > 0 { _ = strings.builder_write_byte(&b, ' ') }
+		if strings.builder_len(&b) > 0 { _ = strings.builder_write_byte(&b, ' ') }
 		needs_quote := false
 
 		for ch in p {
-			if ch == ' ' || ch == '\t' || ch == '\'' || ch == '"' || ch == '\\' || ch == '$' || ch == '`' || ch == '(' || ch == ')' || ch == '&' || ch == ';' || ch == '|' || ch == '<' || ch == '>' || ch == '*' || ch == '?' || ch == '[' || ch == ']' || ch == '#' || ch == '!' {
+			if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\'' || ch == '"' || ch == '\\' || ch == '$' || ch == '`' || ch == '(' || ch == ')' || ch == '&' || ch == ';' || ch == '|' || ch == '<' || ch == '>' || ch == '*' || ch == '?' || ch == '[' || ch == ']' || ch == '#' || ch == '!' {
 				needs_quote = true
 				break
 			}

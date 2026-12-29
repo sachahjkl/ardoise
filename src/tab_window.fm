@@ -1,5 +1,6 @@
 #module ardoise
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
@@ -21,13 +22,14 @@ Tab_Window :: struct {
 	command_keys: platform.Keys,
 	at: Maybe([2]int),
 	focus, built, zoomed: u32,
-	paste: Paste_Preview,
-	clipboard_paste: Clipboard_Paste,
+	paste:       Paste_Preview,
+	paste_queue: Paste_Queue,
 }
 
 tab_instance :: proc(a: Tab_Address) -> string { return fmt.temp("{}-{}-{}", a.host, a.session, a.tab) }
 
 tab_windows_init :: proc(app: ^App) {
+	terminal_drop_enable(app.main.win)
 	app.tab_windows = collections.array_make(Tab_Window, 0, os.heap_allocator())
 	ui.view_register(&app.views, TAB_VIEW, tab_window_build, {title = APP_TITLE, first = .External,
 			external_strip_em = TAB_BAR_EM,
@@ -39,6 +41,15 @@ tab_windows_init :: proc(app: ^App) {
 			return {ground = color_of((^App)(user).colors.background)}
 		},
 		frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) } }
+}
+
+@(private = "file")
+terminal_drop_enable :: proc(win: ^platform.Window) {
+	#if target.OS == .Darwin {
+		// Scripted tab drags still need Move.
+		if !platform.is_offscreen(win) { platform.drop_target_effects(win, { .Copy }) }
+	}
+	_ = platform.drop_target_enable(win, true)
 }
 
 tab_drag_card :: proc(user: rawptr, tab: u64) {
@@ -66,9 +77,10 @@ tab_drag_card :: proc(user: rawptr, tab: u64) {
 
 terminal_frame :: proc(app: ^App) {
 	host.host_frame(&app.main)
+	paste_retired_follow(app)
 
 	for &w in collections.to_slice(&app.tab_windows) {
-		if w.win != nil && !platform.drop_target_enabled(w.win) { platform.drop_target_enable(w.win, true) }
+		if w.win != nil && !platform.drop_target_enabled(w.win) { terminal_drop_enable(w.win) }
 		if at, ok := w.at.?; ok && w.win != nil {
 			platform.move_window(w.win, at.x, at.y)
 			w.at = nil
@@ -123,8 +135,9 @@ main_tab_follow :: proc(app: ^App) {
 
 tab_forget :: proc(app: ^App, i: int) {
 	app.sidebar.dirty = true
-	w := app.tab_windows.data[i]
-	memory.free(w.paste.text, os.heap_allocator())
+	w := &app.tab_windows.data[i]
+	paste_dialog_close(app, &w.paste_queue, w.paste)
+	paste_queue_retire(app, &w.paste_queue)
 	if w.win != nil { ui.tab_out_window_gone(&app.tab_out, w.win) }
 	ui.view_close(&app.views, TAB_VIEW, tab_instance(w.address))
 	collections.ordered_remove(&app.tab_windows, i)
@@ -287,8 +300,8 @@ tab_enter :: proc(app: ^App, w: ^Tab_Window, h: ^Host) -> Tab_Selection {
 	app.host, app.conn, app.model = h, h.conn, h.model
 	app.session, app.focus, app.focus_built, app.pane_zoomed = w.address.session, w.focus, w.built, w.zoomed
 	app.drawing_tab = w.address.tab != 0 ?w.address.tab: w.selected
-	app.paste_preview, w.paste = w.paste, app.paste_preview
-	app.clipboard_paste, w.clipboard_paste = w.clipboard_paste, app.clipboard_paste
+	app.paste_preview, w.paste     = w.paste, app.paste_preview
+	app.paste_queue, w.paste_queue = w.paste_queue, app.paste_queue
 	return old
 }
 
@@ -297,8 +310,8 @@ tab_leave :: proc(app: ^App, w: ^Tab_Window, old: Tab_Selection) {
 	app.host, app.conn, app.model = old.h, old.conn, old.model
 	app.session, app.focus, app.focus_built, app.pane_zoomed = old.session, old.focus, old.built, old.zoomed
 	app.drawing_tab = 0
-	app.paste_preview, w.paste = w.paste, app.paste_preview
-	app.clipboard_paste, w.clipboard_paste = w.clipboard_paste, app.clipboard_paste
+	app.paste_preview, w.paste     = w.paste, app.paste_preview
+	app.paste_queue, w.paste_queue = w.paste_queue, app.paste_queue
 }
 
 tab_window_build :: proc(v: ^ui.View, app: ^App) {

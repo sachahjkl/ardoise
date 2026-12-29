@@ -45,9 +45,12 @@ jobs:
         id: app
         with:
           program: ardoise
-      - name: Check the deployment target
+      - name: Check the deployment target and launch arguments
         run: |
           set -euo pipefail
+          # Synthetic LaunchServices process serial number. Only its format matters.
+          launchservices_process_number="-psn_0_1"
+          nice -n 16 ./build/ardoise "$launchservices_process_number" --version | cmp - <(printf '%s %s\n' 'ardoise' "${{ steps.app.outputs.version }}")
           xcrun vtool -show-build build/ardoise | grep -Eq '^[[:space:]]*minos[[:space:]]+13\.0(\.0)?$'
       - uses: ./ext/trame/.github/actions/package-darwin
         timeout-minutes: 20
@@ -92,6 +95,14 @@ jobs:
           name: ardoise-first-window
           path: build/session/darwin_first_window_*/failure*
           if-no-files-found: error
+      - name: Keep consecutive drops separate in one event poll
+        timeout-minutes: 5
+        env:
+          FORMULA_TEST_FILTER: drop_offer_
+        run: |
+          set -euo pipefail
+          ./build/test_src 2>&1 | tee "$RUNNER_TEMP/drop-offer.log"
+          grep -Fx 'PASS 3 FAIL 0 TOTAL 3' "$RUNNER_TEMP/drop-offer.log"
       - name: Check native menu installation and command dispatch
         timeout-minutes: 10
         env:

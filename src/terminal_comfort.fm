@@ -1,11 +1,14 @@
 #module ardoise
 
+#import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
+host :: #import "trame:host"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
+#import "trame:tasks"
 #import "trame:ui"
 termview :: #import "termview"
 
@@ -131,41 +134,152 @@ open_target :: proc(app: ^App, pv: ^Pane_View, text: string, path: bool) {
 PASTE_CONFIRM :: "ardoise_paste"
 Paste_Preview :: struct { target: ^Pane_View, text: string, opened: bool }
 
-Clipboard_Paste :: struct {
-	target:      ^Pane_View,
-	request_due: bool,
+Paste_Target :: struct {
+	window:     ^platform.Window,
+	connection: ^Conn,
+	connection_identity: u64,
+	pane: ^Pane_View,
+	pane_identity: u64,
+	session, tab:  u32,
+}
+
+// Identities make pointer comparisons safe even when the allocator reuses an address.
+@(private) paste_identity: Atomic(u64)
+paste_identity_next :: proc() -> u64 { return paste_identity.add(1, .Relaxed) + 1 }
+
+// Closing a detached window splices its queue into the retired queue without walking it.
+Paste_Queue :: struct { first, last: ^Paste_Job }
+Paste_Job :: struct {
+	next:     ^Paste_Job,
+	identity: u64,
+	target:   Paste_Target,
+	drop, started: bool,
+	ready:         Atomic(bool),
+	wake:  ^ui.State,
+	batch: platform.Drop_Batch,
+	text, bracketed, plain: string,
+	multiline: bool,
+}
+
+@(private = "file")
+paste_job_add :: proc(app: ^App, win: ^platform.Window, pane: ^Pane_View) -> ^Paste_Job {
+	conn := app.conn
+	if app.quit || win == nil || platform.is_closed(win) || conn == nil do return nil
+	identity := conn.paste_connection.load(.Acquire)
+	if conn.state.load(.Acquire) != .Ready do return nil
+	tab := shown_tab(app)
+	if pane.conn != nil && (tab == nil || tab_pane(tab, pane.id) == nil) do return nil
+	job         := memory.new(Paste_Job, os.heap_allocator()) or { return nil }
+	job.identity = paste_identity_next()
+	job.target   = {win, conn, identity, pane, pane.paste_identity, app.session, tab != nil ?tab.id: 0}
+	queue       := &app.paste_queue
+	if queue.last == nil { queue.first = job } else { queue.last.next = job }
+	queue.last = job
+	return job
+}
+
+paste_drop :: proc(app: ^App, win: ^platform.Window, pane: ^Pane_View, batch: ^platform.Drop_Batch) {
+	job := paste_job_add(app, win, pane)
+	if job == nil do return
+	job.drop, job.batch, batch^ = true, batch^, {}
+	job.wake = &app.main.state
 }
 
 @(nonblocking)
-paste_ask :: proc(app: ^App) {
+paste_ask :: proc(app: ^App, window: ^platform.Window = nil) {
 	pane := focused_pane(app)
 	if pane == nil do return
-	app.clipboard_paste = {target = pane, request_due = true}
-	ui.wake_within(ui.current_state(), 1)
+	state := ui.current_state()
+	win   := window
+	if win == nil && state != nil { win = state.window }
+	if paste_job_add(app, win, pane) != nil && state != nil { ui.keep_animating() }
 }
 
-@(private = "file", active, nonblocking)
-clipboard_paste_follow :: proc(app: ^App) {
-	paste := &app.clipboard_paste
-	if paste.target == nil do return
-	key := ui.key_from_string(0, "ardoise_terminal_paste")
-	if paste.request_due {
-		paste.request_due = false
-		if !ui.paste_request(key) { paste^ = {} }
-		return
+@(private = "file")
+drop_prepare :: proc(data: rawptr) {
+	job  := (^Paste_Job)(data)
+	text := job.batch.data.text
+	if job.batch.data.files.count > 0 {
+		text = shell_quote_paths(collections.to_slice(&job.batch.data.files))
 	}
-	if answer, ready := ui.paste_answer(key); ready {
-		target := paste.target
-		paste^  = {}
-		if answer.kind == .Text && target == focused_pane(app) { paste_request(app, target, answer.text) }
+	heap := os.heap_allocator()
+	if text != "" {
+		job.text, _   = strings.clone(text, heap)
+		job.multiline = strings.contains_rune(text, '\r') || strings.contains_rune(text, '\n')
+		job.bracketed = termview.paste_encode(text, true, heap)
+		if job.multiline { job.plain, _ = strings.clone(termview.paste_encode(text, false), heap) }
+	}
+	platform.drop_batch_destroy(&job.batch)
+	wake := job.wake
+	job.ready.store(true, .Release)
+	// Only the main state stays alive until the workers stop. The destination is checked by its own build.
+	_ = ui.post(wake, proc(_: rawptr, _: u64) {})
+}
+
+@(private = "file")
+paste_target :: proc(app: ^App, state: ^ui.State, target: Paste_Target) -> ^Pane_View {
+	if app.quit || state.window == nil || state.window != target.window || platform.is_closed(state.window) do return nil
+	conn := app.conn
+	if conn == nil || conn != target.connection || conn.state.load(.Acquire) != .Ready ||
+	conn.paste_connection.load(.Acquire) != target.connection_identity || app.session != target.session do return nil
+	pane := focused_pane(app)
+	if pane == nil || pane != target.pane || pane.paste_identity != target.pane_identity || pane.gone.load(.Acquire) do return nil
+	tab := shown_tab(app)
+	if tab == nil {
+		if target.tab != 0 || pane.conn != nil do return nil
+	} else if tab.id != target.tab || tab_pane(tab, pane.id) == nil { return nil }
+	return pane
+}
+
+@(private = "file")
+paste_queue_pop :: proc(queue: ^Paste_Queue) {
+	job        := queue.first
+	queue.first = job.next
+	if queue.first == nil { queue.last = nil }
+	heap := os.heap_allocator()
+	platform.drop_batch_destroy(&job.batch)
+	memory.free(job.text, heap)
+	memory.free(job.bracketed, heap)
+	memory.free(job.plain, heap)
+	memory.free(job, heap)
+}
+
+paste_queue_retire :: proc(app: ^App, queue: ^Paste_Queue) {
+	if queue.first == nil do return
+	retired := &app.paste_retired
+	if retired.last == nil { retired.first = queue.first } else { retired.last.next = queue.first }
+	retired.last = queue.last
+	queue^       = {}
+}
+
+paste_dialog_close :: proc(app: ^App, queue: ^Paste_Queue, preview: Paste_Preview) {
+	if preview.opened && queue.first != nil {
+		ui.view_close(&app.views, PASTE_CONFIRM, fmt.temp("{}", queue.first.identity))
 	}
 }
 
-paste_request :: proc(app: ^App, pv: ^Pane_View, text: string) {
-	if text == "" || app.paste_preview.text != "" do return
-	if termview.paste_direct(&pv.view, text) do return
-	copy, _ := strings.clone(text, os.heap_allocator())
-	app.paste_preview = {target = pv, text = copy}
+paste_retired_follow :: proc(app: ^App) {
+	queue := &app.paste_retired
+	job   := queue.first
+	if job == nil || (job.drop && job.started && !job.ready.load(.Acquire)) do return
+	paste_queue_pop(queue)
+	if queue.first != nil { host.host_settle(&app.main) }
+}
+
+paste_retired_destroy :: proc(app: ^App) {
+	for app.paste_retired.first != nil { paste_queue_pop(&app.paste_retired) }
+}
+
+@(private = "file")
+drop_paste_write :: proc(pane: ^Pane_View, bytes: ^string, connection_identity: u64) {
+	if bytes^ == "" do return
+	if pane.conn != nil {
+		conn_input_owned(pane.conn, pane.session_rex_id, pane.rex_id, bytes^, connection_identity)
+		bytes^ = ""
+	} else {
+		termview.write(&pane.view, bytes^)
+	}
+	termview.typed_follow(&pane.view)
 }
 
 paste_excerpt :: proc(text: string) -> string {
@@ -181,24 +295,74 @@ paste_excerpt :: proc(text: string) -> string {
 }
 
 extras_build :: proc(app: ^App) {
-	clipboard_paste_follow(app)
-	p := &app.paste_preview
-	if p.text == "" do return
-	if !p.opened {
-		lines := strings.split(paste_excerpt(p.text), "\n", context.temp_allocator) or_else nil
-		if len(lines) > 0 && lines[len(lines) - 1] == "" { lines = lines[:len(lines) - 1] }
-		ui.confirm_open(PASTE_CONFIRM, {title = i18n.tr("Paste multiple lines?"),
-				note = i18n.tr("Line breaks can run commands immediately."), .lines, act = i18n.tr("Paste")})
-		p.opened = true
+	queue := &app.paste_queue
+	job   := queue.first
+	if job == nil || app.quit do return
+	state   := ui.current_state()
+	pane    := paste_target(app, state, job.target)
+	preview := &app.paste_preview
+
+	if preview.opened {
+		instance := fmt.temp("{}", job.identity)
+		if pane == nil { ui.view_close(ui.views(), PASTE_CONFIRM, instance) }
+		answer := pane == nil ?ui.Confirm_Answer.Cancelled: ui.confirm_answer(PASTE_CONFIRM, instance)
+		if answer == .None do return
+		if answer == .Confirmed && pane != nil {
+			if job.drop {
+				#partial switch termview.paste_mode(&pane.view, job.multiline, confirmed = true) {
+				case .Plain: drop_paste_write(pane, &job.plain, job.target.connection_identity)
+				case .Bracketed: drop_paste_write(pane, &job.bracketed, job.target.connection_identity)
+				}
+			} else { termview.paste(&pane.view, job.text) }
+		}
+		preview^ = {}
+		paste_queue_pop(queue)
+		if queue.first != nil { ui.keep_animating() }
 		return
 	}
-	answer := ui.confirm_answer(PASTE_CONFIRM)
-	if answer == .None do return
-	if answer == .Confirmed {
-		if pv := focused_pane(app); pv != nil && pv == p.target && pane_shown(app, pv.id) {
-			termview.paste(&pv.view, p.text)
+
+	if job.drop {
+		if job.started && !job.ready.load(.Acquire) do return
+		if pane != nil && !terminal_covered(app, state, state.window == app.main.win) {
+			if !job.started {
+				job.started = tasks.submit(&app.pool, drop_prepare, job)
+				if !job.started { ui.keep_animating() }
+				return
+			}
+			switch termview.paste_mode(&pane.view, job.multiline) {
+			case .Ignore:
+			case .Plain: drop_paste_write(pane, &job.text, job.target.connection_identity)
+			case .Bracketed: drop_paste_write(pane, &job.bracketed, job.target.connection_identity)
+			case .Confirm: preview.text = job.text
+			}
+		}
+	} else {
+		key := ui.key_from_string(0, "ardoise_terminal_paste")
+		if !job.started {
+			if pane != nil {
+				job.started = ui.paste_request(key)
+				if job.started do return
+			}
+		} else {
+			answer, ready := ui.paste_answer(key)
+			// A text field can supersede the terminal's clipboard request in this state.
+			if !ready && state.paste.key == key && state.paste.step != .Idle do return
+			if ready && answer.kind == .Text && pane != nil && !termview.paste_direct(&pane.view, answer.text) {
+				job.text, _  = strings.clone(answer.text, os.heap_allocator())
+				preview.text = job.text
+			}
 		}
 	}
-	memory.free(p.text, os.heap_allocator())
-	p^ = {}
+
+	if preview.text != "" {
+		lines := strings.split(paste_excerpt(preview.text), "\n", context.temp_allocator) or_else nil
+		if len(lines) > 0 && lines[len(lines) - 1] == "" { lines = lines[:len(lines) - 1] }
+		ui.confirm_open(PASTE_CONFIRM, {title = i18n.tr("Paste multiple lines?"),
+				note = i18n.tr("Line breaks can run commands immediately."), .lines, act = i18n.tr("Paste")},
+			fmt.temp("{}", job.identity))
+		preview.target, preview.opened = pane, true
+		return
+	}
+	paste_queue_pop(queue)
+	if queue.first != nil { ui.keep_animating() }
 }

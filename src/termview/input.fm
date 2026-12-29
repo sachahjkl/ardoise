@@ -176,6 +176,10 @@ key_event :: proc(v: ^View, e: platform.Event) -> Outcome {
 @(private)
 send_typed :: proc(v: ^View, s: string) {
 	write(v, s)
+	typed_follow(v)
+}
+
+typed_follow :: proc(v: ^View) {
 	scroll_bottom(v)
 	selection_drop(v)
 }
@@ -282,21 +286,34 @@ xterm_key :: proc(k: Key_Input, app_cursor: bool, buf: []u8) -> string {
 // What is pasted, as the program asked for it. Without the brackets, a line break in a paste runs what comes before it:
 // line ends are then returns, as typed.
 paste_text :: proc(v: ^View, s: string, allocator: Allocator = context.temp_allocator) -> string {
-	if .Bracketed_Paste in modes(v) { return fmt.to_string("\x1b[200~{}\x1b[201~", s, allocator = allocator) }
+	return paste_encode(s, .Bracketed_Paste in modes(v), allocator)
+}
+
+paste_encode :: proc(s: string, bracketed: bool, allocator: Allocator = context.temp_allocator) -> string {
+	if bracketed { return fmt.to_string("\x1b[200~{}\x1b[201~", s, allocator = allocator) }
 	flat, _ := strings.replace_all(s, "\r\n", "\r", allocator)
 	flat, _  = strings.replace_all(flat, "\n", "\r", allocator)
 	return flat
 }
 
+Paste_Mode :: enum { Ignore, Plain, Bracketed, Confirm }
+
+paste_mode :: proc(v: ^View, multiline: bool, confirmed: bool = false) -> Paste_Mode {
+	if !typed(v) do return .Ignore
+	if .Bracketed_Paste in modes(v) do return .Bracketed
+	if multiline && !confirmed do return .Confirm
+	return .Plain
+}
+
 // Check the mode once. A change between checking and encoding must not turn a paste into returns.
 paste_direct :: proc(v: ^View, s: string) -> bool {
-	if !typed(v) || s == "" do return true
-	if !strings.contains_rune(s, '\r') && !strings.contains_rune(s, '\n') {
-		paste(v, s)
-		return true
+	if s == "" do return true
+	switch paste_mode(v, strings.contains_rune(s, '\r') || strings.contains_rune(s, '\n')) {
+	case .Ignore: return true
+	case .Plain: send_typed(v, s)
+	case .Bracketed: send_typed(v, paste_encode(s, true))
+	case .Confirm: return false
 	}
-	if .Bracketed_Paste not_in modes(v) do return false
-	send_typed(v, fmt.temp("\x1b[200~{}\x1b[201~", s))
 	return true
 }
 
