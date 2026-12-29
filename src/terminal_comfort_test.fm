@@ -149,7 +149,7 @@ drop_offer_path_then_text :: proc(t: ^testing.T) {
 drop_offer_multiline_files_then_replacement :: proc(t: ^testing.T) {
 	s, app := start_ui(t)
 	win    := app.main.win
-	preview :: "'/tmp/first file' '/tmp/second\nfile'"
+	preview :: "\"/tmp/first file\" \"/tmp/second\nfile\"" #if target.OS == .Windows else "'/tmp/first file' '/tmp/second\nfile'"
 	clipboard :: "clipboard after drop"
 	writes: int
 	pane := Pane_View {id = 1}
