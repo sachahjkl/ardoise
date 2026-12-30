@@ -114,7 +114,7 @@ jobs:
           codesign --verify --deep --strict "$rex_app"
           helper="$rex_app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
           test -x "$helper"
-          xcrun lipo -verify_arch arm64 "$helper"
+          xcrun lipo "$helper" -verify_arch arm64
 
           # Require the mounted helper's status to identify the exact private socket and foreground PID.
           nice -n 16 formula --threads 2 build tools/ardoisetool --target darwin \
