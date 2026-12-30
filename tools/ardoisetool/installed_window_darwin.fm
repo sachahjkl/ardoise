@@ -30,7 +30,7 @@ run_installed_window :: proc(args: []string) -> cli.Exit {
 	helper := os.canonical_path(args[2], a) or { return installed_window_failure("cannot resolve the Rex helper") }
 	// Allow time for the runner to run a system identification tool under load.
 	CHECK_LIMIT :: 5 * time.Second
-	if !toolbox.run({ "/usr/bin/lipo", "-verify_arch", "arm64", helper }, { limit = CHECK_LIMIT }) {
+	if !toolbox.run({ "/usr/bin/lipo", helper, "-verify_arch", "arm64" }, { limit = CHECK_LIMIT }) {
 		return installed_window_failure("the Rex helper must support arm64")
 	}
 	fixture: Installed_Fixture
