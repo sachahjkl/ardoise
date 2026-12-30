@@ -9,6 +9,9 @@ Use Trame's WebSocket client for WSS. Network.framework verifies the host with s
 subprotocol for each control or data upgrade. Bound the wait for Rex's first message separately from Trame's HTTP
 upgrade. After the handshake, the idle reader waits for messages or shutdown.
 Close the transport before joining the control sender. Closing wakes pending writes and completes pending replies.
+The Unix test peer sends a partial frame to keep the reader busy. After the pong, the client sends one more request.
+The peer must read that request and leave it unanswered before checking for EOF. This separates a successful send
+from the callback that reports the local close.
 
 Use `/usr/bin/ssh` for explicit SSH endpoints. An owned child forwards a socket in a private temporary directory to
 Rex's remote Unix socket. The control connection owns the forward; pane streams reuse its local address.

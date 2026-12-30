@@ -203,6 +203,16 @@ peer_upgrade :: proc(wire: ^Peer_Wire, mode: Peer_Mode, path, protocol: string) 
 }
 
 @(private = "file")
+peer_request_id :: proc(wire: ^Peer_Wire, method: string) -> string {
+	payload: [TEST_WIRE_BYTES]u8
+	request, received := peer_receive(wire, payload, .Text)
+	if !received do return ""
+	call, failure := json.parse(string(request), allocator = context.temp_allocator)
+	if failure.kind != .None || jstr(call, "type") != "request" || jstr(call, "method") != method do return ""
+	return jstr(call, "id")
+}
+
+@(private = "file")
 peer_control :: proc(wire: ^Peer_Wire, mode: Peer_Mode) -> string {
 	payload: [TEST_WIRE_BYTES]u8
 	hello, ok := peer_receive(wire, payload, .Text)
@@ -217,11 +227,8 @@ peer_control :: proc(wire: ^Peer_Wire, mode: Peer_Mode) -> string {
 		return ""
 	}
 	if !peer_send(wire, .Text, transmute([]u8) welcome) do return "could not send control welcome"
-	request, received := peer_receive(wire, payload, .Text)
-	if !received do return "missing masked request"
-	call, call_error := json.parse(string(request), allocator = context.temp_allocator)
-	id := jstr(call, "id")
-	if call_error.kind != .None || id == "" || jstr(call, "type") != "request" || jstr(call, "method") != "test.echo" do return "invalid control request"
+	id := peer_request_id(wire, "test.echo")
+	if id == "" do return "missing or invalid masked echo request"
 	reply := fmt.temp(`{{"type":"response","id":{},"payload":{{"echo":true}}}}`, json_quote(id))
 	if !peer_send(wire, .Text, transmute([]u8) reply) do return "could not send control reply"
 	return ""
@@ -268,6 +275,8 @@ serve_peer :: proc(peer: ^Darwin_Peer, wire: ^Peer_Wire) -> string {
 		peer.state.store(u32(Peer_State.Pong), .Release)
 		sync.futex_broadcast(&peer.state)
 	}
+	// The client sends this request after Pong. Only the local close can complete it.
+	if peer.mode == .Control && peer_request_id(wire, "test.pending") == "" do return "missing or invalid masked pending request"
 	extra: [1]u8
 	if wire.count != 0 || peer_read(wire, extra) != 0 do return "client did not shut down the socket"
 	return ""
