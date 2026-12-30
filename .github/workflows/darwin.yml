@@ -137,6 +137,7 @@ jobs:
           nice -n 16 ./build/ardoisetool installed-window "$app" build/macos/connected.png "$helper"
           test -s build/macos/connected.png
           sips -g format build/macos/connected.png | grep -Eq '^[[:space:]]*format: png$'
+          ./build/ardoisetool verify-terminal-text build/macos/connected.png
           hdiutil detach "$rex_mount"
       - name: Check Darwin input, discovery, instance forwarding and transport
         timeout-minutes: 10

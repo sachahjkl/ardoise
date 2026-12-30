@@ -5,7 +5,12 @@ Trame waits for the application's ready frame, confirms that WindowServer shows 
 Ardoise's ready callback requires a loaded pane from the active connection and a visible glyph from its last draw.
 The pane must hold keyboard focus in the main window's current build.
 The terminal view records that fact during its normal row draw. The callback never scans pane contents.
-A chooser, a blank terminal and a terminal without focus cannot pass.
+A chooser and a terminal without focus cannot pass.
+
+The draw callback can record a glyph even if Metal omits the retained row.
+Rex first confirms the exact fixture text in the active terminal.
+Then check the WindowServer capture for a line of glyph strokes in the terminal.
+Exclude the title, sidebar and pane controls. A cursor alone cannot pass.
 
 The workflow uses Trame to package and check the ad hoc signature and the macOS 13 deployment target.
 Copy the app from the final disk image into a private directory. Verify the copied signature before launching.

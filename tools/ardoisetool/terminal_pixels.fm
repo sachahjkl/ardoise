@@ -1,0 +1,23 @@
+#module ardoisetool
+
+fmt :: #import "std:format"
+cdp :: #import "trame:cdp"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+@(private)
+verify_terminal_text :: proc(args: []string) -> cli.Exit {
+	// The first terminal row starts below the title and to the right of the sidebar.
+	// Sample the middle half of the window to exclude pane controls at either scale.
+	LEFT :: 0.25
+	TOP :: 0.05
+	RIGHT :: 0.75
+	BOTTOM :: 0.20
+	picture, ok := cdp.png_read(args[0])
+	if !ok do return toolbox.done(fmt.temp("cannot decode the terminal capture {:q}", args[0]))
+	defer cdp.picture_destroy(&picture)
+	width, height := f64(picture.width), f64(picture.height)
+	lines         := cdp.text_bands(picture, {int(width * LEFT), int(height * TOP)}, {int(width * RIGHT), int(height * BOTTOM)})
+	if lines == 0 do return toolbox.done(fmt.temp("terminal capture {:q}: the Rex session has no visible text", args[0]))
+	return .Done
+}
