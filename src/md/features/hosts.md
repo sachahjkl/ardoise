@@ -22,6 +22,8 @@ local one.
   Rex server runs (for example on Windows) or the local server refuses `hosts.put` (a read-only system server), Ardoise
   stores the computer in its own `hosts.json` beside `prefs` and connects immediately. The sidebar merges both lists
   without duplicating labels.
+  On macOS, the dialog can hide its fields while the worker still writes the file.
+  Wait for the save reply to close the dialog before testing a reload in a second window.
 - **One connection per host.** Each host has its own `Conn`: its threads, its model, its panes, its reconnection. The
   local server's connection is the first and reads the list. A host's connection starts when the list names it and
   stops when the list drops it. Nothing in one host's connection waits for another's.

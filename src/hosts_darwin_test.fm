@@ -109,7 +109,7 @@ darwin_host_dialog_round_trips_literal_socket_bytes :: proc(t: ^testing.T) {
 	dial_error := fmt.temp("cannot reach Rex server at {}", path)
 	label :: "Rex socket fixture"
 
-	view, _ := start_ui(t, hosts_path = hosts_path)
+	view, app := start_ui(t, hosts_path = hosts_path)
 	session.wait_box(view, "empty_add_host")
 	session.click(view, "empty_add_host")
 	session.wait_box(view, "host_addr")
@@ -118,7 +118,10 @@ darwin_host_dialog_round_trips_literal_socket_bytes :: proc(t: ^testing.T) {
 	session.click(view, "host_name")
 	session.type_text(view, label)
 	session.click(view, "host_add_ok")
-	session.wait_gone(view, "host_addr")
+	// The progress message hides the address field before the worker writes the file.
+	session.wait_until(view, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return !app.host_save_due && app.host_save_darwin == nil && !ui.view_is_open(&app.views, HOST_ADD_VIEW)
+		}, "the save reply closes the host dialog")
 	// Starting from the saved list also exercises whitespace handling during reload.
 	reopened, restored := start_ui(t, hosts_path = hosts_path)
 	session.wait_until(reopened, restored, proc(_: ^session.Session, app: ^App) -> bool {
