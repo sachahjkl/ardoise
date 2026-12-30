@@ -1,6 +1,6 @@
 # ardoise
 
-A terminal, in Formula, on Trame (`ext/trame`, collection `trame`), for Windows and Linux (Wayland and X11).
+A terminal, in Formula, on Trame (`ext/trame`, collection `trame`), for Windows, Linux (Wayland and X11) and Apple Silicon macOS.
 Its shells live in Rex: closing the window kills nothing, another window or another computer attaches to them again.
 Sessions, tabs and panes; libghostty-vt for the emulation. One version, everything in it.
 
@@ -15,7 +15,8 @@ Every step is a command of `tools/ardoisetool` (`help` lists them). Build `tools
 
 - `./build/ardoisetool build [release]` prepares the toolkit's native library and libghostty-vt, then builds
   `build/ardoise` (`build.sh` and `build.bat` are shortcuts).
-- `./build/ardoisetool test [names]`: the tests of `src`, `src/vt`, `src/termview`, and `src/rex`, headless.
+- `./build/ardoisetool test`: the headless tests of `src`, `src/vt`, `src/termview`, and `src/rex`.
+  Linux and macOS also run the tool's fixture tests.
   `./build/ardoisetool check`: the changelog and the roadmap, the binding against the headers, the scopes,
   `formula check` for Linux and Windows and of the tool, the tests, a release build.
 - `vt`: `src/vt/vt_gen.fm` from libghostty-vt's headers. `bench`: the budgets, measured (opt-in, an optimised build).
@@ -35,12 +36,11 @@ Every step is a command of `tools/ardoisetool` (`help` lists them). Build `tools
 - The pieces that more than one program needs are built here ready to move: `src/vt` (trame:vt), `src/pty` (trame:pty),
   `src/termview` (trame:term's next version), `src/shellserver` (Tower's shells too). They import nothing of
   ardoise. [src/md/infrastructure/toolkit-pieces.md](src/md/infrastructure/toolkit-pieces.md) lists them and what moves.
-- Platform code goes in files with a system suffix (`*_linux.fm`, `*_windows.fm`, `*_other.fm`) behind one interface,
-  so that a macOS backend plugs in later.
+- Platform code goes in files with a system suffix (`*_linux.fm`, `*_windows.fm`, `*_darwin.fm`, `*_other.fm`) behind one interface.
 - Windows: the system's ConPTY only; nothing is shipped beside the program.
 - A preference is a `config.Def` in `src/settings.fm` with its line in `docs/configuration.md`.
 - Tests never read or write the person's files, sessions or desktop: a test's server runs in the test's own folder, and
-  the window is headless, drawn by the software renderer.
+  the window is headless. Only the macOS 26 CI proof opens an installed window with a private Rex session.
 - Automation is a command of `tools/ardoisetool`, never a shell, batch, PowerShell, Python or Node script.
 - Comments and commit messages are in English. Comments say why.
 - Commits: author and committer `sachahjkl <sacha@sacha.house>`, no attribution trailer, no session link.

@@ -1,0 +1,206 @@
+#+build darwin
+#module rex
+
+#import "std:binary/macho"
+#import "std:bytes"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/darwin"
+#import "std:sys/posix"
+time :: #import "std:temporal"
+base :: #import "trame:base"
+process :: #import "trame:process"
+rex_status :: #import "status"
+
+@(private = "file") REX_BUNDLE_HELPER :: "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+// Leave one second for spawning the CLI and writing its reply after its own two-second request.
+@(private = "file") REX_STATUS_TIMEOUT :: 3 * time.Second
+// A plain status reply is a few KiB. Leave room for server metadata and additional listeners.
+@(private) REX_STATUS_BYTES :: 32 * 1024
+// Bound each wait so Quit can stop the helper before its status deadline.
+@(private = "file") DISCOVERY_CANCEL_INTERVAL :: 25 * time.Millisecond
+
+// Worker only. The caller must resolve overrides first and own the returned string in allocator.
+darwin_discover_server_endpoint :: proc(cancelled: ^Atomic(bool), allocator: Allocator) -> string {
+	if connection_cancelled(cancelled) || base.on_interface_thread() || base.restricted() do return ""
+	base.blocking("rex.darwin_discover_server_endpoint")
+	user := darwin.getuid()
+	if user == 0 || user != darwin.geteuid() do return ""
+
+	arena := memory.growing_arena_make(os.heap_allocator())
+	defer memory.growing_arena_destroy(&arena)
+	scratch := memory.growing_arena_allocator(&arena)
+	Search :: struct {
+		user:      u32,
+		cancelled: ^Atomic(bool),
+		scratch:   Allocator,
+		tried:     collections.Map(string, bool),
+	}
+	search := Search {.user, .cancelled, .scratch, tried = collections.map_make(string, bool, 0, scratch)}
+	path := rex_cli_discover(os.get_env("REX_BIN_DIR", scratch), os.get_env("PATH", scratch), REX_BUNDLE_HELPER,
+		user, cancelled, proc(path: string, data: rawptr) -> string {
+			search  := (^Search)(data)
+			program := rex_cli_trusted_path(path, search.user, search.scratch)
+			if program == "" || collections.has(&search.tried, program) do return ""
+			if collections.set(&search.tried, program, true) != .None do return ""
+			return rex_cli_status(program, search.cancelled, search.scratch)
+		}, &search, scratch)
+	if path == "" || connection_cancelled(cancelled) do return ""
+	return strings.concatenate({"unix://", path}, allocator) or_else ""
+}
+
+@(private)
+rex_cli_discover :: proc(directory, path_env, bundle: string, user: u32, cancelled: ^Atomic(bool),
+	query: proc(path: string, data: rawptr) -> string, data: rawptr, scratch: Allocator) -> string {
+	Probe :: struct {
+		user:      u32,
+		cancelled: ^Atomic(bool),
+		query:     proc(path: string, data: rawptr) -> string,
+		data:      rawptr,
+		scratch:   Allocator,
+		path:      string,
+	}
+	probe := Probe {.user, .cancelled, .query, .data, .scratch}
+	try_candidate :: proc(executable: string, data: rawptr) -> bool {
+		probe := (^Probe)(data)
+		if connection_cancelled(probe.cancelled) do return true
+		status := probe.query(executable, probe.data)
+		if connection_cancelled(probe.cancelled) do return true
+		path := rex_status_socket_path(status, probe.scratch)
+		if path == "" || !rex_personal_socket(path, probe.user, probe.scratch) do return false
+		probe.path = path
+		return true
+	}
+	if strings.has_prefix(directory, "/") {
+		path := strings.concatenate({directory, "/rex"}, scratch) or_else ""
+		if path != "" && try_candidate(path, &probe) do return probe.path
+	}
+	_, found := process.resolve_command("rex", path_env, "", false, try_candidate, &probe, scratch)
+	if !found { _ = try_candidate(bundle, &probe) }
+	return probe.path
+}
+
+@(private = "file")
+rex_cli_status :: proc(program: string, cancelled: ^Atomic(bool), scratch: Allocator) -> string {
+	if connection_cancelled(cancelled) do return ""
+	reader, writer, pipe_error := process.pipe()
+	if pipe_error != .None do return ""
+	defer _ = os.close(reader)
+	deadline := time.monotonic_advance(time.monotonic_now(), REX_STATUS_TIMEOUT)
+	child, start_error := process.start({
+			command   = {program, "--autostart=false", "--timeout", "2s", "server", "status", "--json"},
+			unset_env = {"REX_SERVER"},
+			stdin = os.null_file, stdout = writer, stderr = os.null_file,
+		})
+	_ = os.close(writer)
+	if start_error != .None do return ""
+	defer {
+		if !child.exited { _ = os.process_kill(&child) }
+		// On Darwin, close arranges asynchronous reaping if the killed child has not exited.
+		_ = os.process_close(&child)
+	}
+
+	output: [REX_STATUS_BYTES + 1]u8 // The extra byte detects overflow without truncating valid JSON.
+	count, complete := rex_status_read(reader, output, deadline, cancelled)
+	if !complete do return ""
+
+	for !connection_cancelled(cancelled) {
+		left := time.monotonic_diff(time.monotonic_now(), deadline)
+		if left <= 0 do return ""
+		state, wait_error := os.process_wait(&child, min(left, DISCOVERY_CANCEL_INTERVAL))
+		if wait_error == .Timeout do continue
+		if wait_error != .None || !state.success do return ""
+		break
+	}
+
+	if connection_cancelled(cancelled) do return ""
+
+	return strings.clone(string(output[:count]), scratch) or_else ""
+}
+
+@(private)
+rex_cli_trusted_path :: proc(path: string, user: u32, scratch: Allocator) -> string {
+	if !strings.has_prefix(path, "/") || strings.index_byte(path, 0) >= 0 do return ""
+	canonical := os.canonical_path(path, scratch) or { return "" }
+	if !strings.has_suffix(canonical, "/rex") do return ""
+
+	UNTRUSTED_EXECUTABLE_BITS :: darwin.Mode {.ISUID, .ISGID, .IWGRP, .IWOTH}
+	// The system's admin group owns writable installation directories such as /Applications.
+	ADMIN_GROUP :: u32(80)
+	component     := canonical
+	required_type := darwin.S_IFREG
+
+	for {
+		name := strings.clone_to_cstring(component, scratch) or { return "" }
+		status: darwin.File_Status
+		if darwin.lstat(name, &status) != 0 || darwin.file_type(status.st_mode) != required_type do return ""
+		if status.st_uid != 0 && status.st_uid != user do return ""
+		if required_type == darwin.S_IFREG {
+			if status.st_mode & UNTRUSTED_EXECUTABLE_BITS != {} || posix.access(name, { .X_OK }) != .OK do return ""
+		} else if .IWOTH in status.st_mode || (.IWGRP in status.st_mode && status.st_gid != ADMIN_GROUP) do return ""
+		if component == "/" do break
+		component     = component[:max(1, strings.last_index_byte(component, '/'))]
+		required_type = darwin.S_IFDIR
+	}
+
+	executable := os.open(canonical, { .Read, .Non_Blocking }) or { return "" }
+	defer _ = os.close(executable)
+	magic: [size_of(u32)]u8
+	count, read_error := os.read(executable, magic)
+	if read_error != .None || count != len(magic) do return ""
+	header  := bytes.reader_make(magic)
+	word, _ := bytes.read_u32_le(&header)
+	if word == macho.MH_MAGIC_64 do return canonical
+	// mach-o/fat.h: universal binary headers store these magic numbers in big-endian order.
+	FAT_MAGIC :: 0xcafebabe
+	FAT_MAGIC_64 :: 0xcafebabf
+	header  = bytes.reader_make(magic)
+	word, _ = bytes.read_u32_be(&header)
+	return canonical if word == FAT_MAGIC || word == FAT_MAGIC_64 else ""
+}
+
+@(private)
+rex_status_read :: proc(reader: os.File, buffer: []u8, deadline: time.Monotonic_Instant, cancelled: ^Atomic(bool) = nil) -> (count: int, complete: bool) {
+	if connection_cancelled(cancelled) do return 0, false
+	descriptor := reader.descriptor
+	flags      := darwin.fcntl(descriptor, darwin.F_GETFL)
+	if flags < 0 || darwin.fcntl(descriptor, darwin.F_SETFL, flags | darwin.O_NONBLOCK) < 0 do return 0, false
+
+	for count < len(buffer) && !connection_cancelled(cancelled) {
+		now := time.monotonic_now()
+		if now >= deadline do break
+		probe_deadline := min(deadline, time.monotonic_advance(now, DISCOVERY_CANCEL_INTERVAL))
+		if !darwin_wait_socket(descriptor, darwin.POLLIN, probe_deadline) do continue
+		if connection_cancelled(cancelled) do break
+		read := darwin.read(descriptor, raw_data(buffer[count:]), len(buffer) - count)
+		if read == 0 do return count, true
+		if read < 0 {
+			reason := darwin.__error()^
+			if reason == darwin.EINTR || reason == darwin.EAGAIN do continue
+			break
+		}
+		count += read
+	}
+
+	return 0, false
+}
+
+@(private)
+rex_status_socket_path :: proc(output: string, scratch: Allocator) -> string {
+	path, _  := rex_status.parse(output, scratch)
+	_, valid := unix_address(path)
+	return path if valid else ""
+}
+
+@(private)
+rex_personal_socket :: proc(path: string, user: u32, scratch: Allocator) -> bool {
+	// sys/stat.h: require an actual socket (not a symlink) with no group or other access bits.
+	SOCKET_TYPE :: u16(0o140000)
+	SHARED_ACCESS :: u16(0o077)
+	name := strings.clone_to_cstring(path, scratch) or { return false }
+	status: darwin.File_Status
+	return darwin.lstat(name, &status) == 0 && darwin.file_type(status.st_mode) == SOCKET_TYPE &&
+	status.st_uid == user && transmute(u16) status.st_mode & SHARED_ACCESS == 0
+}

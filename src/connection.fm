@@ -36,7 +36,7 @@ Out :: struct {
 	session_rex_id: string, // owned
 	block_rex\ _id: string, // owned
 	data: string, // owned: JSON payload (Request) or bytes (Input)
-	paste_connection: Maybe(u64),
+	connection_identity: Maybe(u64),
 	size: Pane_Size,
 	done: rex.Reply_Proc,
 	user: rawptr,
@@ -52,18 +52,24 @@ Conn :: struct {
 	endpoints: []string, // where the host's server is, tried in order (owned; {""}: the local default)
 	at:        Atomic(int), // the endpoint that answered last
 	label:     string, // the host's name, shown (owned)
-	local:     bool, // this computer's server: started when missing, a first session made when empty
-	ssh_transport: Atomic(rex.Ssh_Transport),
-	hosts:         ^Hosts, // the local connection reads the host list into it
-	state:         Atomic(Conn_State),
+	local:     bool,
+	discover:  proc(cancelled: ^Atomic(bool), allocator: Allocator) -> string,
+	start_deferred: bool,
+	discovery_idle: Atomic(bool),
+	ssh_transport:  Atomic(rex.Ssh_Transport),
+	hosts: ^Hosts, // the local connection reads the host list into it
+	state: Atomic(Conn_State),
 	paste_connection: Atomic(u64),
 	stopping:         Atomic(bool),
 	reconnect_now:    Atomic(bool),
+	reconnect_signal: sync.Futex,
 	wake:      proc(user: rawptr),
 	wake_user: rawptr,
 	wake_owed: Atomic(bool),
 
 	ctrl:        ^rex.Control,
+	ctrl_users:  sync.Futex,
+	peer_lost:   bool, // guarded by lock
 	worker:      ^thread.Thread,
 	sender:      ^thread.Thread,
 	out_pending: Atomic(^Out_Node),
@@ -79,9 +85,10 @@ Conn :: struct {
 	ssh_sess: ^rex.Ssh_Session, // retained ref for multiplexed streams when connected via built-in SSH (guarded by lock)
 	why:      string, // last error/refusal (owned)
 	refusal:  Atomic(^string), // the next refusal text handed to the window
-	shown_refusal:  string, // the window's copy
-	shown_endpoint: string,
-	shown_reason:   string,
+	shown_refusal:    string, // the window's copy
+	shown_endpoint:   string,
+	shown_reason:     string,
+	shown_connection: u64,
 	model:     ^Model, // latest parsed model (handed to interface via model_take)
 	serial:    u64,
 	events:    collections.Array(string), // JSON events for the interface (exit, bell, ...)
@@ -118,6 +125,7 @@ Retry :: struct {
 	done:     rex.Reply_Proc,
 	user:     rawptr,
 	attempts: int,
+	connection_identity: Maybe(u64),
 }
 
 // How many times a call is sent before its failure is given to its caller.
@@ -134,7 +142,9 @@ Write_Lane :: struct {
 }
 
 // A connection to a host's server. `endpoints`: where it is, tried in order (nil: the local default server).
-conn_start :: proc(endpoints: []string, label: string = "", local: bool = true, ssh_transport: rex.Ssh_Transport = .Internal, folder_requested: bool = false) -> ^Conn {
+conn_start :: proc(endpoints: []string, label: string = "", local: bool = true,
+	ssh_transport: rex.Ssh_Transport = rex.DEFAULT_SSH_TRANSPORT, folder_requested: bool = false,
+	discover: proc(cancelled: ^Atomic(bool), allocator: Allocator) -> string = nil, defer_start := false) -> ^Conn {
 	heap := os.heap_allocator()
 	c, _ := memory.new(Conn, heap)
 	c.references.store(1, .Relaxed)
@@ -142,9 +152,11 @@ conn_start :: proc(endpoints: []string, label: string = "", local: bool = true, 
 
 	for e, i in endpoints { c.endpoints[i], _ = strings.clone(e, heap) }
 
-	c.label, _      = strings.clone(label, heap)
-	c.local         = local
-	c.asked_session = folder_requested
+	c.label, _ = strings.clone(label, heap)
+	c.local    = local
+	c.discover = discover
+	c.start_deferred = defer_start
+	c.asked_session  = folder_requested
 	c.ssh_transport.store(ssh_transport, .Release)
 	c.events        = collections.array_make(string, 0, heap)
 	c.panes         = collections.map_make(u32, ^Pane_View, 8, heap)
@@ -158,10 +170,15 @@ conn_start :: proc(endpoints: []string, label: string = "", local: bool = true, 
 	c.live     = collections.map_make(string, ^Pane_Live, 8, heap)
 	c.retries  = collections.array_make(^Retry, 0, heap)
 	c.estimate = {cols = 100, rows = 30}
-	c.worker   = thread.create_and_start_with_poly_data(c, conn_run, context)
-	c.sender   = thread.create_and_start_with_poly_data(c, conn_send, context)
-	trace_mark(.Server_Asked)
+	if !defer_start { conn_begin(c) }
 	return c
+}
+
+conn_begin :: proc(c: ^Conn) {
+	c.start_deferred = false
+	c.sender         = thread.create_and_start_with_poly_data(c, conn_send, context)
+	c.worker         = thread.create_and_start_with_poly_data(c, conn_run, context)
+	trace_mark(.Server_Asked)
 }
 
 conn_stop :: proc(c: ^Conn) {
@@ -169,19 +186,42 @@ conn_stop :: proc(c: ^Conn) {
 	sync.mutex_lock(&c.theme_lock)
 	c.stopping.store(true, .Release)
 	sync.mutex_unlock(&c.theme_lock)
+	sync.mutex_lock(&c.lock)
+	c.wake, c.wake_user = nil, nil
+	sync.mutex_unlock(&c.lock)
+	_ = c.reconnect_signal.add(1, .Release)
+	sync.futex_signal(&c.reconnect_signal)
+	if control := conn_control_borrow(c, allow_stopping = true); control != nil {
+		rex.ws_close(control.ws)
+		conn_control_return(c)
+	}
 	c.out_stop.item.kind = .Stop
-	conn_out_publish(c, &c.out_stop)
-	thread.join(c.sender)
-	thread.destroy(c.sender)
-	if ctrl := c.ctrl; ctrl != nil { rex.ws_close(ctrl.ws) }
-	thread.join(c.worker)
-	thread.destroy(c.worker)
-	if c.ctrl != nil { rex.control_destroy(c.ctrl); c.ctrl = nil }
+	_ = conn_out_publish(c, &c.out_stop)
+	if c.sender != nil {
+		thread.join(c.sender)
+		thread.destroy(c.sender)
+	} else {
+		for node := conn_out_take(c); node != nil; {
+			next := node.next
+			if node.item.done != nil { node.item.done(node.item.user, "", "closed", "connection closed") }
+			conn_out_free(c, node)
+			node = next
+		}
+	}
+	if c.worker != nil {
+		thread.join(c.worker)
+		thread.destroy(c.worker)
+	}
 
-	heap := os.heap_allocator()
+	for retry in collections.to_slice(&c.retries) {
+		if retry.done != nil { retry.done(retry.user, "", "closed", "connection closed") }
+		retry_free(retry)
+	}
+
+	collections.clear(&c.retries)
+
 	// A reader can still need the connection lock to finish a prompt callback.
 	sync.mutex_lock(&c.lock)
-	first_live := c.graveyard.count
 
 	for entry in c.panes.entries {
 		if entry.state != .Occupied do continue
@@ -193,54 +233,31 @@ conn_stop :: proc(c: ^Conn) {
 	collections.clear(&c.panes)
 	sync.mutex_unlock(&c.lock)
 
-	for pv in collections.to_slice(&c.graveyard)[first_live:] {
+	// An earlier close can leave a stream with its pane if its close worker cannot start.
+	for pv in collections.to_slice(&c.graveyard) {
 		sync.mutex_lock(&pv.stream_lock)
 		st       := pv.stream
 		pv.stream = nil
 		sync.mutex_unlock(&pv.stream_lock)
-		if st != nil { rex.stream_close(st) }
+		rex.stream_close(st)
 	}
 
-	for pv in collections.to_slice(&c.graveyard) {
-		for pv.inspection_busy.load(.Acquire) != 0 { sync.futex_wait(&pv.inspection_busy, 1) }
-	}
-
-	sync.mutex_lock(&c.lock)
-	memory.free(c.dial_ep, heap)
-	c.dial_ep  = ""
-	old_sess  := c.ssh_sess
-	c.ssh_sess = nil
-	sync.mutex_unlock(&c.lock)
-	rex.ssh_session_release(old_sess)
-	// Wait briefly for detached stream threads to drop holds
-	began := time.monotonic_now()
-
-	for c.graveyard.count > 0 && time.monotonic_since(began) < 2 * time.Second {
-		for i := c.graveyard.count - 1; i >= 0; i -= 1 {
-			if c.graveyard.data[i].holds.load(.Acquire) == 0 {
-				pane_view_free(c.graveyard.data[i])
-				_ = collections.unordered_remove(&c.graveyard, i)
-			}
-		}
-
-		if c.graveyard.count > 0 { thread.sleep(2 * time.Millisecond) }
-	}
-
-	for pv in collections.to_slice(&c.graveyard) { pane_view_free(pv) }
+	// A detached stream can still be unwinding its handshake. The last pane releases the retired connection.
+	for pv in collections.to_slice(&c.graveyard) { pane_retire(pv) }
 
 	collections.destroy(&c.graveyard)
+	conn_release(c)
+}
+
+@(private = "file")
+conn_dispose :: proc(c: ^Conn) {
+	heap := os.heap_allocator()
 	collections.destroy(&c.panes)
 	model_free(c.model)
 
 	for e in collections.to_slice(&c.events) { memory.free(e, heap) }
 
 	collections.destroy(&c.events)
-
-	for node := conn_out_take(c); node != nil; {
-		next := node.next
-		conn_out_free(c, node)
-		node = next
-	}
 
 	for s in collections.to_slice(&c.sessions) {
 		memory.free(s.rex_id, heap)
@@ -291,8 +308,6 @@ conn_stop :: proc(c: ^Conn) {
 	collections.destroy(&c.lanes)
 	pane_live_free(c)
 
-	for r in collections.to_slice(&c.retries) { retry_free(r) }
-
 	collections.destroy(&c.retries)
 	memory.free(c.why, heap)
 	conn_refusal_free(c.refusal.exchange(nil, .Acq_Rel))
@@ -305,12 +320,11 @@ conn_stop :: proc(c: ^Conn) {
 	memory.free(c.endpoints, heap)
 	memory.free(c.label, heap)
 	memory.free(c.reconnect_tok, heap)
-	conn_release(c)
+	memory.free(c, heap)
 }
 
-@(private = "file")
 conn_release :: proc(c: ^Conn) {
-	if c.references.sub(1, .Acq_Rel) == 1 { memory.free(c, os.heap_allocator()) }
+	if c.references.sub(1, .Acq_Rel) == 1 { conn_dispose(c) }
 }
 
 @(private = "file")
@@ -371,6 +385,7 @@ conn_apply_theme :: proc(data: rawptr) {
 	for entry in c.panes.entries {
 		if entry.state != .Occupied do continue
 		pv := entry.value
+		if !pane_connection_current(pv) do continue
 		termview.screen_colors(&pv.screen, colors.background, colors.foreground, colors.cursor, &colors.palette)
 		pv.theme_refresh.store(true, .Release)
 		payload := fmt.temp(`{{"session_id":{},"block_id":{},"args":{}}}`,
@@ -408,21 +423,24 @@ conn_set_ssh_transport :: proc(c: ^Conn, transport: rex.Ssh_Transport) {
 	conn_reconnect_now(c)
 }
 
-// Forces an immediate reconnect attempt (cancelling any backoff sleep or closing the active control connection).
+// Ask the worker to reconnect without closing a socket from the interface.
 conn_reconnect_now :: proc(c: ^Conn) {
 	if c == nil do return
 	c.reconnect_now.store(true, .Release)
-	if ctrl := c.ctrl; ctrl != nil { rex.ws_close(ctrl.ws) }
+	_ = c.reconnect_signal.add(1, .Release)
+	sync.futex_signal(&c.reconnect_signal)
 }
 
 // The endpoint and optional in-process SSH session that answered (a stream opens on the same server).
 // Caller must release the returned `ssh_sess` with `rex.ssh_session_release`.
-conn_stream_target :: proc(c: ^Conn, allocator: Allocator = context.temp_allocator) -> (endpoint: string, ssh_sess: ^rex.Ssh_Session) {
+conn_stream_target :: proc(c: ^Conn, identity: u64, allocator: Allocator = context.temp_allocator) -> (endpoint: string, ssh_sess: ^rex.Ssh_Session, ready: bool) {
 	sync.mutex_lock(&c.lock)
-	ep         := c.dial_ep != "" ?c.dial_ep: c.endpoints[c.at.load(.Acquire)]
-	endpoint, _ = strings.clone(ep, allocator)
+	defer sync.mutex_unlock(&c.lock)
+	if c.ctrl == nil || c.state.load(.Acquire) != .Ready || c.stopping.load(.Acquire) ||
+	(identity != 0 && identity != c.paste_connection.load(.Acquire)) do return "", nil, false
+	endpoint, _ = strings.clone(c.dial_ep, allocator)
 	ssh_sess    = rex.ssh_session_retain(c.ssh_sess)
-	sync.mutex_unlock(&c.lock)
+	ready       = true
 	return
 }
 
@@ -436,21 +454,45 @@ conn_endpoint :: proc(c: ^Conn, allocator: Allocator = context.temp_allocator) -
 }
 
 conn_wake :: proc(c: ^Conn) {
+	sync.mutex_lock(&c.lock)
+	defer sync.mutex_unlock(&c.lock)
 	if c.wake == nil || c.wake_owed.exchange(true, .Acq_Rel) do return
 	c.wake(c.wake_user)
 }
 
+// Hold the control while a worker uses it. Closing revokes new borrows before shutting down the socket.
+conn_control_borrow :: proc(c: ^Conn, identity: u64 = 0, allow_stopping := false) -> ^rex.Control {
+	sync.mutex_lock(&c.lock)
+	defer sync.mutex_unlock(&c.lock)
+	if c.ctrl == nil || (!allow_stopping && (c.stopping.load(.Acquire) || c.state.load(.Acquire) != .Ready)) ||
+	(identity != 0 && identity != c.paste_connection.load(.Acquire)) do return nil
+	_ = c.ctrl_users.add(1, .Relaxed)
+	return c.ctrl
+}
+
+conn_control_return :: proc(c: ^Conn) {
+	if c.ctrl_users.sub(1, .Acq_Rel) == 1 { sync.futex_signal(&c.ctrl_users) }
+}
+
 conn_out :: proc(c: ^Conn, o: Out) {
-	node     := memory.new(Out_Node, os.heap_allocator()) or { out_free(o); return }
+	node := memory.new(Out_Node, os.heap_allocator()) or {
+		if o.done != nil { o.done(o.user, "", "offline", "cannot queue the request") }
+		out_free(o)
+		return
+	}
 	node.item = o
-	conn_out_publish(c, node)
+	if !conn_out_publish(c, node) {
+		if o.done != nil { o.done(o.user, "", "closed", "connection closed") }
+		conn_out_free(c, node)
+	}
 }
 
 @(private = "file")
-conn_out_publish :: proc(c: ^Conn, node: ^Out_Node) {
+conn_out_publish :: proc(c: ^Conn, node: ^Out_Node) -> bool {
 	first := c.out_pending.load(.Acquire)
 
 	for {
+		if first == &c.out_stop do return false
 		node.next     = first
 		seen, stored := c.out_pending.compare_exchange(first, node, .Acq_Rel, .Acquire)
 		if stored do break
@@ -461,36 +503,61 @@ conn_out_publish :: proc(c: ^Conn, node: ^Out_Node) {
 		_ = c.out_serial.add(1, .Release)
 		sync.futex_signal(&c.out_serial)
 	}
+	return true
 }
 
 conn_out_take :: proc(c: ^Conn) -> ^Out_Node {
-	first: ^Out_Node
+	head := c.out_pending.load(.Acquire)
 
-	for node := c.out_pending.exchange(nil, .Acq_Rel); node != nil; {
+	for head != &c.out_stop {
+		seen, stored := c.out_pending.compare_exchange(head, nil, .Acq_Rel, .Acquire)
+		if stored do break
+		head = seen
+	}
+
+	batch: ^Out_Node
+	if head == &c.out_stop {
+		head = c.out_stop.next
+		c.out_stop.next = nil
+		batch = &c.out_stop
+	}
+
+	for node := head; node != nil; {
 		next     := node.next
-		node.next = first
-		first     = node
+		node.next = batch
+		batch     = node
 		node      = next
 	}
 
-	return first
+	return batch
 }
 
 conn_out_free :: proc(c: ^Conn, node: ^Out_Node) {
+	if node == &c.out_stop do return
 	out_free(node.item)
-	if node != &c.out_stop { memory.free(node, os.heap_allocator()) }
+	memory.free(node, os.heap_allocator())
 }
 
-conn_call :: proc(c: ^Conn, method: string, params: string = "", done: rex.Reply_Proc = nil, user: rawptr = nil) {
+conn_call :: proc(c: ^Conn, method: string, params: string = "", done: rex.Reply_Proc = nil, user: rawptr = nil,
+	connection_identity: Maybe(u64) = {}) {
 	if c == nil do return
 	data, _ := strings.clone(params, os.heap_allocator())
-	conn_out(c, {kind = .Request, .method, .data, .done, .user})
+	conn_out(c, {kind = .Request, .method, .data, .done, .user, .connection_identity})
 }
 
-conn_input :: proc(c: ^Conn, session_rex_id, block_rex_id, bytes: string) {
+conn_call_pane :: proc(pane: ^Pane_View, method, params: string, done: rex.Reply_Proc) {
+	data, _ := strings.clone(params, os.heap_allocator())
+	identity: Maybe(u64)
+	if pane.connection_identity != 0 { identity = pane.connection_identity }
+	conn_out(pane.conn, {kind = .Request, .method, .data, .done, user = pane, connection_identity = identity})
+}
+
+conn_input :: proc(c: ^Conn, session_rex_id, block_rex_id, bytes: string, identity: u64) {
 	if c == nil || session_rex_id == "" || block_rex_id == "" || bytes == "" { return }
 	data, _ := strings.clone(bytes, os.heap_allocator())
-	conn_input_owned(c, session_rex_id, block_rex_id, data, nil)
+	stamp: Maybe(u64)
+	if identity != 0 { stamp = identity }
+	conn_input_owned(c, session_rex_id, block_rex_id, data, stamp)
 }
 
 @(private)
@@ -507,7 +574,7 @@ conn_input_owned :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string, p
 			session_rex_id = sid,
 			block_rex_id   = bid,
 			.data,
-			.paste_connection,
+			connection_identity = paste_connection,
 		})
 }
 
@@ -524,7 +591,7 @@ conn_size :: proc(c: ^Conn, session_rex_id, block_rex_id: string, size: Pane_Siz
 		})
 }
 
-@(private = "file")
+@(private)
 conn_send :: proc(c: ^Conn) {
 	heap    := os.heap_allocator()
 	scratch := memory.growing_arena_make(heap)
@@ -545,20 +612,39 @@ conn_send :: proc(c: ^Conn) {
 			node     = node.next
 			o       := current.item
 			defer conn_out_free(c, current)
-			if o.kind == .Stop { stopped = true; continue }
-			if stopped do continue
-			if o.kind == .Safe_Request { o = retry_first(c, o) }
-			ctrl := c.ctrl
-			if ctrl == nil || c.state.load(.Acquire) != .Ready {
+			if o.kind == .Stop {
+				stopped = true
+				continue
+			}
+			if stopped || c.stopping.load(.Acquire) {
+				if o.done != nil { o.done(o.user, "", "closed", "connection closed") }
+				continue
+			}
+			if stamp, guarded := o.connection_identity.?; guarded && (stamp == 0 || stamp != c.paste_connection.load(.Acquire)) {
+				if o.done != nil { o.done(o.user, "", "closed", "connection changed") }
+				continue
+			}
+			if o.kind == .Safe_Request {
+				prepared, admitted := retry_first(c, o)
+				if !admitted {
+					if o.done != nil { o.done(o.user, "", "offline", "cannot queue the request") }
+					continue
+				}
+				o = prepared
+			}
+			identity, _ := o.connection_identity.?
+			ctrl        := conn_control_borrow(c, identity)
+			if ctrl == nil {
 				if o.done != nil { o.done(o.user, "", "offline", "not connected") }
 				continue
 			}
+			defer conn_control_return(c)
 			switch o.kind {
 			case .Stop, .Safe_Request:
 			case .Request:
 				rex.control_call(ctrl, o.method, o.data, o.done, o.user)
 			case .Input:
-				lane_write(c, o.session_rex_id, o.block_rex_id, o.data, o.paste_connection)
+				lane_write(c, o.session_rex_id, o.block_rex_id, o.data, o.connection_identity)
 			case .Size:
 				payload: string = if o.size.cell_w > 0 && o.size.cell_h > 0 {
 					fmt.temp(
@@ -581,23 +667,26 @@ conn_send :: proc(c: ^Conn) {
 	}
 }
 
-// A call that makes something, safe to send again: its payload (a JSON object) gets an idempotency_key, and a failure
-// of the connection (offline, closed, timeout) keeps it for the next connection instead of losing it.
-conn_call_safe :: proc(c: ^Conn, method, payload: string, done: rex.Reply_Proc = nil, user: rawptr = nil) {
-	if c == nil do return
-	heap := os.heap_allocator()
-	body := strings.trim_left_space(payload)
-	if !strings.has_prefix(body, "{") do return
+// Host-scoped calls can be retried after reconnect with their original idempotency key.
+// An explicit identity binds the call to one control. Zero means the target had no control.
+conn_call_safe :: proc(c: ^Conn, method, payload: string, done: rex.Reply_Proc = nil, user: rawptr = nil,
+	connection_identity: Maybe(u64) = {}) {
+	heap   := os.heap_allocator()
+	body   := strings.trim_left_space(payload)
+	queued := false
+	defer if !queued && done != nil { done(user, "", "offline", "cannot queue the request") }
+	if c == nil || !strings.has_prefix(body, "{") do return
 	method_copy := strings.clone(method, heap) or { return }
 	data := strings.clone(body, heap) or {
 		memory.free(method_copy, heap)
 		return
 	}
-	conn_out(c, {kind = .Safe_Request, method = method_copy, .data, .done, .user})
+	queued = true
+	conn_out(c, {kind = .Safe_Request, method = method_copy, .data, .done, .user, .connection_identity})
 }
 
 @(private = "file")
-retry_first :: proc(c: ^Conn, request: Out) -> Out {
+retry_first :: proc(c: ^Conn, request: Out) -> (prepared: Out, admitted: bool) {
 	heap := os.heap_allocator()
 	// Match the 128-bit request identifiers accepted by Rex.
 	IDEMPOTENCY_KEY_BYTES :: 16
@@ -607,12 +696,13 @@ retry_first :: proc(c: ^Conn, request: Out) -> Out {
 	hex_out, _ := base.hex_encode_into(hex_buf, key)
 	body       := request.data
 	sep        := strings.trim_space(body[1:]) == "}" ?"": ","
-	r, _       := memory.new(Retry, heap)
-	m_copy, _  := strings.clone(request.method, heap)
-	r^ = {conn = c, method = m_copy, done = request.done, user = request.user}
+	r      := memory.new(Retry, heap) or { return {}, false }
+	m_copy := strings.clone(request.method, heap) or { memory.free(r, heap); return {}, false }
+	r^      = {conn = c, method = m_copy, done = request.done, user = request.user, connection_identity = request.connection_identity}
 	r.payload = fmt.to_string(`{{"idempotency_key":"{}"{}{}`,
 		string(hex_out), sep, body[1:], allocator = heap)
-	return retry_request(r)
+	if r.payload == "" { retry_free(r); return {}, false }
+	return retry_request(r), true
 }
 
 // How many calls wait for the host (a test reads it).
@@ -625,22 +715,23 @@ conn_retries_pending :: proc(c: ^Conn) -> int {
 @(private = "file")
 retry_send :: proc(r: ^Retry) {
 	request := retry_request(r)
-	conn_call(r.conn, request.method, request.data, request.done, request.user)
+	conn_call(r.conn, request.method, request.data, request.done, request.user, request.connection_identity)
 }
 
 @(private = "file")
 retry_request :: proc(r: ^Retry) -> Out {
 	r.attempts += 1
-	return { kind = .Request, method = r.method, data = r.payload, user = r, done = proc(user: rawptr, res, ec, em: string) {
-			r := (^Retry)(user)
-			c := r.conn
-			// (the reader may hold the control's lock on this path: no call from here, only the list)
-			lost := ec == "offline" || ec == "closed" || ec == "timeout"
-			if lost && r.attempts < RETRY_ATTEMPTS && !c.stopping.load(.Acquire) {
+	return {kind = .Request, method = r.method, data = r.payload, user = r, connection_identity = r.connection_identity,
+		done = proc(user: rawptr, res, ec, em: string) {
+			r        := (^Retry)(user)
+			c        := r.conn
+			lost     := ec == "offline" || ec == "closed" || ec == "timeout"
+			_, bound := r.connection_identity.?
+			if lost && !bound && r.attempts < RETRY_ATTEMPTS {
 				sync.mutex_lock(&c.lock)
-				_ = collections.append(&c.retries, r)
+				kept := !c.stopping.load(.Acquire) && collections.append(&c.retries, r) == .None
 				sync.mutex_unlock(&c.lock)
-				return
+				if kept do return
 			}
 			if r.done != nil { r.done(r.user, res, ec, em) }
 			retry_free(r)
@@ -651,11 +742,13 @@ retry_request :: proc(r: ^Retry) -> Out {
 @(private = "file")
 retries_send :: proc(c: ^Conn) {
 	sync.mutex_lock(&c.lock)
-	kept, _ := slice.clone(collections.to_slice(&c.retries), context.temp_allocator)
-	collections.clear(&c.retries)
+	kept     := c.retries
+	c.retries = collections.array_make(^Retry, 0, kept.allocator)
 	sync.mutex_unlock(&c.lock)
 
-	for r in kept { retry_send(r) }
+	for r in collections.to_slice(&kept) { retry_send(r) }
+
+	collections.destroy(&kept)
 }
 
 @(private = "file")
@@ -708,9 +801,9 @@ lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string, paste_c
 lane_send :: proc(l: ^Write_Lane) {
 	c := l.conn
 	sync.mutex_lock(&c.lanes_lock)
-	ctrl := c.ctrl
-	if l.pending.count == 0 || ctrl == nil || c.state.load(.Acquire) != .Ready ||
-	l.connection_identity != c.paste_connection.load(.Acquire) {
+	ctrl := conn_control_borrow(c, l.connection_identity)
+	if ctrl != nil { defer conn_control_return(c) }
+	if l.pending.count == 0 || ctrl == nil {
 		collections.clear(&l.pending)
 		l.in_flight = false
 		sync.mutex_unlock(&c.lanes_lock)
@@ -743,21 +836,53 @@ conn_run :: proc(c: ^Conn) {
 	heap    := os.heap_allocator()
 	scratch := memory.growing_arena_make(heap)
 	defer memory.destroy(&scratch)
-	context = Context {allocator = heap, temp_allocator = memory.allocator(&scratch)}
-	tries  := 0
+	context     = Context {allocator = heap, temp_allocator = memory.allocator(&scratch)}
+	tries      := 0
+	discovered := ""
+	defer memory.free(discovered, heap)
+	// Park an unresolved local connection until the user asks for another discovery attempt.
+	park_limit :: time.Second
 
 	for !c.stopping.load(.Acquire) {
+		reconnect := c.reconnect_now.exchange(false, .Acq_Rel)
+		if reconnect {
+			tries = 0
+			c.state.store(.Connecting, .Release)
+			conn_wake(c)
+		}
+		if c.endpoints[0] == "" && c.discover != nil && (discovered == "" || reconnect) {
+			c.discovery_idle.store(false, .Release)
+			c.state.store(.Connecting, .Release)
+			conn_wake(c)
+			endpoint := c.discover(&c.stopping, heap)
+			if endpoint != discovered {
+				memory.free(c.reconnect_tok, heap)
+				c.reconnect_tok = ""
+			}
+			memory.free(discovered, heap)
+			discovered = endpoint
+			if c.stopping.load(.Acquire) do return
+		}
 		// (each endpoint in turn, from the first: the list's order is the person's preference)
 		ctrl: ^rex.Control
 		why: string
+		unresolved := (target.OS == .Darwin || c.discover != nil) && c.endpoints[0] == "" && discovered == ""
 
 		for ep, i in c.endpoints {
-			ctrl, why = rex.control_connect(ep, APP_TITLE, APP_VERSION, conn_hooks(c), c.reconnect_tok, autostart = c.local && i == 0, ssh_transport = c.ssh_transport.load(.Acquire))
+			if unresolved do break
+			if discovered != "" { ep = discovered }
+			sync.mutex_lock(&c.lock)
+			c.peer_lost = false
+			sync.mutex_unlock(&c.lock)
+			ctrl, why = rex.control_connect(ep, APP_TITLE, APP_VERSION, conn_hooks(c), c.reconnect_tok,
+				autostart = target.OS != .Darwin && c.local && i == 0,
+				ssh_transport = c.ssh_transport.load(.Acquire), cancelled = &c.stopping)
 			if ctrl != nil { c.at.store(i, .Release); break }
 			if c.stopping.load(.Acquire) do return
 		}
 
 		if ctrl == nil {
+			if unresolved { why = "No running local Rex server was found." }
 			sync.mutex_lock(&c.lock)
 			memory.free(c.why, heap)
 			c.why, _ = strings.clone(why, heap)
@@ -770,12 +895,24 @@ conn_run :: proc(c: ^Conn) {
 					conn_refusal_free(c.refusal.exchange(text, .Acq_Rel))
 				}
 			}
-			c.state.store(refused ?Conn_State.Refused: (tries == 1 ?Conn_State.Connecting: Conn_State.Lost), .Release)
+			c.discovery_idle.store(unresolved, .Release)
+			c.state.store(refused ?Conn_State.Refused: (unresolved || tries > 1 ?Conn_State.Lost: Conn_State.Connecting), .Release)
 			conn_wake(c)
+			if unresolved {
+				for {
+					serial := c.reconnect_signal.load(.Acquire)
+					if c.stopping.load(.Acquire) || c.reconnect_now.load(.Acquire) do break
+					_ = sync.futex_wait_with_timeout(&c.reconnect_signal, serial, park_limit)
+				}
 
-			for wait := min(50 << uint(min(tries, 6)), 3000); wait > 0 && !c.stopping.load(.Acquire); wait -= 10 {
-				if c.reconnect_now.exchange(false, .Acq_Rel) { tries = 0; break }
-				thread.sleep(10 * time.Millisecond)
+				memory.clear(&scratch)
+				continue
+			}
+
+			wait   := time.Duration(min(50 << uint(min(tries, 6)), 3000)) * time.Millisecond
+			serial := c.reconnect_signal.load(.Acquire)
+			if !c.stopping.load(.Acquire) && !c.reconnect_now.load(.Acquire) {
+				_ = sync.futex_wait_with_timeout(&c.reconnect_signal, serial, wait)
 			}
 
 			memory.clear(&scratch)
@@ -787,34 +924,112 @@ conn_run :: proc(c: ^Conn) {
 			memory.free(c.reconnect_tok, heap)
 			c.reconnect_tok, _ = strings.clone(ctrl.reconnect_token, heap)
 		}
-		c.ctrl = ctrl
 		sync.mutex_lock(&c.lock)
-		memory.free(c.dial_ep, heap)
+		c.ctrl = ctrl
+		memory.free(c.why, heap)
+		c.why        = ""
 		c.dial_ep, _ = strings.clone(ctrl.endpoint, heap)
-		prev_sess   := c.ssh_sess
 		c.ssh_sess   = rex.ssh_session_retain(ctrl.ssh_sess)
+		ready       := !c.peer_lost && !c.stopping.load(.Acquire)
+		if ready {
+			c.paste_connection.store(paste_identity_next(), .Release)
+			c.state.store(.Ready, .Release)
+		}
 		sync.mutex_unlock(&c.lock)
-		rex.ssh_session_release(prev_sess)
-		c.paste_connection.store(paste_identity_next(), .Release)
-		c.state.store(.Ready, .Release)
-		conn_bootstrap(c, ctrl)
-		retries_send(c)
-		conn_call(c, "client.keymap", CLIENT_ACTIONS_JSON)
-		if c.hosts != nil { hosts_refresh(c) }
+		if ready {
+			conn_bootstrap(c, ctrl)
+			retries_send(c)
+			conn_call(c, "client.keymap", CLIENT_ACTIONS_JSON)
+			if c.hosts != nil { hosts_refresh(c) }
+		}
 		conn_wake(c)
 
-		for c.state.load(.Acquire) == .Ready && !c.stopping.load(.Acquire) { thread.sleep(20 * time.Millisecond) }
+		for {
+			serial := c.reconnect_signal.load(.Acquire)
+			if c.state.load(.Acquire) != .Ready || c.stopping.load(.Acquire) || c.reconnect_now.load(.Acquire) do break
+			_ = sync.futex_wait_with_timeout(&c.reconnect_signal, serial, park_limit)
+		}
 
-		if c.stopping.load(.Acquire) do return
-		c.ctrl = nil
-		sync.mutex_lock(&c.lock)
-		lost_sess := c.ssh_sess
-		c.ssh_sess = nil
-		sync.mutex_unlock(&c.lock)
-		rex.ssh_session_release(lost_sess)
-		rex.control_destroy(ctrl)
+		conn_disconnect(c, ctrl)
 		memory.clear(&scratch)
 	}
+}
+
+@(private = "file")
+conn_disconnect :: proc(c: ^Conn, ctrl: ^rex.Control) {
+	heap := os.heap_allocator()
+	sync.mutex_lock(&c.lock)
+	c.ctrl = nil
+	c.state.store(.Lost, .Release)
+	c.paste_connection.store(0, .Release)
+	memory.free(c.dial_ep, heap)
+	c.dial_ep    = ""
+	old_session := c.ssh_sess
+	c.ssh_sess   = nil
+	sync.mutex_unlock(&c.lock)
+	conn_wake(c)
+	rex.ws_close(ctrl.ws)
+	rex.ssh_session_release(old_session)
+
+	// Socket shutdown releases active sends and the reader releases pending synchronous replies.
+	for users := c.ctrl_users.load(.Acquire); users != 0; users = c.ctrl_users.load(.Acquire) {
+		_ = sync.futex_wait_with_timeout(&c.ctrl_users, users, time.Second)
+	}
+
+	rex.control_destroy(ctrl)
+	#if target.OS == .Darwin {
+		sync.mutex_lock(&c.lock)
+		model_free(c.model)
+		c.model = nil
+		conn_clear_attachments_locked(c)
+		conn_sessions_replace_locked(c, nil)
+
+		for entry in c.views.entries {
+			if entry.state == .Occupied {
+				memory.free(entry.key, heap)
+				memory.free(entry.value, heap)
+			}
+		}
+
+		collections.clear(&c.views)
+
+		for entry in c.revisions.entries {
+			if entry.state == .Occupied { memory.free(entry.key, heap) }
+		}
+
+		collections.clear(&c.revisions)
+
+		for event in collections.to_slice(&c.events) { memory.free(event, heap) }
+
+		collections.clear(&c.events)
+		sync.mutex_unlock(&c.lock)
+		if c.hosts != nil {
+			sync.mutex_lock(&c.hosts.lock)
+			memory.free(c.hosts.local_id, heap)
+			memory.free(c.hosts.hash, heap)
+			c.hosts.local_id, c.hosts.hash = "", ""
+			sync.mutex_unlock(&c.hosts.lock)
+		}
+	}
+}
+
+@(private = "file")
+conn_clear_attachments_locked :: proc(c: ^Conn) {
+	heap := os.heap_allocator()
+
+	for entry in c.attached_sids.entries {
+		if entry.state == .Occupied { memory.free(entry.key, heap) }
+	}
+
+	collections.clear(&c.attached_sids)
+
+	for entry in c.tickets.entries {
+		if entry.state != .Occupied do continue
+		memory.free(entry.key, heap)
+		memory.free(entry.value, heap)
+	}
+
+	collections.clear(&c.tickets)
 }
 
 @(private = "file")
@@ -828,21 +1043,7 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 	heap := os.heap_allocator()
 	sync.mutex_lock(&c.lock)
 
-	// Reset connection-scoped attachment state
-	for entry in c.attached_sids.entries {
-		if entry.state != .Occupied do continue
-		memory.free(entry.key, heap)
-	}
-
-	collections.clear(&c.attached_sids)
-
-	for entry in c.tickets.entries {
-		if entry.state != .Occupied do continue
-		memory.free(entry.key, heap)
-		memory.free(entry.value, heap)
-	}
-
-	collections.clear(&c.tickets)
+	conn_clear_attachments_locked(c)
 
 	// 1. Pre-issued data tickets for every visible terminal block
 	if dt, ok := json.as_array(json_field(v, "data_tickets")); ok {
@@ -908,7 +1109,7 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 	for sid in collections.to_slice(&other_sids) { conn_fetch_view(c, sid) }
 
 	// The panes shown before the control connection was lost read streams of that connection: open them again.
-	for pv in collections.to_slice(&kept) { pane_stream_revive(c, pv) }
+	#if target.OS != .Darwin { for pv in collections.to_slice(&kept) { pane_stream_revive(c, pv) } }
 
 	if ask {
 		rex.control_call(ctrl, "session.create", `{"initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`, proc(user: rawptr, res, ec, _em: string) {
@@ -928,7 +1129,7 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 }
 
 // Attaches to `sid` (if not yet attached) and fetches its view.
-conn_attach_session :: proc(c: ^Conn, sid: string) {
+conn_attach_session :: proc(c: ^Conn, sid: string, connection_identity: Maybe(u64) = {}) {
 	if c == nil || sid == "" do return
 	payload := fmt.temp(`{{"session_id":{}}}`, json_quoted(sid))
 	conn_call(c, "session.attach", payload, proc(user: rawptr, res, ec, _em: string) {
@@ -952,7 +1153,7 @@ conn_attach_session :: proc(c: ^Conn, sid: string) {
 			sync.mutex_unlock(&c.lock)
 			conn_probe_view_blocks(c, sid, view_v)
 			conn_wake(c)
-		}, c)
+		}, c, connection_identity)
 }
 
 @(private = "file")
@@ -1050,7 +1251,13 @@ conn_hooks :: proc(c: ^Conn) -> rex.Control_Hooks {
 		},
 		lost = proc(user: rawptr) {
 			c := (^Conn)(user)
+			sync.mutex_lock(&c.lock)
+			c.peer_lost = true
+			c.paste_connection.store(0, .Release)
 			c.state.store(.Lost, .Release)
+			sync.mutex_unlock(&c.lock)
+			_ = c.reconnect_signal.add(1, .Release)
+			sync.futex_signal(&c.reconnect_signal)
 			conn_wake(c)
 		},
 	}
@@ -1159,7 +1366,7 @@ model_take :: proc(app: ^App) {
 		for entry in c.panes.entries {
 			if entry.state != .Occupied do continue
 			pane := entry.value
-			if !pane.loaded.load(.Acquire) do continue
+			if !pane_connection_current(pane) || !pane.loaded.load(.Acquire) do continue
 			if !termview.screen_follow(&pane.screen) { host_settle(app) }
 			termview.selection_follow(&pane.view)
 			if pane.mark_toggle_due {
@@ -1258,15 +1465,24 @@ host_take :: proc(app: ^App, h: ^Host) {
 		c.shown_reason, _ = strings.clone(c.why, heap)
 	}
 	old: ^Model
-	if c.model != nil && c.model.serial != h.model_serial {
+	connection := c.paste_connection.load(.Acquire)
+	changed    := target.OS == .Darwin && c.shown_connection != connection
+	if changed {
+		c.shown_connection = connection
 		old     = h.model
-		h.model = c.model
-		c.model = nil
+		h.model = nil
+		h.model_serial = 0
+		c.panes_due    = true
+	}
+	if c.model != nil && c.model.serial != h.model_serial && (target.OS != .Darwin || connection != 0) {
+		if !changed { old = h.model }
+		h.model        = c.model
+		c.model        = nil
 		h.model_serial = h.model.serial
 		if h != app.host && app.tab_windows.count > 0 { c.panes_due = true }
 	}
 	events: []string
-	if c.events.count > 0 {
+	if c.events.count > 0 && (target.OS != .Darwin || connection != 0) {
 		events, _ = slice.clone(collections.to_slice(&c.events), context.temp_allocator)
 		collections.clear(&c.events)
 	}
@@ -1281,10 +1497,18 @@ host_take :: proc(app: ^App, h: ^Host) {
 
 	sync.mutex_unlock(&c.lock)
 	model_free(old)
-	if h == app.host && h.model_serial != app.model_serial {
+	if h == app.host && (changed || h.model_serial != app.model_serial) {
+		if changed {
+			app.focus, app.focus_built, app.focus_asked = 0, 0, 0
+			folder_connection_changed(app)
+		}
 		app.model        = h.model
 		app.model_serial = h.model_serial
-		model_reconcile(app)
+		if app.model == nil {
+			main_tab_follow(app)
+		} else {
+			model_reconcile(app)
+		}
 	}
 
 	for e in events {

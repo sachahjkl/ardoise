@@ -1,0 +1,119 @@
+#+build darwin
+#module rex
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/darwin"
+time :: #import "std:temporal"
+#import "std:testing"
+process :: #import "trame:process"
+
+@(test)
+darwin_ssh_endpoint_preserves_destination_and_socket :: proc(t: ^testing.T) {
+	host, user, path, valid := darwin_parse_ssh_endpoint("ssh://rex@[::1]/run/rex/second.sock")
+	testing.expect(t, valid)
+	testing.expect_value(t, host, "::1")
+	testing.expect_value(t, user, "rex")
+	testing.expect_value(t, path, "/run/rex/second.sock")
+	host, user, path, valid = darwin_parse_ssh_endpoint("ssh://rex.invalid")
+	testing.expect(t, valid)
+	testing.expect_value(t, host, "rex.invalid")
+	testing.expect_value(t, user, "")
+	testing.expect_value(t, path, DEFAULT_REMOTE_REX_SOCK)
+
+	for endpoint in ([]string {
+			"ssh://-anything", "ssh://@rex.invalid", "ssh://user@@rex.invalid",
+			"ssh://rex.invalid:22", "ssh://rex.invalid/path:other",
+			"ssh://rex.invalid/path%h", "ssh://rex.invalid/path\\escaped",
+			"ssh://rex.invalid/path\x00suffix", "ssh://rex.invalid/path#fragment",
+		}) {
+		_, _, _, accepted := darwin_parse_ssh_endpoint(endpoint)
+		testing.expectf(t, !accepted, "accepted {:q}", endpoint)
+	}
+}
+
+@(test)
+darwin_ssh_command_requires_known_hosts_without_running_a_command :: proc(t: ^testing.T) {
+	destination :: "rex@::1"
+	// The space belongs to the argument. OpenSSH must not receive it as a new argument.
+	forward :: "/private/tmp/rex dir/rex.sock:/run/rex/server.sock"
+	command := darwin_ssh_command(destination, forward)
+	testing.expect(t, command == [len(command)]string {
+			"/usr/bin/ssh", "-N", "-T",
+			"-F", "none",
+			"-o", "BatchMode=yes",
+			"-o", "StrictHostKeyChecking=yes",
+			"-o", "UpdateHostKeys=no",
+			"-o", "VerifyHostKeyDNS=no",
+			"-o", "ExitOnForwardFailure=yes",
+			"-o", "StreamLocalBindMask=0177",
+			"-o", "AddKeysToAgent=no",
+			"-L", forward, "--", destination,
+		})
+}
+
+@(test)
+darwin_ssh_unrequested_or_unavailable_modes_do_not_start_a_child :: proc(t: ^testing.T) {
+	// All rows return before resolution or launch, independent of the profile.
+	for example in ([]struct { address, reason: string } {
+			{"127.0.0.1", "invalid Rex address; specify a WebSocket URL, host and port, Unix socket or SSH endpoint"},
+			{"ssh://127.0.0.1", "Rex SSH refused: the built-in client is unavailable on macOS. Use system SSH."},
+		}) {
+		control, reason := control_connect(example.address, "test", "1", {}, ssh_transport = .Internal)
+		defer control_destroy(control)
+		testing.expect(t, control == nil)
+		testing.expect_value(t, reason, example.reason)
+	}
+
+	cancelled: Atomic(bool)
+	cancelled.store(true, .Release)
+	tunnel, reason := ssh_tunnel_open("ssh://127.0.0.1", &cancelled)
+	defer ssh_tunnel_close(tunnel)
+	testing.expect(t, tunnel == nil)
+	testing.expect_value(t, reason, "Rex connection cancelled")
+}
+
+@(test)
+darwin_ssh_tunnel_cancellation_reaps_the_child :: proc(t: ^testing.T) {
+	heap  := os.heap_allocator()
+	owner := memory.new(Ssh_Tunnel, heap) or { assert(false) }
+	defer ssh_tunnel_close(owner)
+	owner.directory      = os.make_directory_temp("", "rex-test-*", heap) or { assert(false) }
+	local_socket        := fmt.temp("{}/fixture.sock", owner.directory)
+	owner.local_endpoint = strings.concatenate([]string { "unix://", local_socket }, heap) or { assert(false) }
+
+	read_end, write_end, pipe_error := process.pipe()
+	if !testing.expect_value(t, pipe_error, os.Error.None) do return
+	defer _ = os.close(write_end)
+	defer _ = os.close(read_end)
+	// cat stays blocked until the pipe closes. It runs no shell, reads no file and opens no network connection.
+	owner.child = process.start({ command = { "/bin/cat" }, stdin = read_end, stdout = os.null_file, stderr = os.null_file }) or {
+		testing.expect(t, false, "start the test child")
+		return
+	}
+	// The child cannot bind this path. This exercises the startup timeout without running SSH.
+	NO_START_WAIT :: time.Duration(0)
+	testing.expect_value(t, ssh_tunnel_wait(&owner.child, local_socket, nil, NO_START_WAIT), "Rex SSH tunnel timed out")
+	cancelled: Atomic(bool)
+	cancelled.store(true, .Release)
+	testing.expect_value(t, ssh_tunnel_wait(&owner.child, local_socket, &cancelled, SSH_TUNNEL_START_LIMIT), "Rex connection cancelled")
+
+	// Bind a private Unix socket without starting SSH or using the network.
+	address, fits := unix_address(local_socket)
+	if !testing.expect(t, fits) do return
+	DEFAULT_UNIX_PROTOCOL :: i32(0) // XNU selects the Unix stream protocol.
+	listener := darwin.socket(darwin.AF_UNIX, darwin.SOCK_STREAM, DEFAULT_UNIX_PROTOCOL)
+	if !testing.expect(t, listener >= 0) do return
+	defer _ = darwin.close(listener)
+	if !testing.expect(t, darwin.bind(listener, &address, darwin.Socklen(address.sun_len)) == 0) do return
+	testing.expect_value(t, ssh_tunnel_wait(&owner.child, local_socket, nil, SSH_TUNNEL_START_LIMIT), "")
+
+	directory := strings.clone(owner.directory, context.temp_allocator) or { assert(false) }
+	pid       := owner.child.pid
+	ssh_tunnel_close(owner)
+	owner = nil
+	testing.expect(t, !os.exists(directory))
+	testing.expect(t, darwin.waitpid(pid, nil, darwin.WNOHANG) < 0 && darwin.__error()^ == darwin.ECHILD, "child reaped")
+}

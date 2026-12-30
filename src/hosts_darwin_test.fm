@@ -4,12 +4,34 @@
 fmt :: #import "std:format"
 #import "std:strings"
 #import "std:testing"
+#import "trame:config"
+#import "trame:tasks"
+#import "trame:testkit"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
 rex :: #import "rex"
 
 @(test)
-darwin_accepts_plain_tcp_and_unix_server_addresses :: proc(t: ^testing.T) {
+darwin_host_save_reports_missing_link_and_refused_submit :: proc(t: ^testing.T) {
+	_, app := start_ui(t)
+	link   := app.reply_link
+	app.reply_link = nil
+	address :: "unix:///private/unopened-test.sock"
+	error :: "The computer could not be saved. Try again."
+	host_dialog_save_darwin(app, address, "Fixture")
+	testing.expect(t, app.host_save_darwin == nil)
+	testing.expect_value(t, app.host_add_error, error)
+
+	app.reply_link = link
+	host_add_set_error(app, "")
+	tasks.stop(&app.pool)
+	host_dialog_save_darwin(app, address, "Fixture")
+	testing.expect(t, app.host_save_darwin == nil)
+	testing.expect_value(t, app.host_add_error, error)
+}
+
+@(test)
+darwin_accepts_explicit_rex_server_addresses :: proc(t: ^testing.T) {
 	// A socket in a long directory still needs only the socket name for its default label.
 	LONG_SOCKET_PARENT_LENGTH :: 72
 	folder       := strings.repeat("a", LONG_SOCKET_PARENT_LENGTH, context.temp_allocator) or_else ""
@@ -22,8 +44,15 @@ darwin_accepts_plain_tcp_and_unix_server_addresses :: proc(t: ^testing.T) {
 			fmt.temp("[::1]:{}", port),
 			fmt.temp("ws://rex.example:{}", port),
 			fmt.temp("ws://rex.tailnet.ts.net:{}", port),
+			fmt.temp("wss://rex.tailnet.ts.net:{}", port),
+			"wss://[::1]",
+			"https://rex.example/private",
+			"ssh://rex.example",
+			"ssh://rex@[::1]/run/rex/server.sock",
 			"/tmp/rex.sock",
 			"unix:///tmp/rex.sock",
+			"/private/tmp/Rex Test/rex.sock",
+			"unix:///tmp/s é%20 ",
 			long_address,
 		}) {
 		label, endpoints, error := host_parse_input(address, "")
@@ -47,13 +76,83 @@ darwin_accepts_plain_tcp_and_unix_server_addresses :: proc(t: ^testing.T) {
 			fmt.temp("ws://rex.example:{}", RESERVED_TCP_PORT),
 			fmt.temp("ws://rex.example:{}", FIRST_OUT_OF_RANGE_TCP_PORT),
 			"ws://rex.example/path?query",
+			"wss://rex.example/path?query",
+			"wss://user@rex.example",
+			"wss://[not-ipv6]",
 			fmt.temp("rex.tailnet.ts.net:{}", port),
 			fmt.temp("http://rex.example:{}", port),
-			fmt.temp("ws://rex.example:{} ssh://rex.example", port),
+			fmt.temp("ws://rex.example:{} ssh://@rex.example", port),
 		}) {
 		_, endpoints, error := host_parse_input(address, "")
 		testing.expectf(t, error != "" && endpoints == nil, "address {} was accepted", address)
 	}
+
+	final_socket :: "/tmp/Rex Test/rex.sock"
+	_, ordered, error := host_parse_input("wss://rex.example ssh://rex.example " + final_socket, "Rex")
+	testing.expect_value(t, error, "")
+	if testing.expect_value(t, len(ordered), 3) {
+		testing.expect_value(t, ordered[0], "wss://rex.example")
+		testing.expect_value(t, ordered[1], "ssh://rex.example")
+		testing.expect_value(t, ordered[2], final_socket)
+	}
+}
+
+@(test)
+darwin_host_dialog_round_trips_literal_socket_bytes :: proc(t: ^testing.T) {
+	directory  := testkit.temp_folder(t, "r")
+	hosts_path := fmt.temp("{}/hosts.json", directory)
+	// A trailing space and a percent sign are also part of a Unix filename.
+	path     := fmt.temp("{}/s é%20 ", directory)
+	endpoint := fmt.temp("unix://{}", path)
+	if !testing.expect_value(t, rex.darwin_endpoint_error(endpoint), rex.Darwin_Endpoint_Error.None) do return
+	// The socket is intentionally absent. The dialer's error identifies the exact attempted path.
+	dial_error := fmt.temp("cannot reach Rex server at {}", path)
+	label :: "Rex socket fixture"
+
+	view, _ := start_ui(t, hosts_path = hosts_path)
+	session.wait_box(view, "empty_add_host")
+	session.click(view, "empty_add_host")
+	session.wait_box(view, "host_addr")
+	session.click(view, "host_addr")
+	session.type_text(view, endpoint)
+	session.click(view, "host_name")
+	session.type_text(view, label)
+	session.click(view, "host_add_ok")
+	session.wait_gone(view, "host_addr")
+	// Starting from the saved list also exercises whitespace handling during reload.
+	reopened, restored := start_ui(t, hosts_path = hosts_path)
+	session.wait_until(reopened, restored, proc(_: ^session.Session, app: ^App) -> bool {
+			hosts := hosts_shown(app.hosts)
+			return len(hosts) == 2 && hosts[1].conn.shown_reason != ""
+		}, "the restored socket reaches the dialer")
+	computer := hosts_shown(restored.hosts)[1]
+	testing.expect_value(t, computer.conn.shown_reason, dial_error)
+	testing.expect_value(t, computer.label, label)
+	if testing.expect_value(t, len(computer.endpoints), 1) {
+		testing.expect_value(t, computer.endpoints[0], endpoint)
+	}
+	host_edit_ask(restored, computer)
+	session.wait_box(reopened, "host_addr")
+	testing.expect_value(t, ui.line_edit_string(&restored.host_addr_field), endpoint)
+}
+
+@(test)
+darwin_ssh_preferences_offer_only_system :: proc(t: ^testing.T) {
+	prefs: config.Prefs
+	_, problems := prefs_open(&prefs, nil, read_file = false, descriptions = context.temp_allocator)
+	defer config.prefs_destroy(&prefs)
+	testing.expect_value(t, problems.count, 0)
+	entry := config.entry(&prefs, config.ref_of(&prefs, SSH_TRANSPORT_PREF))
+	testing.expect(t, entry.def.hidden)
+	testing.expect_value(t, config.string_of(&prefs, SSH_TRANSPORT_PREF), "system")
+	if testing.expect_value(t, len(entry.def.choices), 1) {
+		testing.expect_value(t, entry.def.choices[0], "system")
+	}
+	rejected := config.set_from_string(&prefs, SSH_TRANSPORT_PREF, "internal", .Command_Line)
+	testing.expect_value(t, rejected, config.Set_Error.Not_A_Choice)
+	settings := prefs_read(&prefs, context.allocator)
+	defer settings_free(&settings)
+	testing.expect_value(t, settings.ssh_transport, rex.Ssh_Transport.System)
 }
 
 @(test)
@@ -64,15 +163,14 @@ darwin_first_window_offers_rex_and_rejects_unsupported_addresses :: proc(t: ^tes
 	session.wait_box(view, "empty_add_host")
 	session.click(view, "empty_add_host")
 	session.wait_box(view, "host_addr")
-	session.wait_text(view, "Use a host and port, a plain ws:// URL, or an absolute Unix socket path.")
+	session.wait_text(view, "Use wss://, https://, ssh://, ws://, a host and port, or an absolute Unix socket path.")
 	testing.expect(t, session.find(view, "host_ssh_default") == nil)
 
 	for example in ([]struct { address, message: string } {
-			{"", "Enter a host and port, a ws:// URL, or an absolute Unix socket path."},
-			{"ssh://rex.example", "Direct SSH is unavailable on macOS. Enter a plain WebSocket address or a Unix socket path."},
-			{"wss://rex.example", "Secure WebSockets are unavailable on macOS. Enter a plain ws:// URL or a Unix socket path."},
-			{"https://rex.example", "Secure WebSockets are unavailable on macOS. Enter a plain ws:// URL or a Unix socket path."},
-			{"rex.example", "Enter a host and port, a ws:// URL, or an absolute Unix socket path."},
+			{"", "Enter a WebSocket URL, a host and port, an absolute Unix socket path, or an ssh:// address."},
+			{"ssh://@rex.example", "Enter ssh://[user@]host with an optional absolute socket path."},
+			{"wss://user@rex.example", "Enter a WebSocket URL, a host and port, an absolute Unix socket path, or an ssh:// address."},
+			{"rex.example", "Enter a WebSocket URL, a host and port, an absolute Unix socket path, or an ssh:// address."},
 		}) {
 		if example.address != "" {
 			session.wait_idle(view)

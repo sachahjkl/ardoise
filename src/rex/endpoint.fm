@@ -136,13 +136,30 @@ has_port :: proc(e: string) -> bool {
 // is started. Plain TCP (ws://) dials directly with OS hostname resolution (getaddrinfo / GetAddrInfoW); TLS (wss://)
 // goes through trame:http's WebSocket.
 ws_connect_endpoint :: proc(endpoint, path, subprotocol: string, autostart: bool = false) -> (ws: ^WS, why: string) {
-	url := endpoint_url(endpoint, path)
 	#if target.OS == .Darwin {
-		if strings.has_prefix(strings.trim_space(endpoint), "ssh://") do return nil, "Direct SSH is unavailable on macOS; use an existing Rex endpoint"
-		if strings.has_prefix(url, "wss://") do return nil, "Secure WebSockets are unavailable on macOS; specify a Rex Unix socket or a plain ws:// endpoint"
+		address := endpoint
+		if !strings.has_prefix(address, "/") && !strings.has_prefix(address, "unix://") {
+			address = strings.trim_space(address)
+		}
+		if address != "" {
+			switch darwin_endpoint_error(address) {
+			case .None:
+			case .Unix_Path: return nil, "invalid Rex Unix socket path"
+			case .Secure_Scheme: return nil, "specify wss:// or ws:// for a Rex tailnet address with a port"
+			case .Ssh: return nil, "invalid Rex SSH address"
+			case .Address: return nil, "invalid Rex address; specify a WebSocket URL, host and port, Unix socket or SSH endpoint"
+			}
+		}
+		if strings.has_prefix(address, "ssh://") do return nil, "Rex SSH requires a control connection"
 	}
+	url := endpoint_url(endpoint, path)
 	if url == "" {
-		tr, dwhy := dial_endpoint(endpoint, autostart)
+		#if target.OS == .Darwin {
+			dial_address := address
+		} else {
+			dial_address := endpoint
+		}
+		tr, dwhy := dial_endpoint(dial_address, autostart)
 		if tr == nil do return nil, dwhy
 		return ws_open(tr, "rex", path, subprotocol)
 	}
@@ -159,9 +176,19 @@ ws_connect_endpoint :: proc(endpoint, path, subprotocol: string, autostart: bool
 		return ws_open(tr, host_hdr, req_path, subprotocol)
 	}
 	headers := [1]http.Header {{"Sec-WebSocket-Protocol", subprotocol}}
-	s, err  := http.ws_connect(url, {headers = headers[:], connect_timeout = 3 * time.Second, timeout = 10 * time.Second, max_bytes = 32 << 20})
+	request := http.Request {headers = headers[:], connect_timeout = 3 * time.Second, timeout = 10 * time.Second, max_bytes = 32 << 20}
+	#if target.OS == .Darwin { request.timeout = REX_HANDSHAKE_TIMEOUT }
+	// Trame retains the caller's allocator. Control and data readers outlive the dialing scratch arena.
+	heap := os.heap_allocator()
+	child_context := context
+	child_context.allocator = heap
+	context = child_context
+	s, err := http.ws_connect(url, request)
 	if err != .None { return nil, fmt.temp("cannot reach {}: {}", url, http.error_text(err)) }
-	ws, _  = memory.new(WS, os.heap_allocator())
+	ws     = memory.new(WS, heap) or { http.ws_close(s); return nil, "cannot allocate the Rex WebSocket" }
 	ws.net = s
+	#if target.OS == .Darwin {
+		ws.net_welcome_deadline = time.monotonic_advance(time.monotonic_now(), REX_HANDSHAKE_TIMEOUT)
+	}
 	return ws, ""
 }

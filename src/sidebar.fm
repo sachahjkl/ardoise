@@ -161,7 +161,10 @@ host_row :: proc(app: ^App, h: ^Host, em, pitch: f32, folded: bool) {
 	switch state {
 	case .Ready: tip = i18n.tr("Connected")
 	case .Connecting: icon, tip = lucide.LOADER, i18n.tr("Connecting…")
-	case .Lost: icon, tip = lucide.SERVER_OFF, conn_why(h.conn, i18n.tr("Not reachable: trying again"))
+	case .Lost:
+		icon  = lucide.SERVER_OFF
+		idle := h.conn == nil || h.conn.discovery_idle.load(.Acquire)
+		tip   = conn_why(h.conn, idle ?i18n.tr("Not connected"): i18n.tr("Not reachable: trying again"))
 	case .Refused: icon, tip = lucide.SERVER_CRASH, conn_why(h.conn, i18n.tr("Refused"))
 	}
 	if len(h.endpoints) > 0 { tip = fmt.temp("{} · {}", h.endpoints[0], tip) }

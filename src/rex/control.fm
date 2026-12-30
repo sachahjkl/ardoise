@@ -64,17 +64,34 @@ Control :: struct {
 	closed: Atomic(bool),
 }
 
-// Opens a control connection to the Rex server at `endpoint` (empty: local default socket), completes hello/welcome,
-// and starts the reader thread. `ssh_transport` selects built-in `std:net/ssh` (default) or the system `ssh` command.
-control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_Hooks, reconnect_token: string = "", autostart: bool = true, ssh_transport: Ssh_Transport = .Internal) -> (c: ^Control, why: string) {
+@(private)
+connection_cancelled :: proc(cancelled: ^Atomic(bool)) -> bool {
+	return cancelled != nil && cancelled.load(.Acquire)
+}
+
+// Completes Rex hello/welcome and starts the reader. On macOS, the caller resolves the startup endpoint.
+control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_Hooks, reconnect_token: string = "", autostart: bool = true, ssh_transport: Ssh_Transport = DEFAULT_SSH_TRANSPORT, cancelled: ^Atomic(bool) = nil) -> (c: ^Control, why: string) {
+	if connection_cancelled(cancelled) do return nil, "Rex connection cancelled"
 	ws: ^WS
 	wwhy: string
 	tunnel: ^Ssh_Tunnel
 	ssh_sess: ^Ssh_Session
 	dial_ep := endpoint
 
+	defer if c == nil {
+		ws_destroy(ws)
+		ssh_tunnel_close(tunnel)
+		ssh_session_release(ssh_sess)
+	}
+
 	#if target.OS == .Darwin {
-		dial_ep  = darwin_server_endpoint(endpoint)
+		if strings.has_prefix(strings.trim_space(endpoint), "ssh://") {
+			if ssh_transport != .System do return nil, "Rex SSH refused: the built-in client is unavailable on macOS. Use system SSH."
+			tunnel, wwhy = ssh_tunnel_open(endpoint, cancelled)
+			if tunnel == nil do return nil, wwhy
+			dial_ep = tunnel.local_endpoint
+		}
+		if connection_cancelled(cancelled) do return nil, "Rex connection cancelled"
 		ws, wwhy = ws_connect_endpoint(dial_ep, CONTROL_PATH, CONTROL_SUBPROTOCOL, false)
 	} else {
 		open_ssh :: proc(dest, rsock: string, mode: Ssh_Transport) -> (ws: ^WS, tunnel: ^Ssh_Tunnel, sess: ^Ssh_Session, ep: string, why: string) {
@@ -91,11 +108,6 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 
 		if dest, rsock, is_ssh := parse_ssh_endpoint(endpoint); is_ssh {
 			ws, tunnel, ssh_sess, dial_ep, wwhy = open_ssh(dest, rsock, ssh_transport)
-			if ws == nil {
-				ssh_tunnel_close(tunnel)
-				ssh_session_release(ssh_sess)
-				return nil, wwhy
-			}
 		} else if is_bare_host(endpoint) {
 			bare  := strings.trim_space(endpoint)
 			canon := resolve_canon_host(bare, context.temp_allocator)
@@ -131,11 +143,8 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 			ws, wwhy = ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL, autostart)
 		}
 	}
-	if ws == nil {
-		ssh_tunnel_close(tunnel)
-		ssh_session_release(ssh_sess)
-		return nil, wwhy
-	}
+	if connection_cancelled(cancelled) do return nil, "Rex connection cancelled"
+	if ws == nil do return nil, wwhy
 
 	#if target.OS == .Windows {
 		plat :: "windows"
@@ -151,37 +160,20 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 		`{{"type":"hello","api_revision":{},"client":{{"kind":"app","platform":"{}","name":{},"version":{}}}{}}}`,
 		API_REVISION, plat, json_quote(app_name), json_quote(app_version), tok_part,
 	)
-	if !ws_send(ws, .Text, transmute([]u8) hello) {
-		ws_destroy(ws)
-		ssh_tunnel_close(tunnel)
-		ssh_session_release(ssh_sess)
-		return nil, "failed to send Rex hello"
-	}
+	if !ws_send(ws, .Text, transmute([]u8) hello) do return nil, "failed to send Rex hello"
 	op, data, ok := ws_recv(ws, context.temp_allocator)
-	if !ok || op != .Text {
-		ws_destroy(ws)
-		ssh_tunnel_close(tunnel)
-		ssh_session_release(ssh_sess)
-		return nil, "Rex server did not answer hello"
-	}
+	if connection_cancelled(cancelled) do return nil, "Rex connection cancelled"
+	if !ok || op != .Text do return nil, "Rex server did not answer hello"
 	v, err := json.parse(data, allocator = context.temp_allocator)
-	if err.kind != .None {
-		ws_destroy(ws)
-		ssh_tunnel_close(tunnel)
-		ssh_session_release(ssh_sess)
-		return nil, "Rex welcome is not JSON"
-	}
+	if err.kind != .None do return nil, "Rex welcome is not JSON"
 	if jstr(v, "type") != "welcome" || jstr(v, "protocol") != CONTROL_SUBPROTOCOL {
-		ws_destroy(ws)
-		ssh_tunnel_close(tunnel)
-		ssh_session_release(ssh_sess)
 		return nil, "unexpected Rex welcome protocol"
 	}
-	heap      := os.heap_allocator()
-	c, _       = memory.new(Control, heap)
-	c.ws       = ws
-	c.tunnel   = tunnel
-	c.ssh_sess = ssh_sess
+	heap    := os.heap_allocator()
+	c        = memory.new(Control, heap) or { return nil, "cannot allocate the Rex control connection" }
+	c.ws     = ws
+	c.tunnel = tunnel
+	c.ssh_sess     = ssh_sess
 	c.endpoint, _  = strings.clone(dial_ep, heap)
 	c.hooks        = hooks
 	c.pending      = collections.map_make(string, Pending, 16, heap)
@@ -195,8 +187,13 @@ control_connect :: proc(endpoint, app_name, app_version: string, hooks: Control_
 		c.client_id, _       = strings.clone(jstr(cl, "id"), heap)
 		c.reconnect_token, _ = strings.clone(jstr(cl, "reconnect_token"), heap)
 	}
-	#if target.OS == .Darwin { darwin_welcome_received(ws) }
+	#if target.OS == .Darwin { if ws.tr != nil { darwin_welcome_received(ws) } }
 	c.reader = thread.create_and_start_with_poly_data(c, control_reader, context)
+	if c.reader == nil {
+		control_destroy(c)
+		ws, tunnel, ssh_sess = nil, nil, nil
+		return nil, "cannot start the Rex control reader"
+	}
 	return c, ""
 }
 
@@ -225,87 +222,96 @@ control_destroy :: proc(c: ^Control) {
 	memory.free(c, heap)
 }
 
-// Sends a control API request asynchronously; `done` runs on the control reader thread (may be nil).
+// Sends a control API request asynchronously. The reader or a failed submission completes it once.
 control_call :: proc(c: ^Control, method: string, payload_json: string = "", done: Reply_Proc = nil, user: rawptr = nil) -> bool {
-	if c == nil || c.closed.load(.Acquire) {
-		if done != nil { done(user, "", "closed", "connection closed") }
+	id, request := control_request(c, method, payload_json, {.done, .user})
+	if id == "" {
+		if done != nil { done(user, "", "closed", "connection closed or request refused") }
 		return false
 	}
-	heap := os.heap_allocator()
-	sync.mutex_lock(&c.lock)
-	c.next_id += 1
-	id_str    := fmt.to_string("{}", c.next_id, allocator = heap)
-	if done != nil {
-		_ = collections.set(&c.pending, id_str, Pending {.done, .user})
-	}
-	sync.mutex_unlock(&c.lock)
-	req: string = if payload_json != "" {
-		fmt.temp(`{{"type":"request","id":"{}","method":{},"payload":{}}}`, id_str, json_quote(method), payload_json)
-	} else {
-		fmt.temp(`{{"type":"request","id":"{}","method":{}}}`, id_str, json_quote(method))
-	}
-	ok := ws_send(c.ws, .Text, transmute([]u8) req)
-	if !ok {
-		if done != nil {
-			sync.mutex_lock(&c.lock)
-			existed := collections.remove(&c.pending, id_str)
-			if existed { memory.free(id_str, heap) }
-			sync.mutex_unlock(&c.lock)
-			if existed { done(user, "", "closed", "connection closed") }
-		} else {
-			memory.free(id_str, heap)
-		}
-		return false
-	}
-	if done == nil { memory.free(id_str, heap) }
-	return true
+	if ws_send(c.ws, .Text, transmute([]u8) request) do return true
+	if done != nil && control_forget(c, id) { done(user, "", "closed", "connection closed") }
+	return false
 }
 
-// Sends a control API request and waits for its response (never call from the UI thread or the control reader thread).
+// Sends a control API request and waits for its response on a worker other than the reader.
 control_call_wait :: proc(c: ^Control, method: string, payload_json: string = "", timeout: time.Duration = 10 * time.Second, allocator: Allocator = context.allocator) -> (result: string, err_code: string, err_msg: string) {
-	if c == nil || c.closed.load(.Acquire) { return "", "closed", "connection closed" }
+	wait: Wait
 	heap := os.heap_allocator()
-	w, _ := memory.new(Wait, heap)
-	defer memory.free(w, heap)
-	sync.mutex_lock(&c.lock)
-	c.next_id += 1
-	id_str    := fmt.to_string("{}", c.next_id, allocator = heap)
-	_ = collections.set(&c.pending, id_str, Pending {wait = w})
-	sync.mutex_unlock(&c.lock)
-	req: string = if payload_json != "" {
-		fmt.temp(`{{"type":"request","id":"{}","method":{},"payload":{}}}`, id_str, json_quote(method), payload_json)
-	} else {
-		fmt.temp(`{{"type":"request","id":"{}","method":{}}}`, id_str, json_quote(method))
+	defer {
+		memory.free(wait.payload, heap)
+		memory.free(wait.err_code, heap)
+		memory.free(wait.err_msg, heap)
 	}
-	if !ws_send(c.ws, .Text, transmute([]u8) req) {
-		sync.mutex_lock(&c.lock)
-		if collections.remove(&c.pending, id_str) {
-			memory.free(id_str, heap)
-		}
-		sync.mutex_unlock(&c.lock)
+	id, request := control_request(c, method, payload_json, {wait = &wait})
+	if id == "" do return "", "closed", "connection closed or request refused"
+	if !ws_send(c.ws, .Text, transmute([]u8) request) {
+		_ = control_forget(c, id)
 		return "", "closed", "write failed"
 	}
-	sync.mutex_lock(&w.lock)
-	if !w.ready {
-		_ = sync.cond_wait_with_timeout(&w.cond, &w.lock, timeout)
+	deadline := time.monotonic_advance(time.monotonic_now(), timeout)
+	sync.mutex_lock(&wait.lock)
+
+	for !wait.ready {
+		left := time.monotonic_diff(time.monotonic_now(), deadline)
+		if left <= 0 do break
+		_ = sync.cond_wait_with_timeout(&wait.cond, &wait.lock, left)
 	}
-	ready := w.ready
-	sync.mutex_unlock(&w.lock)
-	if !ready {
-		sync.mutex_lock(&c.lock)
-		if collections.remove(&c.pending, id_str) {
-			memory.free(id_str, heap)
-		}
-		sync.mutex_unlock(&c.lock)
-		return "", "timeout", "request timed out"
-	}
-	result, _   = strings.clone(w.payload, allocator)
-	err_code, _ = strings.clone(w.err_code, allocator)
-	err_msg, _  = strings.clone(w.err_msg, allocator)
-	memory.free(w.payload, heap)
-	memory.free(w.err_code, heap)
-	memory.free(w.err_msg, heap)
+
+	ready := wait.ready
+	sync.mutex_unlock(&wait.lock)
+	if !ready && control_forget(c, id) do return "", "timeout", "request timed out"
+	result, _   = strings.clone(wait.payload, allocator)
+	err_code, _ = strings.clone(wait.err_code, allocator)
+	err_msg, _  = strings.clone(wait.err_msg, allocator)
 	return
+}
+
+@(private = "file")
+control_request :: proc(c: ^Control, method, payload: string, pending: Pending) -> (id, request: string) {
+	if c == nil do return
+	sync.mutex_lock(&c.lock)
+	defer sync.mutex_unlock(&c.lock)
+	if c.closed.load(.Acquire) do return
+	c.next_id += 1
+	// The sender keeps its token even if the reader frees the pending entry during a write.
+	id = fmt.temp("{}", c.next_id)
+	if id == "" do return
+	if pending.wait != nil || pending.done != nil {
+		heap := os.heap_allocator()
+		key  := strings.clone(id, heap) or { return "", "" }
+		if collections.set(&c.pending, key, pending) != .None {
+			memory.free(key, heap)
+			return "", ""
+		}
+	}
+	request = if payload != "" {
+		fmt.temp(`{{"type":"request","id":"{}","method":{},"payload":{}}}`, id, json_quote(method), payload)
+	} else {
+		fmt.temp(`{{"type":"request","id":"{}","method":{}}}`, id, json_quote(method))
+	}
+	return
+}
+
+@(private = "file")
+control_forget :: proc(c: ^Control, id: string) -> bool {
+	sync.mutex_lock(&c.lock)
+	defer sync.mutex_unlock(&c.lock)
+	key, _, found := collections.remove_kv(&c.pending, id)
+	if found { memory.free(key, os.heap_allocator()) }
+	return found
+}
+
+@(private = "file")
+control_reply_wait :: proc(wait: ^Wait, payload, code, message: string) {
+	heap := os.heap_allocator()
+	sync.mutex_lock(&wait.lock)
+	wait.payload, _  = strings.clone(payload, heap)
+	wait.err_code, _ = strings.clone(code, heap)
+	wait.err_msg, _  = strings.clone(message, heap)
+	wait.ready       = true
+	sync.cond_signal(&wait.cond)
+	sync.mutex_unlock(&wait.lock)
 }
 
 @(private = "file")
@@ -316,28 +322,27 @@ control_reader :: proc(c: ^Control) {
 	context = Context {allocator = heap, temp_allocator = memory.allocator(&scratch)}
 
 	defer {
-		// Fail all waiting callers
 		sync.mutex_lock(&c.lock)
+		was_closed := c.closed.exchange(true, .Acq_Rel)
+		pending    := c.pending
+		c.pending   = {}
 
-		for entry in c.pending.entries {
+		for entry in pending.entries {
 			if entry.state != .Occupied do continue
-			p := entry.value
-			if p.wait != nil {
-				sync.mutex_lock(&p.wait.lock)
-				p.wait.err_code, _ = strings.clone("closed", heap)
-				p.wait.err_msg, _  = strings.clone("connection closed", heap)
-				p.wait.ready       = true
-				sync.cond_signal(&p.wait.cond)
-				sync.mutex_unlock(&p.wait.lock)
-			} else if p.done != nil {
-				p.done(p.user, "", "closed", "connection closed")
-			}
+			// A timed-out caller must acquire this lock before releasing its waiter.
+			if wait := entry.value.wait; wait != nil { control_reply_wait(wait, "", "closed", "connection closed") }
+		}
+
+		sync.mutex_unlock(&c.lock)
+		if !was_closed && c.hooks.lost != nil { c.hooks.lost(c.hooks.user) }
+
+		for entry in pending.entries {
+			if entry.state != .Occupied do continue
+			if p := entry.value; p.done != nil { p.done(p.user, "", "closed", "connection closed") }
 			memory.free(entry.key, heap)
 		}
 
-		collections.clear(&c.pending)
-		sync.mutex_unlock(&c.lock)
-		if !c.closed.load(.Acquire) && c.hooks.lost != nil { c.hooks.lost(c.hooks.user) }
+		collections.destroy(&pending)
 	}
 
 	for !c.closed.load(.Acquire) {
@@ -350,35 +355,22 @@ control_reader :: proc(c: ^Control) {
 		switch jstr(v, "type") {
 		case "response":
 			id := jstr(v, "id")
-			p: Pending
-			found := false
-			sync.mutex_lock(&c.lock)
-			if owned_key, existing, has := collections.remove_kv(&c.pending, id); has {
-				p     = existing
-				found = true
-				memory.free(owned_key, heap)
+			err_obj, has_err     := jfield_ok(v, "error")
+			ecode, emsg, payload := "", "", ""
+			if has_err {
+				ecode = jstr(err_obj, "code")
+				emsg  = jstr(err_obj, "message")
+			} else {
+				payload = json_extract_raw_field(raw, "payload")
 			}
-			sync.mutex_unlock(&c.lock)
-			if found {
-				err_obj, has_err     := jfield_ok(v, "error")
-				ecode, emsg, payload := "", "", ""
-				if has_err {
-					ecode = jstr(err_obj, "code")
-					emsg  = jstr(err_obj, "message")
-				} else {
-					payload = json_extract_raw_field(raw, "payload")
-				}
-				if p.wait != nil {
-					sync.mutex_lock(&p.wait.lock)
-					p.wait.payload, _  = strings.clone(payload, heap)
-					p.wait.err_code, _ = strings.clone(ecode, heap)
-					p.wait.err_msg, _  = strings.clone(emsg, heap)
-					p.wait.ready       = true
-					sync.cond_signal(&p.wait.cond)
-					sync.mutex_unlock(&p.wait.lock)
-				} else if p.done != nil {
-					p.done(p.user, payload, ecode, emsg)
-				}
+			sync.mutex_lock(&c.lock)
+			if owned_key, pending, found := collections.remove_kv(&c.pending, id); found {
+				memory.free(owned_key, heap)
+				if pending.wait != nil { control_reply_wait(pending.wait, payload, ecode, emsg) }
+				sync.mutex_unlock(&c.lock)
+				if pending.done != nil { pending.done(pending.user, payload, ecode, emsg) }
+			} else {
+				sync.mutex_unlock(&c.lock)
 			}
 		case "event":
 			if c.hooks.event != nil {

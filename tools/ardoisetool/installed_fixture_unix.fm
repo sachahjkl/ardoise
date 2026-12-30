@@ -1,0 +1,205 @@
+#+build linux, darwin
+#module ardoisetool
+
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+time :: #import "std:temporal"
+fmt :: #import "std:format"
+rex_status :: #import "../../src/rex/status"
+
+// Give the helper time to start or to publish its first terminal output on a busy runner.
+@(private) FIXTURE_READY_LIMIT :: 15 * time.Second
+
+@(private)
+Installed_Fixture :: struct {
+	root, home, socket, endpoint, configuration: string,
+	environment, inherited_names: []string,
+	helper: string,
+	server: os.Process,
+}
+
+@(private)
+installed_window_inputs_valid :: proc(args: []string) -> bool {
+	if len(args) != 3 || !strings.has_suffix(args[0], ".app") || !strings.has_suffix(args[1], ".png") ||
+	!path.is_absolute(args[2]) || !strings.has_suffix(args[2], "/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex") {
+		return false
+	}
+
+	for argument in args { if strings.contains(argument, "\x00") do return false }
+
+	return true
+}
+
+@(private)
+installed_fixture_create :: proc(fixture: ^Installed_Fixture, parent, helper: string) -> string {
+	a := context.temp_allocator
+	fixture.root   = os.make_directory_temp(parent, "ardoise-*", a) or { return "cannot make the private fixture directory" }
+	fixture.helper = helper
+	// Exercise a space and non-ASCII text in the socket argument without exhausting sockaddr_un.
+	fixture.socket        = path.join(fixture.root, "s é", allocator = a)
+	fixture.endpoint      = fmt.temp("unix://{}", fixture.socket)
+	fixture.configuration = path.join(fixture.root, "empty.lua", allocator = a)
+	if os.write_entire_file(fixture.configuration, {}) != .None do return "cannot create the empty Rex configuration"
+
+	// Pass each entry directly; the fixture profile intentionally contains a space and non-ASCII text.
+	keys := []string {"HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"}
+	dirs := []string {"Fixture é", "tmp", "config", "data", "cache", "state", "run"}
+	fixture.environment = memory.make_slice(string, len(keys) + 1, a) or { return "cannot allocate the fixture environment" }
+
+	for index in 0..<len(keys) {
+		directory := path.join(fixture.root, dirs[index], allocator = a)
+		if os.make_directory(directory) != .None do return "cannot create the fixture profile directories"
+		fixture.environment[index] = fmt.temp("{}={}", keys[index], directory)
+		if keys[index] == "HOME" { fixture.home = directory }
+	}
+
+	fixture.environment[len(keys)] = "PATH=/usr/bin:/bin"
+
+	// os.process_start merges assignments into the parent's environment. Drop every inherited name.
+	inherited := os.environ_list(a) or { return "cannot read the inherited environment names" }
+	names     := memory.make_slice(string, len(inherited), a) or { return "cannot allocate the inherited environment names" }
+	count     := 0
+
+	for entry in inherited {
+		separator := strings.index_byte(entry, '=')
+		if separator <= 0 do continue
+		names[count] = entry[:separator]
+		count       += 1
+	}
+
+	fixture.inherited_names = names[:count]
+	return ""
+}
+
+@(private)
+installed_fixture_command :: proc(fixture: ^Installed_Fixture, arguments: []string, output: os.File, errors: os.File = os.stderr) -> (os.Process, os.Error) {
+	return os.process_start({
+			command = arguments, env = fixture.environment, unset_env = fixture.inherited_names,
+			working_dir = fixture.home, stdin = os.null_file, stdout = output, stderr = errors, kill_tree = true,
+		})
+}
+
+@(private)
+installed_fixture_cli :: proc(fixture: ^Installed_Fixture, arguments: ..string) -> (output: string, exit_code: int) {
+	// Rex limits each request to two seconds. Allow another two seconds for spawn, CLI setup and exit.
+	CLI_LIMIT :: 4 * time.Second
+	command := []string {fixture.helper, "--autostart=false", "--timeout", "2s", "-S", fixture.endpoint}
+	command  = installed_fixture_arguments(command, arguments)
+	if command == nil do return "", -1
+	output_path := path.join(fixture.root, "stdout", allocator = context.temp_allocator)
+	capture     := os.open(output_path, { .Write, .Create, .Trunc }) or { return "", -1 }
+	defer _ = os.close(capture)
+	child := installed_fixture_command(fixture, command, capture) or { return "", -1 }
+	defer _ = os.process_close(&child)
+	state, failure := os.process_wait(&child, CLI_LIMIT)
+	if failure != .None || !state.exited do return "", -1
+	// Read from a separate descriptor so its offset is independent of the child's output offset.
+	return installed_fixture_read(output_path), state.exit_code
+}
+
+@(private)
+installed_fixture_arguments :: proc(prefix, suffix: []string) -> []string {
+	command := memory.make_slice(string, len(prefix) + len(suffix), context.temp_allocator) or { return nil }
+	copy(command, prefix)
+	copy(command[len(prefix):], suffix)
+	return command
+}
+
+@(private)
+installed_fixture_read :: proc(name: string) -> string {
+	// Status and a one-line terminal capture fit in this limit. Bound diagnostics as well.
+	READ_LIMIT :: 16 * 1024
+	reader := os.open(name) or { return "" }
+	defer _ = os.close(reader)
+	buffer       := memory.make_slice(byte, READ_LIMIT + 1, context.temp_allocator) or { return "" }
+	count, error := os.read(reader, buffer)
+	if (error != .None && error != .EOF) || count > READ_LIMIT do return ""
+	return string(buffer[:count])
+}
+
+@(private)
+installed_fixture_no_autostart :: proc(fixture: ^Installed_Fixture) -> bool {
+	// Refuse any pre-existing entry, including a symlink. Never call Rex on that path.
+	if _, failure := os.lstat(fixture.socket, context.temp_allocator); failure != .Not_Found do return false
+	_, code := installed_fixture_cli(fixture, "server", "status", "--json")
+	if code <= 0 do return false
+	_, failure := os.lstat(fixture.socket, context.temp_allocator)
+	return failure == .Not_Found
+}
+
+@(private)
+installed_fixture_start :: proc(fixture: ^Installed_Fixture) -> string {
+	if !installed_fixture_no_autostart(fixture) do return "the private no-autostart Rex status check failed"
+	log_name := path.join(fixture.root, "server.log", allocator = context.temp_allocator)
+	log      := os.open(log_name, { .Write, .Create, .Trunc }) or { return "cannot open the Rex server log" }
+	defer _ = os.close(log)
+	command := []string {
+		fixture.helper, "--autostart=false", "server", "run", "--listen", fixture.endpoint,
+		"--config", fixture.configuration, "--state-dir", path.join(fixture.root, "state", allocator = context.temp_allocator),
+		"--restore=false", "--tailscale=false",
+	}
+	fixture.server = installed_fixture_command(fixture, command, log, log) or { return "cannot spawn the Rex foreground server" }
+	started       := time.monotonic_now()
+
+	for time.monotonic_since(started) < FIXTURE_READY_LIMIT {
+		// Waiting on the child also spaces the checks and detects early exit.
+		SOCKET_POLL :: 25 * time.Millisecond
+		_, failure := os.process_wait(&fixture.server, SOCKET_POLL)
+		if failure != .Timeout do break
+		info, error := os.lstat(fixture.socket, context.temp_allocator)
+		if error == .Not_Found do continue
+		owner_only := os.Permissions {.Read_User, .Write_User}
+		if error != .None || info.type != .Other || info.mode != owner_only do return "Rex did not create an owner-only fixture socket"
+
+		// The socket can exist before Rex accepts requests.
+		output := installed_fixture_cli(fixture, "server", "status", "--json") or_continue
+		socket, identifier := rex_status.parse(output, context.temp_allocator)
+		if socket != fixture.socket || identifier != i64(fixture.server.pid) {
+			return fmt.temp("Rex status did not identify the foreground fixture: {}", output)
+		}
+		return ""
+	}
+
+	return fmt.temp("Rex did not start the fixture server: {}", installed_fixture_read(log_name))
+}
+
+@(private)
+installed_fixture_terminal :: proc(fixture: ^Installed_Fixture) -> string {
+	SESSION :: "ardoise-proof"
+	TEXT :: "Ardoise installed terminal fixture"
+	// Pass the private directory and shell arguments verbatim. Keep the PTY open with a shell builtin.
+	_, status := installed_fixture_cli(fixture, "new", "--cwd", fixture.home, "--shell=none", SESSION,
+		"--", "/bin/sh", "-c", `printf '%s\n' "$1"; IFS= read -r line`, SESSION, TEXT)
+	if status != 0 do return fmt.temp("Rex could not create the fixture terminal (exit {})", status)
+	started := time.monotonic_now()
+
+	for time.monotonic_since(started) < FIXTURE_READY_LIMIT {
+		output, code := installed_fixture_cli(fixture, "capture", "-s", SESSION, "--trim")
+		if code != 0 do return fmt.temp("Rex could not capture the fixture terminal (exit {})", code)
+		if strings.contains(output, TEXT) do return ""
+		// Wait on the owned server so the next capture does not spin and a server exit ends the proof.
+		CAPTURE_POLL :: 50 * time.Millisecond
+		_, failure := os.process_wait(&fixture.server, CAPTURE_POLL)
+		if failure != .Timeout do return "Rex exited before printing the fixture text"
+	}
+
+	return "the fixture terminal did not print its text"
+}
+
+@(private)
+installed_fixture_close :: proc(fixture: ^Installed_Fixture) -> bool {
+	ok := true
+	if fixture.server.pid > 0 {
+		if !fixture.server.exited && installed_fixture_terminate(fixture.server.pid) {
+			// A foreground Rex server stops and releases the PTY. Close kills its group if the bound expires.
+			QUIT_LIMIT :: 5 * time.Second
+			_, _ = os.process_wait(&fixture.server, QUIT_LIMIT)
+		}
+		ok = os.process_close(&fixture.server) == .None
+	}
+	if fixture.root != "" { ok = os.remove_all(fixture.root) == .None && ok }
+	fixture^ = {}
+	return ok
+}

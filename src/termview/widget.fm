@@ -178,8 +178,10 @@ blinks :: proc(v: ^View) -> bool {
 
 @(private)
 draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	v  := (^View)(user)
-	st := &v.style
+	v        := (^View)(user)
+	st       := &v.style
+	had_text := v.text_drawn
+	v.text_drawn = false
 	draw.rect(dc, b.rect, st.background)
 	bw, bh := b.rect.max.x - b.rect.min.x, b.rect.max.y - b.rect.min.y
 	vw, vh := v.rect.max.x - v.rect.min.x, v.rect.max.y - v.rect.min.y
@@ -213,6 +215,7 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		if r.runs.count == 0 && r.fills.count == 0 && r.marks.count == 0 do continue
 		row_top := whole.y + f32(y) * m.cell_h
 		if row_top >= clip.max.y || row_top + m.cell_h <= clip.min.y do continue
+		v.text_drawn ||= r.has_glyph
 		if v.direct {
 			row_paint(v, dc, r, {origin.x, top + f32(y) * m.cell_h})
 			continue
@@ -227,6 +230,10 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		}
 	}
 
+	// The installed-window callback runs before drawing. Let it see the first frame with terminal text.
+	if !had_text && v.text_drawn {
+		if state := ui.current_state(); state != nil { ui.wake_within(state, 0) }
+	}
 	find_draw(v, dc, origin.x, top)
 	link_draw(v, dc, origin.x, top)
 	images_draw(v, dc, {origin.x, origin.y + v.fine}, {.Above_Text})

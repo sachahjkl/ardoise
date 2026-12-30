@@ -232,16 +232,22 @@ an_echo_records_one_picture :: proc(t: ^testing.T) { unwatched.run(t, proc(t: ^t
 			defer screen_destroy(&g.s)
 			init(&g.v, screen_source(&g.s), 80, 10)
 			defer destroy(&g.v)
-			feed(&g.s, "one\r\ntwo\r\n$ ")
 			testing.expect(t, refresh(&g.v))
 			s := session.start(t, { size = { 800, 300 }, user = g, build = proc(s: ^session.Session) {
 						g   := (^Grid)(s.user)
 						_, _ = build(&g.v, grid_style(s))
 					}})
+			grid_frames(s, &g.v, 1)
+			testing.expect(t, !g.v.text_drawn, "a loaded blank grid does not draw terminal text")
+			feed(&g.s, "   \r")
+			grid_frames(s, &g.v, 1)
+			testing.expect(t, !g.v.text_drawn, "literal spaces do not prove visible glyphs")
+			feed(&g.s, "one\r\ntwo\r\n$ ")
 			// Measure echo invalidation independently of the atlas replacing temporary glyphs.
 			grid_frames(s, &g.v, 1)
 			font.slug_atlas_wait(&s.own.fonts)
 			grid_frames(s, &g.v, 2)
+			testing.expect(t, g.v.text_drawn, "the terminal text is drawn")
 			at_rest := g.v.rows_recorded
 			testing.expect(t, at_rest >= 3)
 			grid_frames(s, &g.v, 3)

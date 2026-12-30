@@ -1,0 +1,34 @@
+# Installed terminal window proof
+
+The macOS 26 runner opens the supplied installed Ardoise bundle through LaunchServices.
+Trame waits for the application's ready frame, confirms that WindowServer shows it, saves the PNG and checks exit status.
+Ardoise's ready callback requires a loaded pane from the active connection and a visible glyph from its last draw.
+The pane must hold keyboard focus in the main window's current build.
+The terminal view records that fact during its normal row draw. The callback never scans pane contents.
+A chooser, a blank terminal and a terminal without focus cannot pass.
+
+The workflow uses Trame to package and check the ad hoc signature and the macOS 13 deployment target.
+Copy the app from the final disk image into a private directory. Verify the copied signature before launching.
+Keep the disk image and `connected.png` only after a normal application quit. Neither image installs into `/Applications`.
+
+Run one Rex foreground server with the Apple Silicon helper from the verified Rex bundle.
+Pin the official Rex download by version and SHA-256. Verify the digest before mounting the image read-only.
+Detach both mounts on failure and success. Never remove a directory tree while a disk image is mounted inside it.
+Use a private short Unix socket and fresh HOME, TMPDIR and XDG directories. Pass an empty Rex configuration.
+Check status with autostart off, an explicit private address, and no `REX_SERVER`, before and after starting Rex.
+Use a socket name with a space and non-ASCII text. Before creating the only session, require the live status JSON
+to identify that exact socket and the foreground child. The Linux opt-in proof stops after this check without opening a session.
+Rex exposes an explicit server selector but no verified way to redirect the Darwin CLI's implicit local selection
+into the fixture. The proof never asks the real helper for its default server, even with an isolated profile.
+Use a plain shell that prints a marker and waits for input. Confirm that Rex can capture the marker before launching Ardoise.
+
+Launch Ardoise with a fresh profile and disable update checks. Pass the live endpoint with `-S`.
+Set `REX_SERVER` to a different missing socket in the fixture. The app must use the argument and bypass implicit discovery.
+Pass the profile through Trame's explicit LaunchServices environment. The runner must leave DevTools disabled.
+
+The tool owns the foreground Rex process from spawn through reap. Ask it to terminate, then force termination if it does not exit.
+Remove the fixture directory after closing that process. This applies when setup, capture, launch or the ready check fails.
+The installed app and its capture are the only outputs outside the fixture.
+
+Headless tests cover discovery refusal and retry, instance forwarding, transport refusal and cleanup separately.
+Require the exact positive test count for each filter. Formula can exit successfully when a filter selects no tests.

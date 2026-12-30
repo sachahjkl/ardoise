@@ -563,6 +563,16 @@ build_empty_state :: proc(app: ^App, em: f32) {
 					action_run(app, .Add_Host)
 				}
 			}
+			#if target.OS == .Darwin {
+				if is_local && c != nil && (state == .Lost || state == .Refused) {
+					ui.space(ui.SPACE_2)
+					if ui.button("###empty_reconnect", text = i18n.tr("Reconnect now"), icon = lucide.REFRESH_CW,
+						o = {icon_font = ui.lucide_icons()}).clicked {
+						app.host_reconnect_due = h
+						host_settle(app)
+					}
+				}
+			}
 		}
 
 		ui.next({width = ui.fill(), height = ui.fill()})

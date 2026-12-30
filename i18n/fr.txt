@@ -274,14 +274,14 @@ fr Cet ordinateur ne peut pas être modifié ici
 en Enter an absolute Unix socket path that fits the macOS limit.
 fr Saisissez un chemin absolu de socket Unix qui respecte la limite de macOS.
 
-en Enter a host and port, a ws:// URL, or an absolute Unix socket path.
-fr Saisissez un hôte avec son port, une URL ws:// ou un chemin absolu de socket Unix.
+en Enter a WebSocket URL, a host and port, an absolute Unix socket path, or an ssh:// address.
+fr Saisissez une URL WebSocket, un hôte avec son port, un chemin absolu de socket Unix ou une adresse ssh://.
 
-en Direct SSH is unavailable on macOS. Enter a plain WebSocket address or a Unix socket path.
-fr La connexion SSH directe est indisponible sur macOS. Saisissez une URL ws:// ou un chemin de socket Unix.
+en Enter ssh://[user@]host with an optional absolute socket path.
+fr Saisissez ssh://[utilisateur@]hôte. Vous pouvez ajouter le chemin absolu du socket.
 
-en Secure WebSockets are unavailable on macOS. Enter a plain ws:// URL or a Unix socket path.
-fr Les connexions WebSocket sécurisées sont indisponibles sur macOS. Saisissez une URL ws:// ou un chemin de socket Unix.
+en Use wss:// or ws:// for a tailnet address with a port.
+fr Si l’adresse du réseau Tailscale inclut un port, utilisez wss:// ou ws://.
 
 en The computer could not be saved. Try again.
 fr Ardoise ne peut pas enregistrer cet ordinateur. Réessayez.
@@ -297,6 +297,12 @@ fr Un programme s'est terminé avec le code {}
 
 en Ardoise in the terminal (on the PATH)
 fr Ardoise dans le terminal (dans le PATH)
+
+en Rex could not open the requested folder. Check the local connection.
+fr Rex n’a pas pu ouvrir le dossier demandé. Vérifiez la connexion locale.
+
+en Ardoise could not queue the requested folder.
+fr Ardoise n’a pas pu mettre la demande d’ouverture du dossier en attente.
 
 en Nothing opens {}
 fr Rien n'ouvre {}
@@ -448,14 +454,14 @@ fr Le panneau latéral : cet ordinateur et chacun des autres, avec ses sessions.
 en SSH client
 fr Client SSH
 
-en Use Ardoise's built-in SSH client (no subprocess or local port) or the system ssh command.
-fr Utilise le client SSH intégré d'Ardoise (sans sous-processus ni port local) ou la commande ssh du système.
+en System
+fr Système
 
 en Built-in
 fr Intégré
 
-en System
-fr Système
+en Use Ardoise's built-in SSH client (no subprocess or local port) or the system ssh command.
+fr Utilise le client SSH intégré d'Ardoise (sans sous-processus ni port local) ou la commande ssh du système.
 
 en Width
 fr Largeur
@@ -510,6 +516,9 @@ fr Connecté
 
 en Connecting…
 fr Connexion…
+
+en Not connected
+fr Non connecté
 
 en Not reachable: trying again
 fr Injoignable : nouvel essai
@@ -598,6 +607,9 @@ fr Aperçu indisponible
 en The server refused: {}
 fr Le serveur a refusé : {}
 
+en Rex did not return a shell for the requested folder.
+fr Rex n’a fourni aucun shell pour le dossier demandé.
+
 en No recent close to undo
 fr Aucune fermeture récente à annuler
 
@@ -622,8 +634,8 @@ fr Hôte
 en workhorse, ssh://workhorse, or 192.168.1.20:7297
 fr workhorse, ssh://workhorse ou 192.168.1.20:7297
 
-en Use a host and port, a plain ws:// URL, or an absolute Unix socket path.
-fr Utilisez un hôte avec son port, une URL ws:// ou un chemin absolu de socket Unix.
+en Use wss://, https://, ssh://, ws://, a host and port, or an absolute Unix socket path.
+fr Utilisez wss://, https://, ssh://, ws://, un hôte avec son port ou un chemin absolu de socket Unix.
 
 en Name
 fr Nom

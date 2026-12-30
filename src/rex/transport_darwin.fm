@@ -30,7 +30,6 @@ unix_address :: proc(path: string) -> (address: darwin.Sockaddr_Un, valid: bool)
 	return darwin.unix_socket_address(path)
 }
 
-@(private)
 darwin_server_endpoint :: proc(endpoint: string) -> string {
 	if endpoint == "" { return os.get_env("REX_SERVER", context.temp_allocator) }
 	return endpoint
@@ -39,7 +38,7 @@ darwin_server_endpoint :: proc(endpoint: string) -> string {
 @(private)
 dial_endpoint :: proc(endpoint: string, _: bool) -> (transport: ^Transport, why: string) {
 	if endpoint == "" do return nil, "Specify a running Rex server with -S or Add a computer"
-	path := strings.trim_prefix(strings.trim_space(endpoint), "unix://")
+	path := strings.trim_prefix(endpoint, "unix://")
 	address, valid := unix_address(path)
 	if !valid do return nil, "Expected an absolute Rex Unix socket path that fits sockaddr_un"
 	default_protocol :: i32(0) // XNU selects the protocol for AF_UNIX and SOCK_STREAM.
@@ -166,5 +165,5 @@ darwin_dial :: proc(family, protocol: i32, address: rawptr, length: darwin.Sockl
 // Called before the Rex reader starts. The stream can now wait for output until shutdown.
 @(private)
 darwin_welcome_received :: proc(ws: ^WS) {
-	(^Darwin_Transport)(ws.tr).handshake_deadline = {}
+	if ws.tr != nil { (^Darwin_Transport)(ws.tr).handshake_deadline = {} }
 }

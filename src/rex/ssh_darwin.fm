@@ -1,0 +1,110 @@
+#+build darwin
+#module rex
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+time :: #import "std:temporal"
+process :: #import "trame:process"
+
+Ssh_Tunnel :: struct {
+	child:     os.Process,
+	directory: string, // Owned, private to this forward.
+	local_endpoint: string, // Owned, reused by every Rex data stream.
+}
+
+// The launch deadline includes name resolution, authentication and the local bind.
+@(private) SSH_TUNNEL_START_LIMIT :: 8 * time.Second
+// Bound the delay before noticing a bound socket or a cancellation.
+@(private = "file") SSH_START_POLL :: 20 * time.Millisecond
+// Leave collection to os.process_close if the kernel takes longer to report the killed child.
+@(private = "file") SSH_REAP_LIMIT :: time.Second
+@(private = "file") SSH_SOCKET_NAME :: "/rex.sock"
+
+@(private)
+ssh_tunnel_open :: proc(endpoint: string, cancelled: ^Atomic(bool), timeout: time.Duration = SSH_TUNNEL_START_LIMIT) -> (tunnel: ^Ssh_Tunnel, why: string) {
+	host, user, remote_socket, valid := darwin_parse_ssh_endpoint(endpoint)
+	if !valid do return nil, "invalid Rex SSH address"
+	if connection_cancelled(cancelled) do return nil, "Rex connection cancelled"
+
+	heap  := os.heap_allocator()
+	owned := memory.new(Ssh_Tunnel, heap) or { return nil, "cannot allocate the Rex SSH tunnel" }
+	defer if tunnel == nil { ssh_tunnel_close(owned) }
+
+	directory_error: os.Error
+	owned.directory, directory_error = os.make_directory_temp("", "rex-ssh-*", heap)
+	if directory_error != .None do return nil, "cannot create the private Rex SSH tunnel directory"
+	local_socket := fmt.temp("{}{}", owned.directory, SSH_SOCKET_NAME)
+	if _, fits := unix_address(local_socket); !fits || strings.index_any(local_socket, ":\\%") >= 0 {
+		return nil, "the temporary directory cannot hold a Rex SSH socket"
+	}
+
+	owned.local_endpoint = strings.concatenate([]string { "unix://", local_socket }, heap) or {
+		return nil, "cannot allocate the Rex SSH endpoint"
+	}
+	destination := host
+	if user != "" { destination = fmt.temp("{}@{}", user, host) }
+	forward := fmt.temp("{}:{}", local_socket, remote_socket)
+	command := darwin_ssh_command(destination, forward)
+	if connection_cancelled(cancelled) do return nil, "Rex connection cancelled"
+	child, error := process.start({
+			command = command[:],
+			stdin = os.null_file, stdout = os.null_file, stderr = os.null_file,
+		})
+	if error != .None do return nil, "cannot start macOS OpenSSH for Rex"
+	owned.child = child
+
+	if why = ssh_tunnel_wait(&owned.child, local_socket, cancelled, timeout); why != "" do return
+	return owned, ""
+}
+
+@(private)
+darwin_ssh_command :: proc(destination, forward: string) -> [23]string {
+	return {
+		"/usr/bin/ssh", "-N", "-T",
+		// Avoid configuration-driven local commands, proxies or shared sessions.
+		"-F", "none",
+		"-o", "BatchMode=yes",
+		"-o", "StrictHostKeyChecking=yes",
+		"-o", "UpdateHostKeys=no",
+		"-o", "VerifyHostKeyDNS=no",
+		"-o", "ExitOnForwardFailure=yes",
+		"-o", "StreamLocalBindMask=0177",
+		"-o", "AddKeysToAgent=no",
+		"-L", forward, "--", destination,
+	}
+}
+
+@(private)
+ssh_tunnel_wait :: proc(child: ^os.Process, local_socket: string, cancelled: ^Atomic(bool), timeout: time.Duration) -> string {
+	deadline := time.monotonic_advance(time.monotonic_now(), timeout)
+
+	for {
+		if connection_cancelled(cancelled) do return "Rex connection cancelled"
+		left := time.monotonic_diff(time.monotonic_now(), deadline)
+		if left <= 0 do return "Rex SSH tunnel timed out"
+		state, error := os.process_wait(child, min(left, SSH_START_POLL))
+		if error == .None && state.exited {
+			return fmt.temp("Rex SSH exited (status {}). Check the host, known host key and SSH authentication.", state.exit_code)
+		}
+		if error != .Timeout do return "cannot check the Rex SSH tunnel process"
+		if os.exists(local_socket) do return ""
+	}
+}
+
+@(private)
+ssh_tunnel_close :: proc(tunnel: ^Ssh_Tunnel) {
+	if tunnel == nil do return
+	if tunnel.child.pid > 0 {
+		_    = os.process_kill(&tunnel.child)
+		_, _ = os.process_wait(&tunnel.child, SSH_REAP_LIMIT)
+		_    = os.process_close(&tunnel.child)
+	}
+	if tunnel.local_endpoint != "" { _ = os.remove(strings.trim_prefix(tunnel.local_endpoint, "unix://")) }
+	if tunnel.directory != "" { _ = os.remove(tunnel.directory) }
+	heap := os.heap_allocator()
+	memory.free(tunnel.local_endpoint, heap)
+	memory.free(tunnel.directory, heap)
+	memory.free(tunnel, heap)
+}

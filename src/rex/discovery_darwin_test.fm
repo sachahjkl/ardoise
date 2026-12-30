@@ -1,0 +1,140 @@
+#+build darwin
+#module rex
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:sys/darwin"
+time :: #import "std:temporal"
+#import "std:testing"
+
+@(test)
+darwin_rex_status_checks_the_decoded_path_length :: proc(t: ^testing.T) {
+	// Any positive PID identifies the synthetic server in this report.
+	fixture_pid :: 42
+	scratch := context.temp_allocator
+
+	// sockaddr_un needs one byte beyond the path for its terminator.
+	path: [darwin.SOCKADDR_UN_PATH_BYTES]u8
+	longest_path_bytes :: len(path) - size_of(u8)
+
+	for &character in path { character = 'a' }
+
+	path[0] = '/'
+	// Encode the first 'a' as %61 so the URL path exceeds the socket limit before decoding.
+	first_unescaped_byte :: len("/a")
+	output := fmt.temp(`{{"endpoint":"unix:///%61{}","pid":{}}}`, string(path[first_unescaped_byte:longest_path_bytes]), fixture_pid)
+	testing.expect_value(t, rex_status_socket_path(output, scratch), string(path[:longest_path_bytes]))
+	output = fmt.temp(`{{"endpoint":"unix:///%61{}","pid":{}}}`, string(path[first_unescaped_byte:]), fixture_pid)
+	testing.expect_value(t, rex_status_socket_path(output, scratch), "")
+}
+
+@(test)
+darwin_rex_discovery_requires_a_private_owned_socket :: proc(t: ^testing.T) {
+	directory, error := os.make_directory_temp("", "rex-*", context.temp_allocator)
+	if !testing.expect_value(t, error, os.Error.None) do return
+	defer _ = os.remove(directory)
+	scratch := context.temp_allocator
+	user    := darwin.getuid()
+	path    := fmt.temp("{}/s", directory)
+	testing.expect(t, !rex_personal_socket(path, user, scratch), "missing socket")
+	testing.expect(t, !rex_personal_socket(directory, user, scratch), "directory in place of a socket")
+	address, fits := unix_address(path)
+	if !testing.expect(t, fits, "TMPDIR must leave room for a private path in sockaddr_un") do return
+	// XNU selects the default Unix stream protocol.
+	default_protocol :: i32(0)
+	listener := darwin.socket(darwin.AF_UNIX, darwin.SOCK_STREAM, default_protocol)
+	if !testing.expect(t, listener >= 0) do return
+	defer _ = darwin.close(listener)
+	if !testing.expect(t, darwin.bind(listener, &address, darwin.Socklen(address.sun_len)) == 0) do return
+	defer _ = os.remove(path)
+
+	owner_only := os.Permissions {.Read_User, .Write_User}
+	if !testing.expect_value(t, os.chmod(path, owner_only), os.Error.None) do return
+	testing.expect(t, rex_personal_socket(path, user, scratch), "private socket with the right owner")
+	// Simulate a trusted older CLI rejecting status, then a CLI reporting an unavailable socket.
+	// Only the bundle fixture returns usable status. No discovery command or Rex server runs.
+	old\  _directory :: "/fixture/old"
+	path\ _directory :: "/fixture/path"
+	bundle_helper :: "/fixture/bundle/rex"
+	fixture_pid :: 42 // The synthetic status report needs a positive process ID.
+	Fixture :: struct { t: ^testing.T, path, directory: string, probes: int }
+	fixture := Fixture {.t, .path, .directory}
+	query :: proc(program: string, data: rawptr) -> string {
+		fixture        := (^Fixture)(data)
+		fixture.probes += 1
+		switch fixture.probes {
+		case 1:
+			testing.expect_value(fixture.t, program, old_directory + "/rex")
+			return ""
+		case 2:
+			testing.expect_value(fixture.t, program, path_directory + "/rex")
+			return fmt.temp(`{{"endpoint":{},"pid":{}}}`, json_quote(fixture.directory), fixture_pid)
+		case 3:
+			testing.expect_value(fixture.t, program, bundle_helper)
+			return fmt.temp(`{{"endpoint":{},"pid":{}}}`, json_quote(fixture.path), fixture_pid)
+		}
+		testing.expect(fixture.t, false, "unexpected candidate probe")
+		return ""
+	}
+	discovered := rex_cli_discover(old_directory, "relative:" + path_directory, bundle_helper, user, nil, query, &fixture, scratch)
+	testing.expect_value(t, discovered, path)
+	testing.expect_value(t, fixture.probes, 3) // The relative PATH entry is excluded.
+
+	other_user := user ~ 1 // Flip the low bit to guarantee a distinct UID.
+	testing.expect(t, !rex_personal_socket(path, other_user, scratch), "socket of a different owner")
+
+	shared := owner_only | {.Read_Group, .Write_Group}
+	if !testing.expect_value(t, os.chmod(path, shared), os.Error.None) do return
+	testing.expect(t, !rex_personal_socket(path, user, scratch), "shared socket")
+}
+
+@(test)
+darwin_rex_status_read_requires_eof_within_the_limit :: proc(t: ^testing.T) {
+	// Use a four-byte capture limit to exercise both the full and spare bytes without a large pipe write.
+	payload :: "test"
+
+	for fits in ([2]bool { true, false }) {
+		reader, writer, failure := os.pipe()
+		if !testing.expect_value(t, failure, os.Error.None) do return
+		defer _ = os.close(reader)
+		variant := payload if fits else payload + "!"
+		written, write_error := os.write_string(writer, variant)
+		_ = os.close(writer)
+		if !testing.expect(t, write_error == .None && written == len(variant)) do return
+		buffer: [len(payload) + 1]u8
+		deadline        := time.monotonic_advance(time.monotonic_now(), time.Second)
+		count, complete := rex_status_read(reader, buffer, deadline)
+		testing.expect_value(t, complete, fits)
+		if fits { testing.expect_value(t, string(buffer[:count]), payload) }
+	}
+}
+
+@(test)
+darwin_rex_status_read_refuses_an_expired_deadline :: proc(t: ^testing.T) {
+	reader, writer, failure := os.pipe()
+	if !testing.expect_value(t, failure, os.Error.None) do return
+	defer _ = os.close(reader)
+	defer _ = os.close(writer)
+	buffer: [1]u8 // No byte can be accepted at an expired deadline.
+	_, complete := rex_status_read(reader, buffer, time.monotonic_now())
+	testing.expect(t, !complete)
+}
+
+@(test)
+darwin_rex_status_read_checks_cancellation_before_consuming_output :: proc(t: ^testing.T) {
+	reader, writer, failure := os.pipe()
+	if !testing.expect_value(t, failure, os.Error.None) do return
+	defer _ = os.close(reader)
+	output   := [1]u8 {'x'}
+	_, error := os.write(writer, output)
+	_         = os.close(writer)
+	if !testing.expect_value(t, error, os.Error.None) do return
+	cancelled: Atomic(bool)
+	cancelled.store(true, .Release)
+	buffer: [1]u8
+	deadline        := time.monotonic_advance(time.monotonic_now(), time.Second)
+	count, complete := rex_status_read(reader, buffer, deadline, &cancelled)
+	testing.expect(t, count == 0 && !complete)
+	bytes, error := os.read(reader, buffer)
+	testing.expect(t, error == .None && bytes == len(buffer) && buffer == output)
+}

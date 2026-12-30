@@ -95,6 +95,9 @@ commands :: proc() -> []toolbox.Command {
 			site_command(),
 			l[0], l[1],
 		})
+	#if target.OS == .Darwin {
+		_ = collections.append(&list, toolbox.Command {name = "installed-window", usage = INSTALLED_WINDOW_USAGE, run = run_installed_window})
+	}
 	return collections.to_slice(&list)
 }
 

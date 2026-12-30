@@ -179,20 +179,27 @@ history_act :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, c: ui.Palet
 copy_command :: proc(app: ^App) {
 	log := focused_history(app)
 	if log == nil { command_to_clipboard(app, ""); return }
-	heap := os.heap_allocator()
-	job  := memory.new(Command_Copy, heap) or { history_release(log); return }
-	job^  = {app, log, ""}
-	if !tasks.submit(&app.pool, command_copy_read, job) {
+	heap  := os.heap_allocator()
+	job   := memory.new(Command_Copy, heap) or { history_release(log); return }
+	reply := ui.task_reply_reserve(app.reply_link)
+	if reply == nil {
 		history_release(log)
 		memory.free(job, heap)
+		return
+	}
+	job^ = {.app, .log, .reply}
+	if !tasks.submit(&app.pool, command_copy_read, job) {
+		ui.task_reply_release(reply)
+		command_copy_free(job)
 	}
 }
 
 @(private = "file")
 Command_Copy :: struct {
-	app:  ^App,
-	log:  ^Command_Log,
-	text: string,
+	app:   ^App,
+	log:   ^Command_Log,
+	reply: ^ui.Task_Reply,
+	text:  string,
 }
 
 @(private = "file")
@@ -206,17 +213,20 @@ command_copy_read :: proc(data: rawptr) {
 		job.text, _ = strings.clone(entry.text, heap)
 	}
 	sync.mutex_unlock(&log.lock)
-	history_release(log)
-	if !ui.post(&job.app.main.state, command_copy_publish, job) {
-		memory.free(job.text, heap)
-		memory.free(job, heap)
-	}
+	_ = ui.task_reply_post(job.reply, command_copy_publish, job, command_copy_free)
 }
 
 @(private = "file")
 command_copy_publish :: proc(data: rawptr, _: u64) {
 	job := (^Command_Copy)(data)
-	command_to_clipboard(job.app, job.text)
+	defer command_copy_free(job)
+	if !job.app.quit { command_to_clipboard(job.app, job.text) }
+}
+
+@(private = "file")
+command_copy_free :: proc(data: rawptr) {
+	job := (^Command_Copy)(data)
+	history_release(job.log)
 	heap := os.heap_allocator()
 	memory.free(job.text, heap)
 	memory.free(job, heap)

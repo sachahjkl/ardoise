@@ -188,12 +188,13 @@ Press :: enum u8 { None, Select, Program }
 
 // A row as it is drawn, in columns and not in pixels: a new face size or zoom moves it without building it again.
 Row :: struct {
-	text:  collections.Array(u8), // the text of all its runs, one after the other
-	runs:  collections.Array(Run),
-	fills: collections.Array(Fill),
-	marks: collections.Array(Mark),
-	links: collections.Array(Link_Span), // not drawn: what the pointer finds (the hovered link is drawn over the rows)
-	sum:   u64, // of its text, runs, fills and marks: two rows of one sum draw the same (row_picture)
+	text:      collections.Array(u8), // the text of all its runs, one after the other
+	runs:      collections.Array(Run),
+	fills:     collections.Array(Fill),
+	marks:     collections.Array(Mark),
+	links:     collections.Array(Link_Span), // not drawn: what the pointer finds (the hovered link is drawn over the rows)
+	sum:       u64, // of its text, runs, fills and marks: two rows of one sum draw the same (row_picture)
+	has_glyph: bool,
 }
 
 // Cells side by side of the same look go together: a row is a few runs of text, not one draw per cell.
@@ -242,6 +243,7 @@ View :: struct {
 	// The picture: rebuilt only for rows the source says changed (refresh)
 	picture:    Picture,
 	drawn:      bool, // a picture was taken once
+	text_drawn: bool, // the last draw included a visible row with a glyph
 	lines:      collections.Array(Row),
 	stale:      bool, // the look of every row moved (recolour): all are built again
 	rows_built: int, // rows built since init: what a test counts
@@ -376,6 +378,7 @@ sink_row :: proc(s: ^Sink, changed: bool) -> bool {
 	collections.clear(&r.fills)
 	collections.clear(&r.marks)
 	collections.clear(&r.links)
+	r.has_glyph   = false
 	v.rows_built += 1
 	s.row, s.x, s.run_from, s.run_col, s.run_color, s.run_bold, s.run_italic = r, 0, 0, 0, {}, false, false
 	return true
@@ -413,7 +416,8 @@ sink_cell :: proc(s: ^Sink, c: Cell) {
 		if started { _ = collections.append(&r.text, u8(' ')) }
 		return
 	}
-	ascii := len(text) == 1 && text[0] < 0x80
+	r.has_glyph ||= text != " "
+	ascii        := len(text) == 1 && text[0] < 0x80
 	if !ascii || color != s.run_color || bold != s.run_bold || italic != s.run_italic || !started {
 		run_close(r, s.run_from, s.run_col, s.run_color, s.run_bold, s.run_italic)
 		s.run_from, s.run_col, s.run_color, s.run_bold, s.run_italic = r.text.count, x, color, bold, italic

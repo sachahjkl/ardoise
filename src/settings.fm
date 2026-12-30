@@ -50,7 +50,15 @@ PREF_DEFS := [14]config.Def {
 	{name = SHELL_PREF, title = i18n.later("Shell"), description = i18n.later("The program of a new pane, with its arguments (empty: your account's shell; PowerShell on Windows)."), kind = .String, default = {s = ""}, tags = {"shell", "bash", "zsh", "fish", "powershell", "command"}},
 	{name = RESUME_PREF, title = i18n.later("Programs that come back"), description = i18n.later("The programs that may start again by themselves after the server restarts, one name a line (OSC 7577). None by default."), kind = .String, default = {s = ""}, tags = {"resume", "restore", "osc 7577", "restart", "trust"}},
 	{name = SIDEBAR_PREF, title = i18n.later("Computers and their sessions"), description = i18n.later("The side panel: this computer and each other one, with its sessions."), kind = .Bool, default = {b = true}, tags = {"sidebar", "hosts", "computers", "remote", "servers", "sessions"}},
-	{name = SSH_TRANSPORT_PREF, title = i18n.later("SSH client"), description = i18n.later("Use Ardoise's built-in SSH client (no subprocess or local port) or the system ssh command."), kind = .String, default = {s = "internal"}, choices = {"internal", "system"}, choice_labels = {i18n.later("Built-in"), i18n.later("System")}, tags = {"ssh", "remote", "tunnel", "transport", "network"}},
+	{
+		name = SSH_TRANSPORT_PREF, title = i18n.later("SSH client"), kind = .String,
+		hidden        = target.OS == .Darwin,
+		default       = { s = "system" if target.OS == .Darwin else "internal" },
+		choices       = []string { "system" } if target.OS == .Darwin else []string { "internal", "system" },
+		choice_labels = []string { i18n.later("System") } if target.OS == .Darwin else []string { i18n.later("Built-in"), i18n.later("System") },
+		description   = "" if target.OS == .Darwin else i18n.later("Use Ardoise's built-in SSH client (no subprocess or local port) or the system ssh command."),
+		tags = {"ssh", "remote", "tunnel", "transport", "network"},
+	},
 	{name = "window.width", title = i18n.later("Width"), description = i18n.later("The window's width at its first start, in logical pixels."), kind = .Int, default = {i = 1100}, min = 320, max = 6000, bounded = true, value_kind = .Length, unit = .Pixel, tags = {"size", "window"}},
 	{name = "window.height", title = i18n.later("Height"), description = i18n.later("The window's height at its first start, in logical pixels."), kind = .Int, default = {i = 700}, min = 240, max = 6000, bounded = true, value_kind = .Length, unit = .Pixel, tags = {"size", "window"}},
 }
@@ -120,9 +128,6 @@ prefs_open :: proc(p: ^config.Prefs, args: []string, read_file: bool = true, des
 	p^ = config.prefs_make()
 	prefs_page.standard_register(p, prefs_page.STANDARD_ALL, standard_defaults(), descriptions)
 	config.register(p, PREF_DEFS)
-	#if target.OS == .Darwin {
-		config.entry(p, config.ref_of(p, SSH_TRANSPORT_PREF)).def.hidden = true
-	}
 	prefs_page.changelog_register(p)
 	file_problems: collections.Array(string)
 	if read_file { _, file_problems = config.load_file(p, prefs_file(), .User) }
@@ -143,7 +148,7 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 	s.shell, _    = strings.clone(config.string_of(p, SHELL_PREF), allocator)
 	s.resume      = lines_of(config.string_of(p, RESUME_PREF), allocator)
 	s.sidebar     = config.bool_of(p, SIDEBAR_PREF)
-	s.ssh_transport = config.string_of(p, SSH_TRANSPORT_PREF) == "system" ? .System: .Internal
+	s.ssh_transport = config.string_of(p, SSH_TRANSPORT_PREF) == "system" ? .System: rex.DEFAULT_SSH_TRANSPORT
 	s.look         = prefs_page.appearance_read(p, allocator)
 	s.system_title = config.bool_of(p, prefs_page.SYSTEM_TITLE_PREF)
 	s.size         = {int(config.int_of(p, "window.width")), int(config.int_of(p, "window.height"))}

@@ -14,13 +14,35 @@ tasks :: #import "trame:tasks"
 #import "trame:ui"
 rex :: #import "rex"
 
+host_is_unix_address_darwin :: proc(endpoint: string) -> bool {
+	return strings.has_prefix(endpoint, "/") || strings.has_prefix(endpoint, "unix://")
+}
+
+host_endpoint_fields_darwin :: proc(address: string, allocator: Allocator) -> []string {
+	fields    := collections.array_make(string, 0, allocator)
+	remaining := strings.trim_left_space(address)
+
+	for remaining != "" {
+		// Once a local address begins, only the dialer can interpret the path bytes.
+		if host_is_unix_address_darwin(remaining) {
+			_ = collections.append(&fields, remaining)
+			break
+		}
+		endpoint, _ := strings.fields_iterator(&remaining)
+		_         = collections.append(&fields, endpoint)
+		remaining = strings.trim_left_space(remaining)
+	}
+
+	return collections.to_slice(&fields)
+}
+
 host_validate_endpoint_darwin :: proc(endpoint: string) -> string {
 	switch rex.darwin_endpoint_error(endpoint) {
 	case .None: return ""
 	case .Unix_Path: return i18n.tr("Enter an absolute Unix socket path that fits the macOS limit.")
-	case .Address: return i18n.tr("Enter a host and port, a ws:// URL, or an absolute Unix socket path.")
-	case .Ssh: return i18n.tr("Direct SSH is unavailable on macOS. Enter a plain WebSocket address or a Unix socket path.")
-	case .Secure: return i18n.tr("Secure WebSockets are unavailable on macOS. Enter a plain ws:// URL or a Unix socket path.")
+	case .Address: return i18n.tr("Enter a WebSocket URL, a host and port, an absolute Unix socket path, or an ssh:// address.")
+	case .Ssh: return i18n.tr("Enter ssh://[user@]host with an optional absolute socket path.")
+	case .Secure_Scheme: return i18n.tr("Use wss:// or ws:// for a tailnet address with a port.")
 	}
 	return ""
 }
@@ -39,14 +61,15 @@ host_dialog_save_darwin :: proc(app: ^App, address, name: string) {
 		return
 	}
 	app.host_save_darwin = save
-	save.app = app
+	save.app   = app
+	save.reply = ui.task_reply_reserve(app.reply_link)
 	address_error, name_error, label_error: memory.Allocator_Error
 	save.address, address_error = strings.clone(address, heap)
 	save.name, name_error       = strings.clone(name, heap)
 	if previous := app.host_edit_target; previous != nil {
 		save.previous_label, label_error = strings.clone(previous.label, heap)
 	}
-	if address_error != .None || name_error != .None || label_error != .None ||
+	if save.reply == nil || address_error != .None || name_error != .None || label_error != .None ||
 	!tasks.submit(&app.pool, host_dialog_save_work_darwin, save) {
 		host_dialog_save_free_darwin(app)
 		host_add_set_error(app, i18n.tr("The computer could not be saved. Try again."))
@@ -77,12 +100,16 @@ host_dialog_save_work_darwin :: proc(data: rawptr) {
 		if error == "" { save.write_failed = !hosts_save_darwin(hosts) }
 	}
 	save.error, _ = strings.clone(error, os.heap_allocator())
-	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
+	reply        := save.reply
+	save.reply    = nil
+	// The application retains the request until delivery or until the shutdown worker joins this pool.
+	_ = ui.task_reply_post(reply, proc(data: rawptr, _: u64) {
 			save := (^Host_Save_Request)(data)
 			app  := save.app
+			defer host_dialog_save_free_darwin(app)
+			if app.quit do return
 			host_dialog_saved(app, save.error)
 			if save.write_failed { say(app, i18n.tr("The computer could not be saved for the next launch.")) }
-			host_dialog_save_free_darwin(app)
 		}, save)
 }
 
@@ -105,6 +132,7 @@ host_dialog_save_free_darwin :: proc(app: ^App) {
 	save := app.host_save_darwin
 	if save == nil do return
 	app.host_save_darwin = nil
+	if save.reply != nil { ui.task_reply_release(save.reply) }
 	heap := os.heap_allocator()
 	memory.free(save.address, heap)
 	memory.free(save.name, heap)

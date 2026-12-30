@@ -1,0 +1,9 @@
+#+build linux
+#module ardoisetool
+
+#import "std:sys/linux"
+
+@(private)
+installed_fixture_terminate :: proc(identifier: i32) -> bool {
+	return linux.kill(identifier, .SIGTERM) == .NONE
+}

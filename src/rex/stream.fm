@@ -89,8 +89,11 @@ stream_open :: proc(endpoint, ticket_b64: string, hooks: Stream_Hooks, ssh_sess:
 		ws_destroy(ws)
 		return nil, "unexpected Rex data WELCOME"
 	}
-	heap    := os.heap_allocator()
-	st, _    = memory.new(Stream, heap)
+	heap := os.heap_allocator()
+	st = memory.new(Stream, heap) or {
+		ws_destroy(ws)
+		return nil, "cannot allocate the Rex data stream"
+	}
 	st.ws    = ws
 	st.hooks = hooks
 	copy(st.reconnect_token[:], wdata[1:17])
@@ -98,6 +101,10 @@ stream_open :: proc(endpoint, ticket_b64: string, hooks: Stream_Hooks, ssh_sess:
 	st.nonce_prefix = fmt.to_string("\x1b_rex1;{};", st.nonce, allocator = heap)
 	#if target.OS == .Darwin { darwin_welcome_received(ws) }
 	st.reader = thread.create_and_start_with_poly_data(st, stream_reader, context)
+	if st.reader == nil {
+		stream_close(st)
+		return nil, "cannot start the Rex data reader"
+	}
 	return st, ""
 }
 

@@ -240,9 +240,11 @@ hosts_load_saved :: proc(hs: ^Hosts) {
 			eps := collections.array_make(string, 0, context.temp_allocator)
 			if earr, eok := json.as_array(json_field(hv, "endpoints")); eok {
 				for ev in earr {
-					if s, is := ev.(json.String); is && strings.trim_space(s) != "" {
-						_ = collections.append(&eps, strings.trim_space(s))
-					}
+					s, is := ev.(json.String)
+					if !is do continue
+					endpoint := strings.trim_space(s)
+					#if target.OS == .Darwin { if host_is_unix_address_darwin(s) { endpoint = s } }
+					if endpoint != "" { _ = collections.append(&eps, endpoint) }
 				}
 			}
 			if eps.count == 0 do continue
@@ -547,6 +549,9 @@ host_free :: proc(h: ^Host) {
 
 hosts_free :: proc(hs: ^Hosts) {
 	heap := os.heap_allocator()
+	// The local reader can replace the host list until it stops.
+	conn_stop(hs.local.conn)
+	hs.local.conn = nil
 
 	for h in collections.to_slice(&hs.list) { host_free(h) }
 
@@ -687,7 +692,11 @@ host_validate_endpoint :: proc(ep: string) -> string {
 // Parses and validates the two "Add a computer" inputs: required `host_raw` (hostname, IP, optional :port, or URL)
 // and optional `name_raw` (defaults to the host when blank).
 host_parse_input :: proc(host_raw, name_raw: string, allocator: Allocator = context.temp_allocator) -> (label: string, endpoints: []string, err: string) {
-	fields, _ := strings.fields(strings.trim_space(host_raw), context.temp_allocator)
+	#if target.OS == .Darwin {
+		fields := host_endpoint_fields_darwin(host_raw, context.temp_allocator)
+	} else {
+		fields, _ := strings.fields(host_raw, context.temp_allocator)
+	}
 	if len(fields) == 0 {
 		#if target.OS == .Darwin { return "", nil, host_validate_endpoint_darwin("") }
 		return "", nil, i18n.tr("Enter a hostname or IP address")
@@ -782,53 +791,41 @@ host_add :: proc(app: ^App, host_raw, name_raw: string, ssh_mode: Ssh_Mode = .De
 
 		joined, _ := strings.join(collections.to_slice(&eps), ",", context.temp_allocator)
 		Put_Fallback :: struct { app: ^App, label: string, endpoints: []string }
-		heap       := os.heap_allocator()
-		fb, _      := memory.new(Put_Fallback, heap)
-		fb.app      = app
-		fb.label, _ = strings.clone(label, heap)
-		fb.endpoints, _ = memory.make_slice(string, len(endpoints), heap)
+		dispose :: proc(data: rawptr) {
+			fallback := (^Put_Fallback)(data)
+			heap     := os.heap_allocator()
+			memory.free(fallback.label, heap)
 
-		for ep, i in endpoints { fb.endpoints[i], _ = strings.clone(ep, heap) }
+			for endpoint in fallback.endpoints { memory.free(endpoint, heap) }
+
+			memory.free(fallback.endpoints, heap)
+			memory.free(fallback, heap)
+		}
+		heap        := os.heap_allocator()
+		fallback    := memory.new(Put_Fallback, heap) or { return false, "" }
+		fallback.app = app
+		fallback.label, _     = strings.clone(label, heap)
+		fallback.endpoints, _ = memory.make_slice(string, len(endpoints), heap)
+
+		for endpoint, index in endpoints { fallback.endpoints[index], _ = strings.clone(endpoint, heap) }
 
 		conn_call(local, "hosts.put", fmt.temp(
 				`{{"host":{{"label":{},"endpoints":[{}],"added_from":"Ardoise"}}}}`,
 				json_quoted(label), joined), proc(user: rawptr, _res, ec, em: string) {
-				fb := (^Put_Fallback)(user)
-				h  := os.heap_allocator()
-				if ec == "" {
-					memory.free(fb.label, h)
-
-					for ep in fb.endpoints { memory.free(ep, h) }
-
-					memory.free(fb.endpoints, h)
-					memory.free(fb, h)
-					return
-				}
+				fallback := (^Put_Fallback)(user)
+				if ec == "" { dispose(fallback); return }
 				if ec == "conflict" {
-					refused_post(fb.app, em != "" ?em: ec)
-					memory.free(fb.label, h)
-
-					for ep in fb.endpoints { memory.free(ep, h) }
-
-					memory.free(fb.endpoints, h)
-					memory.free(fb, h)
+					refused_post(fallback.app, em != "" ?em: ec)
+					dispose(fallback)
 					return
 				}
-				// Local Rex could not store the host (e.g. read-only system server): store in Ardoise's local list instead.
-				ui.post(&fb.app.main.state, proc(data: rawptr, _: u64) {
-						fb := (^Put_Fallback)(data)
-						hh := os.heap_allocator()
-						defer {
-							memory.free(fb.label, hh)
-
-							for ep in fb.endpoints { memory.free(ep, hh) }
-
-							memory.free(fb.endpoints, hh)
-							memory.free(fb, hh)
-						}
-						_ = hosts_local_add(fb.app, fb.label, fb.endpoints)
-					}, fb)
-			}, fb)
+				// A read-only local Rex can leave this entry in Ardoise's saved list.
+				app_post_owned(fallback.app, proc(data: rawptr, _: u64) {
+						fallback := (^Put_Fallback)(data)
+						defer dispose(fallback)
+						if !fallback.app.quit { _ = hosts_local_add(fallback.app, fallback.label, fallback.endpoints) }
+					}, fallback, dispose)
+			}, fallback)
 		return true, ""
 	}
 	added := hosts_local_add(app, label, endpoints)

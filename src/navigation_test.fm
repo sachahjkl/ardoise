@@ -503,6 +503,9 @@ preview_search_and_notification_reach_an_inactive_tab :: proc(t: ^testing.T) {
 			return app.focus != id && shell_ready(s, app)
 		}, "another tab is active")
 	second := app.focus
+	// A shell title can shrink to the home shortcut and leave the pointer over New Tab.
+	name_test_tabs(s, app)
+	session.wait_idle(s)
 	session.move(s, session.center(session.wait_box(s, fmt.temp("tab{}", tab))))
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			return strings.contains(app.review.preview.text, "UNIQUEMARKER")

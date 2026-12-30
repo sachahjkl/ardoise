@@ -7,12 +7,14 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 cli :: #import "trame:cli"
+desktop :: #import "trame:desktop"
 host :: #import "trame:host"
 instance :: #import "trame:instance"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 process :: #import "trame:process"
 setup :: #import "trame:setup"
+rex :: #import "rex"
 
 APP_VERSION :: "0.17.1"
 APP_NAME :: "ardoise"
@@ -29,7 +31,7 @@ main :: proc() {
 
 USAGE :: `ardoise: a native terminal client for Rex
 
-  ardoise                       open a window on your Rex sessions (or a new tab in the running window)
+  ardoise                       open or activate your Rex window
   ardoise -S <endpoint>         connect to a specific Rex server socket or endpoint
   ardoise --working-directory <folder>  open a local shell in this folder
   ardoise --setup | --install | --uninstall | --status   the install
@@ -38,11 +40,32 @@ USAGE :: `ardoise: a native terminal client for Rex
   --trace-start                 the start's steps and their times, on the standard error
 `
 
+launch_words :: proc(given: []string) -> (command: setup.Command, args, values: []string) {
+	words := collections.array_make(string, len(given), context.temp_allocator)
+	data  := collections.array_make(string, 0, context.temp_allocator)
+
+	for i := 0; i < len(given); i += 1 {
+		arg := given[i]
+		_    = collections.append(&words, arg)
+		// Trame scans for setup commands anywhere in argv. Keep the values opaque.
+		if i + 1 < len(given) && (arg == "--working-directory" || arg == "-S" || arg == "--server" || arg == "--pref") {
+			i += 1
+			_  = collections.append(&data, given[i])
+		}
+	}
+
+	command, others := setup.command_of(collections.to_slice(&words))
+	return command, collections.to_slice(&others), collections.to_slice(&data)
+}
+
 run :: proc(given: []string) -> cli.Exit {
-	cmd, given_args := setup.command_of(given)
-	args := collections.to_slice(&given_args)
+	cmd, args, values := launch_words(given)
 	if setup.command_alone(cmd) { return setup.command_run(cmd, setup_options(), process.console_write) }
 	setup_asked := cmd == .Setup
+	if setup_asked && !desktop.supported() {
+		fmt.eprintln("ardoise: setup is unavailable on this system")
+		return .Failed
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "version", "--version":
@@ -57,22 +80,22 @@ run :: proc(given: []string) -> cli.Exit {
 	dir    := ""
 	prefs  := collections.array_make(string, 0, context.temp_allocator)
 
-	for i := 0; i < len(args); i += 1 {
-		a := args[i]
+	for a in args {
 		switch {
 		case a == "--trace-start":
 			trace_on = true
-		case a == "--working-directory" && i + 1 < len(args):
-			i  += 1
-			dir = os.absolute_path(args[i], context.temp_allocator) or_else ""
+		case a == "--working-directory" && len(values) > 0:
+			dir    = os.absolute_path(values[0], context.temp_allocator) or_else ""
+			values = values[1:]
 			if dir == "" || !os.is_dir(dir) do return .Usage
-		case (a == "-S" || a == "--server") && i + 1 < len(args):
-			i     += 1
-			remote = args[i]
-		case a == "--pref" && i + 1 < len(args):
-			i += 1
-			_  = collections.append(&prefs, "--pref")
-			_  = collections.append(&prefs, args[i])
+		case (a == "-S" || a == "--server") && len(values) > 0:
+			remote = values[0]
+			values = values[1:]
+			if remote == "" do return .Usage
+		case a == "--pref" && len(values) > 0:
+			_      = collections.append(&prefs, "--pref")
+			_      = collections.append(&prefs, values[0])
+			values = values[1:]
 		case strings.has_prefix(a, "--pref="):
 			_ = collections.append(&prefs, a)
 		case:
@@ -83,30 +106,41 @@ run :: proc(given: []string) -> cli.Exit {
 
 	if dir != "" && (remote != "" || setup_asked) do return .Usage
 
-	// One window per person: a second start asks the first for a new tab, and ends. A window on another server (-S) is
-	// a process of its own, beside the first.
+	// A second launch passes its request to the profile's window. An explicit server starts a separate process.
 	token := platform.activation_token_from_env(context.temp_allocator)
 	outcome: instance.Outcome = .Other_Instance
 	owner: instance.Owner
-	#if target.OS != .Darwin {
-		if remote == "" {
-			path := dir
-			if path == "" { path, _ = os.working_directory(context.temp_allocator) }
-			message       := instance.launch_encode({.token, args = []string {setup_asked ?"--setup": path}})
-			outcome, owner = instance.acquire({name = app_instance_name()}, message)
-			if outcome == .Forwarded do return .Done
-			if !setup_asked && dir == "" {
-				// Classeur changes the working directory. Desktop launchers normally start at home.
-				home, _ := os.user_home_dir(context.temp_allocator)
-				if path != home { dir = path }
+	if remote == "" {
+		path := dir
+		if !setup_asked && dir == "" {
+			// Classeur changes the working directory. Desktop launchers normally start at home.
+			cwd, _  := os.working_directory(context.temp_allocator)
+			home, _ := os.user_home_dir(context.temp_allocator)
+			dir      = implicit_launch_folder(cwd, home)
+			path     = target.OS == .Darwin ?dir: cwd
+		}
+		word    := setup_asked ?"--setup": path
+		message := instance.launch_encode({.token, args = word != "" ? []string {word}: nil})
+		if message == nil {
+			fmt.eprintln("ardoise: cannot encode the launch request")
+			return .Failed
+		}
+		outcome, owner = instance.acquire({name = app_instance_name()}, message)
+		if outcome == .Forwarded do return .Done
+		#if target.OS == .Darwin {
+			if outcome != .First {
+				fmt.eprintln("ardoise: cannot forward the launch to the running instance")
+				return .Failed
 			}
 		}
 	}
 
 	conn: ^Conn
 	#if target.OS == .Darwin {
-		if remote == "" { remote = os.get_env("REX_SERVER", context.temp_allocator) }
-		if remote != "" { conn = conn_start([]string { remote }, folder_requested = dir != "") }
+		endpoint := startup_endpoint(remote, os.get_env("REX_SERVER", context.temp_allocator))
+		discover: proc(cancelled: ^Atomic(bool), allocator: Allocator) -> string
+		if endpoint == "" && outcome == .First { discover = rex.darwin_discover_server_endpoint }
+		conn = conn_start([]string {endpoint}, folder_requested = dir != "", discover = discover, defer_start = true)
 	} else {
 		conn = conn_start(remote != "" ? []string {remote}: nil, folder_requested = dir != "")
 	}
@@ -114,31 +148,45 @@ run :: proc(given: []string) -> cli.Exit {
 	ctx       := context
 	ctx.logger = p.logger
 	context    = ctx
-	defer host.program_end(&p)
-
-	app := app_open({.conn, pref_args = collections.to_slice(&prefs), last_crash = p.last_crash})
+	app       := app_open({.conn, pref_args = collections.to_slice(&prefs), last_crash = p.last_crash})
 	if app == nil {
+		host.program_end(&p)
 		if outcome == .First { instance.owner_stop(&owner) }
-		conn_stop(conn)
 		fmt.eprintln("ardoise: no window could be opened")
 		return .Failed
 	}
-	if target.OS != .Darwin || conn != nil { local_folder(app, dir) }
+	if dir != "" && !local_folder(app, dir) {
+		if !app_close(app, program = &p) {
+			fmt.eprintln("ardoise: cannot start the shutdown worker")
+			return .Failed
+		}
+		if outcome == .First { instance.owner_stop(&owner) }
+		fmt.eprintln("ardoise: cannot queue the requested folder")
+		return .Failed
+	}
 	trace_mark(.Window)
-	service: host.Instance_Service
-	if outcome == .First { _ = host.instance_serve(&service, &app.main, owner, app_launch) }
+	server: ^instance.Server
+	if outcome == .First { server = app_instance_start(app, owner) }
+	if outcome == .First && server == nil {
+		if !app_close(app, program = &p) { fmt.eprintln("ardoise: cannot start the shutdown worker") }
+		fmt.eprintln("ardoise: cannot start the instance service")
+		return .Failed
+	}
 	host.host_show(&app.main)
 	if token != "" { platform.raise_window_token(app.main.win, token) }
-	prefs_page.install_offer(&app.install, &app.main.state, offer = SETUP_AT_START && !setup_asked)
-	if setup_asked { prefs_page.install_open(&app.install) }
+	if app.install.prefs != nil {
+		prefs_page.install_offer(&app.install, &app.main.state, offer = SETUP_AT_START && !setup_asked)
+		if setup_asked { setup_request(app) }
+	}
 
-	for !app.quit && !platform.is_closed(app.main.win) {
+	for !app.quit {
 		host.hosts_wait([]^host.Host {&app.main})
 		app_step(app)
 	}
 
-	#if target.OS == .Darwin { platform.hide_window(app.main.win) }
-	host.instance_serve_stop(&service)
-	app_close(app)
+	if !app_close(app, server, &p) {
+		fmt.eprintln("ardoise: cannot start the shutdown worker")
+		return .Failed
+	}
 	return .Done
 }

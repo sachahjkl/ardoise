@@ -46,11 +46,13 @@ jobs:
         with:
           program: ardoise
       - name: Check the deployment target and launch arguments
+        env:
+          ARDOISE_VERSION: ${{ steps.app.outputs.version }}
         run: |
           set -euo pipefail
           # Synthetic LaunchServices process serial number. Only its format matters.
           launchservices_process_number="-psn_0_1"
-          nice -n 16 ./build/ardoise "$launchservices_process_number" --version | cmp - <(printf '%s %s\n' 'ardoise' "${{ steps.app.outputs.version }}")
+          nice -n 16 ./build/ardoise "$launchservices_process_number" --version | cmp - <(printf 'ardoise %s\n' "$ARDOISE_VERSION")
           xcrun vtool -show-build build/ardoise | grep -Eq '^[[:space:]]*minos[[:space:]]+13\.0(\.0)?$'
       - uses: ./ext/trame/.github/actions/package-darwin
         timeout-minutes: 20
@@ -61,33 +63,120 @@ jobs:
           version: ${{ steps.app.outputs.version }}
           icon: assets/logo.png
           launch-test: --version
-          window-test: "true"
-          window-screenshot: "true"
-      - name: Keep the installed window with its AppKit frame
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: ardoise-window
-          path: build/macos/window.png
-          if-no-files-found: error
-      - name: Check Darwin input, server addresses and transport
+      - name: Test the signed app from the DMG with a private Rex session
         timeout-minutes: 10
         env:
-          FORMULA_TEST_FILTER: darwin_
+          # Versioned destination of the macOS link on https://www.superlogical.com/rex/download.
+          REX_DMG_URL: https://dl.superlogical.com/public/rex-app/stable/Rex-1.0.2-2522.dmg
+          REX_DMG_SHA256: 3da61370f671db9a1da20042e4de7c6da268f5b150583f432358a259b7e4821d
+        run: |
+          set -euo pipefail
+          umask 077
+          # Keep the status fixture's Unix socket path short.
+          proof="$(mktemp -d /private/tmp/ardoise-proof.XXXXXX)"
+          ardoise_mount="$proof/Ardoise volume"
+          rex_mount="$proof/Rex volume"
+
+          cleanup() {
+            local status=$? mount
+            for mount in "$ardoise_mount" "$rex_mount"; do
+              if [[ -d "$mount" ]] && ! rmdir "$mount" 2>/dev/null; then
+                hdiutil detach -force "$mount" || status=1
+              fi
+            done
+            # Only remove files after both mount points are gone or empty.
+            if { [[ ! -d "$ardoise_mount" ]] || rmdir "$ardoise_mount"; } &&
+               { [[ ! -d "$rex_mount" ]] || rmdir "$rex_mount"; }; then
+              rm -rf -- "$proof" || status=1
+            else
+              printf 'Could not clean up disk images in %s\n' "$proof" >&2
+              status=1
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          # Bash reports an interrupted command as 128 plus the signal number.
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          mkdir "$ardoise_mount" "$rex_mount" "$proof"/{home,tmp,run,config,data,cache,state,Applications}
+          export HOME="$proof/home" CFFIXED_USER_HOME="$proof/home"
+          export TMPDIR="$proof/tmp" XDG_RUNTIME_DIR="$proof/run"
+          export XDG_CONFIG_HOME="$proof/config" XDG_DATA_HOME="$proof/data"
+          export XDG_CACHE_HOME="$proof/cache" XDG_STATE_HOME="$proof/state"
+          unset TRAME_DEVTOOLS REX_SERVER REX_BIN_DIR SSH_AUTH_SOCK FORMULA_TEST_TRAP
+
+          rex_image="$proof/${REX_DMG_URL##*/}"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 2 --max-time 120 --output "$rex_image" "$REX_DMG_URL"
+          printf '%s  %s\n' "$REX_DMG_SHA256" "$rex_image" | shasum -a 256 -c -
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$rex_mount" "$rex_image"
+          rex_app="$rex_mount/Rex.app"
+          codesign --verify --deep --strict "$rex_app"
+          helper="$rex_app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+          test -x "$helper"
+          xcrun lipo -verify_arch arm64 "$helper"
+
+          # Require the mounted helper's status to identify the exact private socket and foreground PID.
+          nice -n 16 formula --threads 2 build tools/ardoisetool --target darwin \
+            --os-minimum "$MACOSX_DEPLOYMENT_TARGET" --emit obj --test \
+            --collection trame=ext/trame/src --collection vendor=ext/trame/vendor \
+            -D ARDOISE_REX_STATUS_TEST=true -o "$proof/rex-status.o"
+          nice -n 16 clang -arch arm64 -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET" \
+            "$proof/rex-status.o" -o "$proof/rex-status"
+          ARDOISE_TEST_REX_HELPER="$helper" FORMULA_TEST_FILTER=installed_fixture_real_rex_reports_its_private_socket_and_pid \
+            nice -n 16 "$proof/rex-status" 2>&1 | tee "$proof/rex-status.log"
+          grep -Fx 'PASS 1 FAIL 0 TOTAL 1' "$proof/rex-status.log"
+
+          test -s build/macos/Ardoise.dmg
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$ardoise_mount" build/macos/Ardoise.dmg
+          app="$proof/Applications/Ardoise.app"
+          ditto "$ardoise_mount/Ardoise.app" "$app"
+          hdiutil detach "$ardoise_mount"
+          codesign --verify --deep --strict "$app"
+
+          nice -n 16 ./build/ardoisetool installed-window "$app" build/macos/connected.png "$helper"
+          test -s build/macos/connected.png
+          sips -g format build/macos/connected.png | grep -Eq '^[[:space:]]*format: png$'
+          hdiutil detach "$rex_mount"
+      - name: Check Darwin input, discovery, instance forwarding and transport
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           # Keep the absolute paths within the Unix socket address limit.
           umask 077
-          fixture="$(mktemp -d /tmp/ardoise.XXXXXX)"
+          fixture="$(mktemp -d /private/tmp/ardoise.XXXXXX)"
           trap 'rm -rf -- "$fixture"' EXIT
-          export TMPDIR="$fixture" XDG_RUNTIME_DIR="$fixture"
-          nice -n 16 ./build/ardoisetool test
-          for pair in src:4 src_termview:1 src_rex:10; do
-            package="${pair%:*}"
-            expected="${pair#*:}"
-            nice -n 16 "./build/test_$package" 2>&1 | tee "$fixture/$package.log"
-            grep -Fx "PASS $expected FAIL 0 TOTAL $expected" "$fixture/$package.log"
-          done
+          mkdir "$fixture"/{home,tmp,run,config,data,cache,state}
+          export HOME="$fixture/home" CFFIXED_USER_HOME="$fixture/home"
+          export TMPDIR="$fixture/tmp" XDG_RUNTIME_DIR="$fixture/run"
+          export XDG_CONFIG_HOME="$fixture/config" XDG_DATA_HOME="$fixture/data"
+          export XDG_CACHE_HOME="$fixture/cache" XDG_STATE_HOME="$fixture/state"
+          unset TRAME_DEVTOOLS REX_SERVER REX_BIN_DIR SSH_AUTH_SOCK FORMULA_TEST_TRAP ARDOISE_TEST_APPKIT_MENU
+          FORMULA_TEST_FILTER=darwin_ nice -n 16 ./build/ardoisetool test
+
+          check_tests() {
+            local package="$1" filter="$2" expected="$3" log="$fixture/$1-$2.log"
+            FORMULA_TEST_FILTER="$filter" nice -n 16 "./build/test_$package" 2>&1 | tee "$log"
+            grep -Fx "PASS $expected FAIL 0 TOTAL $expected" "$log"
+          }
+          check_tests src darwin_ 7
+          check_tests src_termview darwin_ 1
+          check_tests src_termview an_echo_records_one_picture 1
+          check_tests src_rex darwin_ 20
+          check_tests src instance_ 9
+          # This group also checks that the explicit endpoint takes priority over REX_SERVER.
+          check_tests src connection_ 8
+          check_tests src connected_frame_ 1
+          check_tests src devtools_shutdown_ 1
+          check_tests src drop_offer_ 3
+          check_tests src ssh_mode_resolution_and_hosts_json_persistence 1
+          check_tests src_rex rex_status_ 6
+          check_tests src_rex endpoint_websocket_ 1
+          check_tests tools_ardoisetool installed_fixture_ 4
+
+          # This opt-in test asks AppKit to accept the real menu on the runner.
+          ARDOISE_TEST_APPKIT_MENU=1 check_tests src macos_menu_ 2
+          grep -Fx 'Ardoise: AppKit accepted the menu.' "$fixture/src-macos_menu_.log"
       - name: Keep the failed first-window layout
         if: ${{ failure() && hashFiles('build/session/darwin_first_window_*/failure_tree.txt') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -95,24 +184,12 @@ jobs:
           name: ardoise-first-window
           path: build/session/darwin_first_window_*/failure*
           if-no-files-found: error
-      - name: Keep consecutive drops separate in one event poll
-        timeout-minutes: 5
-        env:
-          FORMULA_TEST_FILTER: drop_offer_
-        run: |
-          set -euo pipefail
-          ./build/test_src 2>&1 | tee "$RUNNER_TEMP/drop-offer.log"
-          grep -Fx 'PASS 3 FAIL 0 TOTAL 3' "$RUNNER_TEMP/drop-offer.log"
-      - name: Check native menu installation and command dispatch
-        timeout-minutes: 10
-        env:
-          ARDOISE_TEST_APPKIT_MENU: "1"
-          FORMULA_TEST_FILTER: macos_menu_
-        run: |
-          set -euo pipefail
-          nice -n 16 ./build/test_src 2>&1 | tee "$RUNNER_TEMP/menu.log"
-          grep -Fx 'Ardoise: AppKit accepted the menu.' "$RUNNER_TEMP/menu.log"
-          grep -Fx 'PASS 2 FAIL 0 TOTAL 2' "$RUNNER_TEMP/menu.log"
+      - name: Keep the installed terminal window
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ardoise-window
+          path: build/macos/connected.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ardoise-darwin-arm64

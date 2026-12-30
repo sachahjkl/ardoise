@@ -1,5 +1,7 @@
 #module ardoise
 
+#import "base:target"
+
 // A pane in the window: its screen (termview's source over src/vt), its view, and its Rex data stream
 // (rex.data.terminal.v1). Resizing from zoom or window resize updates pv.screen optimistically on the same frame
 // (zero rewrap lag) and claims+resizes the Rex block in parallel.
@@ -23,7 +25,8 @@ Pane_Size :: struct {
 
 Pane_View :: struct {
 	id: u32,
-	paste_identity: u64,
+	paste\    _identity: u64,
+	connection_identity: u64, // Darwin replaces panes when the control connection changes.
 	rex\       _id: string, // Rex block_id (owned)
 	session_rex_id: string, // Rex session_id (owned)
 	conn:        ^Conn,
@@ -63,13 +66,16 @@ Pane_View :: struct {
 
 // (under the connection's lock) A pane's view, made and attached with `size` when it has none.
 pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string, size: Pane_Size) -> (pv: ^Pane_View, created: bool) {
+	identity := target.OS == .Darwin ?c.paste_connection.load(.Acquire): 0
 	if existing, has := collections.get(&c.panes, id); has && existing != nil {
-		if existing.session_rex_id == session_rex_id do return existing, false
+		if existing.session_rex_id == session_rex_id && existing.connection_identity == identity do return existing, false
 		pane_view_detach(c, existing)
 	}
 	heap := os.heap_allocator()
 	pv, _ = memory.new(Pane_View, heap)
 	pv.id = id
+	pv.connection_identity = identity
+	_ = c.references.add(1, .Relaxed)
 	pv.paste_identity    = paste_identity_next()
 	pv.rex_id, _         = strings.clone(block_rex_id, heap)
 	pv.session_rex_id, _ = strings.clone(session_rex_id, heap)
@@ -84,7 +90,8 @@ pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string
 	pv.screen.user = pv
 	pv.screen.on_write = proc(user: rawptr, bytes: string) {
 		pv := (^Pane_View)(user)
-		conn_input(pv.conn, pv.session_rex_id, pv.rex_id, bytes)
+		if !pane_connection_current(pv) do return
+		conn_input(pv.conn, pv.session_rex_id, pv.rex_id, bytes, pv.connection_identity)
 	}
 	pv.screen.on_resize = proc(user: rawptr, cols, rows: int, cell: [2]int) {
 		pv := (^Pane_View)(user)
@@ -130,7 +137,7 @@ pane_view_attach :: proc(c: ^Conn, id: u32, block_rex_id, session_rex_id: string
 @(private = "file")
 pane_size_pump :: proc(pv: ^Pane_View) {
 	sync.mutex_lock(&pv.size_lock)
-	if pv.gone.load(.Acquire) || !pv.size_pending {
+	if !pane_connection_current(pv) || !pv.size_pending {
 		pv.size_in_flight = false
 		sync.mutex_unlock(&pv.size_lock)
 		return
@@ -157,7 +164,7 @@ pane_size_pump :: proc(pv: ^Pane_View) {
 
 	_ = pv.holds.add(1, .Acq_Rel)
 	if need_own {
-		conn_call(pv.conn, "session.own_block", fmt.temp(
+		conn_call_pane(pv, "session.own_block", fmt.temp(
 				`{{"session_id":{},"block_ids":[{}],"mode":"take"}}`,
 				json_quoted(pv.session_rex_id), json_quoted(pv.rex_id)), proc(user: rawptr, _res, ec, _em: string) {
 				pv := (^Pane_View)(user)
@@ -172,7 +179,7 @@ pane_size_pump :: proc(pv: ^Pane_View) {
 				pv.owned = true
 				sync.mutex_unlock(&pv.size_lock)
 				pane_size_pump(pv)
-			}, pv)
+			})
 		return
 	}
 	payload: string = if s.cell_w > 0 && s.cell_h > 0 {
@@ -184,7 +191,7 @@ pane_size_pump :: proc(pv: ^Pane_View) {
 			`{{"session_id":{},"block_id":{},"args":{{"columns":{},"rows":{}}}}}`,
 			json_quoted(pv.session_rex_id), json_quoted(pv.rex_id), s.cols, s.rows)
 	}
-	conn_call(pv.conn, "com.superlogical.terminal.resize", payload, proc(user: rawptr, _res, ec, _em: string) {
+	conn_call_pane(pv, "com.superlogical.terminal.resize", payload, proc(user: rawptr, _res, ec, _em: string) {
 			pv := (^Pane_View)(user)
 			defer pane_unhold(pv)
 			if ec != "" || pv.gone.load(.Acquire) {
@@ -196,7 +203,7 @@ pane_size_pump :: proc(pv: ^Pane_View) {
 				return
 			}
 			pane_size_pump(pv)
-		}, pv)
+		})
 }
 
 // Opens the Rex terminal data stream on a lightweight background thread (never blocks the UI thread).
@@ -226,9 +233,9 @@ pane_stream_start :: proc(c: ^Conn, pv: ^Pane_View, ticket_owned: string) {
 		`{{"session_id":{},"block_id":{},"data_ref_id":"terminal","subprotocol":"rex.data.terminal.v1"}}`,
 		json_quoted(pv.session_rex_id), json_quoted(pv.rex_id),
 	)
-	conn_call(c, "data.connect", payload, proc(user: rawptr, res, err_code, _err_msg: string) {
+	conn_call_pane(pv, "data.connect", payload, proc(user: rawptr, res, err_code, _err_msg: string) {
 			pv := (^Pane_View)(user)
-			if err_code != "" || pv.gone.load(.Acquire) {
+			if err_code != "" || !pane_connection_current(pv) {
 				pane_unhold(pv)
 				return
 			}
@@ -252,25 +259,32 @@ pane_stream_start :: proc(c: ^Conn, pv: ^Pane_View, ticket_owned: string) {
 					}
 					pane_stream_open_with_ticket(st.pv.conn, st.pv, st.ticket)
 				}, context, self_cleanup = true)
-		}, pv)
+		})
+}
+
+pane_connection_current :: proc(pane: ^Pane_View) -> bool {
+	if pane.conn == nil || pane.gone.load(.Acquire) || pane.conn.stopping.load(.Acquire) do return false
+	if pane.connection_identity == 0 do return target.OS != .Darwin
+	return pane.connection_identity == pane.conn.paste_connection.load(.Acquire)
 }
 
 @(private = "file")
 pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
-	if pv.gone.load(.Acquire) || c.stopping.load(.Acquire) do return
+	if !pane_connection_current(pv) do return
 	_ = pv.holds.add(1, .Acq_Rel) // held by the stream reader until closed()
 	hooks := rex.Stream_Hooks {
 		user = pv,
 		snapshot = proc(user: rawptr, data: []u8, cols, rows, cw, ch: int) {
 			pv := (^Pane_View)(user)
-			if pv.gone.load(.Acquire) do return
+			if !pane_connection_current(pv) do return
 			loaded := false
 			if len(data) > 0 {
 				loaded = termview.screen_load(&pv.screen, data, native = true, cols = cols, rows = rows)
 			}
 			if !loaded {
 				// Fallback if Ghostty snapshot version ever differs: seed from com.superlogical.terminal.format (VT)
-				if ctrl := pv.conn.ctrl; ctrl != nil {
+				if ctrl := conn_control_borrow(pv.conn, pv.connection_identity); ctrl != nil {
+					defer conn_control_return(pv.conn)
 					if fres, ec, _ := rex.control_call_wait(ctrl, "com.superlogical.terminal.format",
 						fmt.temp(`{{"session_id":{},"block_id":{},"args":{{"format":"vt"}}}}`,
 							json_quoted(pv.session_rex_id), json_quoted(pv.rex_id)),
@@ -314,7 +328,7 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 		},
 		output = proc(user: rawptr, data: []u8) {
 			pv := (^Pane_View)(user)
-			if pv.gone.load(.Acquire) do return
+			if !pane_connection_current(pv) do return
 			termview.screen_feed(&pv.screen, data)
 			_ = pv.offset.add(u64(len(data)), .Relaxed)
 			trace_mark(.First_Bytes)
@@ -322,7 +336,7 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 		},
 		resize = proc(user: rawptr, cols, rows, cw, ch: int) {
 			pv := (^Pane_View)(user)
-			if pv.gone.load(.Acquire) || cols <= 0 || rows <= 0 do return
+			if !pane_connection_current(pv) || cols <= 0 || rows <= 0 do return
 			sync.mutex_lock(&pv.size_lock)
 			busy := pv.size_in_flight || pv.size_pending
 			want := pv.size_want
@@ -338,8 +352,8 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 		},
 		child_exited = proc(user: rawptr, exit_code: int) {
 			pv := (^Pane_View)(user)
-			if pv.gone.load(.Acquire) do return
 			sync.mutex_lock(&pv.conn.lock)
+			if !pane_connection_current(pv) { sync.mutex_unlock(&pv.conn.lock); return }
 			_ = collections.append(&pv.conn.events, fmt.to_string(
 					`{{"event":"exit","pane":{},"code":{}}}`, pv.id, exit_code, allocator = os.heap_allocator()))
 			sync.mutex_unlock(&pv.conn.lock)
@@ -351,7 +365,8 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 			pane_unhold(pv)
 		},
 	}
-	ep, ssh_sess := conn_stream_target(c)
+	ep, ssh_sess, ready := conn_stream_target(c, pv.connection_identity)
+	if !ready { pane_unhold(pv); return }
 	defer rex.ssh_session_release(ssh_sess)
 	st, why := rex.stream_open(ep, ticket, hooks, ssh_sess)
 	if st == nil {
@@ -360,7 +375,7 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 		return
 	}
 	sync.mutex_lock(&pv.stream_lock)
-	if pv.gone.load(.Acquire) {
+	if !pane_connection_current(pv) {
 		sync.mutex_unlock(&pv.stream_lock)
 		rex.stream_close(st)
 		return
@@ -372,22 +387,18 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 // (any thread but the UI's, never under the connection's lock) Opens a new stream for a pane still shown whose stream
 // ended without being asked, or whose stream belongs to a lost control connection: a pane never stays blank.
 pane_stream_revive :: proc(c: ^Conn, pv: ^Pane_View) {
-	if pv.gone.load(.Acquire) || c.stopping.load(.Acquire) do return
+	if !pane_connection_current(pv) do return
 	sync.mutex_lock(&pv.stream_lock)
+	if !pane_stream_close_async(pv.stream) {
+		sync.mutex_unlock(&pv.stream_lock)
+		return
+	}
+	pv.stream  = nil
 	now       := time.monotonic_now()
 	pv.revives = pv.revived_at != 0 && time.monotonic_diff(pv.revived_at, now) < REVIVE_WINDOW ?pv.revives + 1: 0
 	pv.revived_at = now
 	give_up      := pv.revives >= REVIVE_LIMIT
-	old      := pv.stream
-	pv.stream = nil
 	sync.mutex_unlock(&pv.stream_lock)
-	if old != nil {
-		thread.create_and_start_with_poly_data(old, proc(st: ^rex.Stream) {
-				h      := os.heap_allocator()
-				context = Context {allocator = h, temp_allocator = h}
-				rex.stream_close(st)
-			}, context, self_cleanup = true)
-	}
 	if give_up do return
 	pv.offset.store(0, .Release)
 	// Control connection or stream restarted: re-claim ownership and re-send the laid-out size.
@@ -419,21 +430,31 @@ pane_view_detach :: proc(c: ^Conn, pv: ^Pane_View) {
 	if pv.gone.exchange(true, .Acq_Rel) do return
 	_ = collections.remove(&c.panes, pv.id)
 	_ = collections.append(&c.graveyard, pv)
-	// Close stream off the UI thread so thread.join inside rex.stream_close never blocks the frame!
+	// If the worker cannot start, keep the stream for conn_stop to close.
 	sync.mutex_lock(&pv.stream_lock)
-	st       := pv.stream
-	pv.stream = nil
+	if pane_stream_close_async(pv.stream) { pv.stream = nil }
 	sync.mutex_unlock(&pv.stream_lock)
-	if st != nil {
-		thread.create_and_start_with_poly_data(st, proc(st: ^rex.Stream) {
-				h      := os.heap_allocator()
-				context = Context {allocator = h, temp_allocator = h}
-				rex.stream_close(st)
-			}, context, self_cleanup = true)
-	}
 }
 
-pane_unhold :: proc(pv: ^Pane_View) { _ = pv.holds.sub(1, .Acq_Rel) }
+pane_stream_close_async :: proc(stream: ^rex.Stream) -> bool {
+	if stream == nil do return true
+	return thread.create_and_start_with_poly_data(stream, proc(st: ^rex.Stream) {
+			heap   := os.heap_allocator()
+			context = Context {allocator = heap, temp_allocator = heap}
+			rex.stream_close(st)
+		}, context, self_cleanup = true) != nil
+}
+
+// Keep retirement and the last hold in one atomic word so only one thread frees the pane.
+PANE_RETIRED :: min(int)
+
+pane_retire :: proc(pv: ^Pane_View) {
+	if pv.holds.add(PANE_RETIRED, .Acq_Rel) == 0 { pane_view_free(pv) }
+}
+
+pane_unhold :: proc(pv: ^Pane_View) {
+	if pv.holds.sub(1, .Acq_Rel) == PANE_RETIRED + 1 { pane_view_free(pv) }
+}
 
 @(private = "file")
 Pane_Inspection :: struct {
@@ -495,6 +516,7 @@ pane_inspection_free :: proc(job: ^Pane_Inspection) {
 }
 
 pane_view_free :: proc(pv: ^Pane_View) {
+	defer conn_release(pv.conn)
 	pane_inspection_free(pv.inspection_done.exchange(nil, .Acq_Rel))
 	termview.destroy(&pv.view)
 	termview.screen_destroy(&pv.screen)

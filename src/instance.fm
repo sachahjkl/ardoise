@@ -1,0 +1,93 @@
+#module ardoise
+
+#import "std:memory"
+#import "std:os"
+#import "std:slice"
+filepath :: #import "std:path"
+#import "std:strings"
+time :: #import "std:temporal"
+thread :: #import "std:threads"
+desktop :: #import "trame:desktop"
+instance :: #import "trame:instance"
+#import "trame:ui"
+
+// Bound launches that have not yet reached the window, independently of the folder queue.
+INSTANCE_POST_LIMIT :: FOLDER_QUEUE_LIMIT
+
+Instance_Launch :: struct {
+	app:    ^App,
+	busy:   Atomic(bool),
+	bytes:  []byte,
+	launch: instance.Launch,
+	quit:   bool,
+}
+
+app_instance_start :: proc(app: ^App, owner: instance.Owner) -> ^instance.Server {
+	return instance.serve_start_checked(owner, app_instance_admit, app, os.heap_allocator())
+}
+
+app_instance_wait_closed :: proc(server: ^instance.Server) {
+	// Trame publishes close completion without a wake for the shutdown worker.
+	poll_interval :: time.Millisecond
+
+	for !instance.serve_closing_done(server) { thread.sleep(poll_interval) }
+}
+
+app_instance_admit :: proc(user: rawptr, message: []byte) -> bool {
+	app := (^App)(user)
+	if string(message) == instance.MESSAGE_PING do return true
+	slot: ^Instance_Launch
+
+	for &candidate in app.instance_launches {
+		if !candidate.busy.exchange(true, .Acq_Rel) {
+			slot = &candidate
+			break
+		}
+	}
+
+	if slot == nil do return false
+	prepared := false
+	defer if !prepared { instance_launch_release(slot) }
+	slot.app  = app
+	slot.quit = string(message) == instance.MESSAGE_QUIT
+	if !slot.quit {
+		heap      := os.heap_allocator()
+		slot.bytes = slice.clone(message, heap) or { return false }
+		valid: bool
+		slot.launch, valid = instance.launch_decode(slot.bytes, heap)
+		if !valid || len(slot.launch.args) > 1 do return false
+		if len(slot.launch.args) == 1 {
+			word := slot.launch.args[0]
+			if word == "--setup" {
+				if !desktop.supported() do return false
+			} else if !filepath.is_absolute(word) || strings.contains(word, "\0") do return false
+		}
+	}
+	reply := ui.task_reply_reserve(app.reply_link)
+	if reply == nil do return false
+	prepared = true
+	// The slot stays owned until delivery or discard. Refuse before acknowledging if the queue closed.
+	return ui.task_reply_post(reply, app_instance_deliver, slot, instance_launch_release)
+}
+
+@(private = "file")
+app_instance_deliver :: proc(data: rawptr, _: u64) {
+	slot := (^Instance_Launch)(data)
+	app  := slot.app
+	defer instance_launch_release(slot)
+	if app.quit do return
+	if slot.quit {
+		app_instance_quit(&app.main)
+	} else {
+		app_launch(&app.main, slot.launch)
+	}
+}
+
+instance_launch_release :: proc(data: rawptr) {
+	slot := (^Instance_Launch)(data)
+	heap := os.heap_allocator()
+	memory.free(slot.launch.args, heap)
+	memory.free(slot.bytes, heap)
+	slot.launch, slot.bytes = {}, nil
+	slot.busy.store(false, .Release)
+}

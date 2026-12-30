@@ -14,6 +14,7 @@ time :: #import "std:temporal"
 thread :: #import "std:threads"
 base :: #import "trame:base"
 debug :: #import "trame:debug"
+#import "trame:devtools"
 #import "trame:font"
 host :: #import "trame:host"
 instance :: #import "trame:instance"
@@ -131,6 +132,26 @@ test_prefs :: proc(prefs: []string) -> []string {
 
 HEADLESS_GPU_TEST :: #config(ARDOISE_GPU_PROBE, false)
 
+@(test)
+devtools_shutdown_retires_an_unsubmitted_server :: proc(t: ^testing.T) {
+	app := app_open({headless = true})
+	if !testing.expect(t, app != nil) do return
+	defer testing.expect(t, app_close(app))
+	testing.expect(t, app.devtools == nil && !app.prefs_writer.open)
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			app := (^App)(data)
+			app.devtools, _ = devtools.start_prepare(APP_NAME)
+		}, app) do return
+	#if !devtools.TRAME_DEVTOOLS {
+		testing.expect(t, app.devtools == nil)
+		testing.expect_value(t, devtools.start_from_env_async(app.devtools, nil), devtools.Start_Status.Disabled)
+		return
+	}
+	if !testing.expect(t, app.devtools != nil) do return
+	host.host_frame(&app.main)
+	testing.expect_value(t, devtools.start_status(app.devtools), devtools.Start_Status.Pending)
+}
+
 // Opens a headless Ardoise window against an isolated Rex server (when available). If `rex` is unavailable, returns
 // ok=false so live-shell tests skip cleanly.
 start_live :: proc(t: ^testing.T, size: [2]int = { 1000, 640 }, prefs: []string = nil, loc := #caller_location, folder := "") -> (s: ^session.Session, app: ^App, ok: bool) {
@@ -143,7 +164,6 @@ start_live :: proc(t: ^testing.T, size: [2]int = { 1000, 640 }, prefs: []string 
 	conn := conn_start([]string {tr.sock}, folder_requested = folder != "")
 	app   = app_open({.conn, headless = true, headless_gpu = HEADLESS_GPU_TEST, .size, pref_args = test_prefs(prefs)})
 	if !testing.expect(t, app != nil, "ardoise opens", loc = loc) {
-		conn_stop(conn)
 		test_rex_stop(tr)
 		return nil, nil, false
 	}
@@ -163,10 +183,13 @@ start_live :: proc(t: ^testing.T, size: [2]int = { 1000, 640 }, prefs: []string 
 }
 
 // Opens a headless Ardoise window with no server connection (for pure UI tests: palette, About modal, themes).
-start_ui :: proc(t: ^testing.T, size: [2]int = { 1000, 640 }, prefs: []string = nil, loc := #caller_location) -> (s: ^session.Session, app: ^App) {
+start_ui :: proc(t: ^testing.T, size: [2]int = { 1000, 640 }, prefs: []string = nil,
+	loc := #caller_location, conn: ^Conn = nil, hosts_path: string = "") -> (s: ^session.Session, app: ^App) {
 	heap := os.heap_allocator()
-	app   = app_open({conn = nil, headless = true, headless_gpu = HEADLESS_GPU_TEST, .size, pref_args = test_prefs(prefs)})
-	if !testing.expect(t, app != nil, "ardoise opens", loc = loc) { session.stop_test(t, "no application", loc) }
+	app   = app_open({.conn, headless = true, headless_gpu = HEADLESS_GPU_TEST, .size, pref_args = test_prefs(prefs), .hosts_path})
+	if !testing.expect(t, app != nil, "ardoise opens", loc = loc) {
+		session.stop_test(t, "no application", loc)
+	}
 	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app)
 	s = session.attach(t, {win = app.main.win, state = &app.main.state, renderer = &app.shared.r, user = app, allocator = heap,
 			frame = proc(user: rawptr) { terminal_frame((^App)(user)) } }, loc)
@@ -366,19 +389,20 @@ a_host_of_the_list_shows_its_sessions :: proc(t: ^testing.T) {
 	session.type_text(s, "echo fa''r")
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "far") }, "the far echo")
-	dir := testkit.temp_folder(t, "open here")
+	dir := testkit.temp_folder(t, "Données de test")
 	host.host_hide(&app.main)
-	activate := app_launch(&app.main, instance.Launch {token = "test-launch", args = []string {dir}})
-	testing.expect(t, !activate && host.host_visible(&app.main), "restore without giving the old shell the keyboard")
+	app_launch(&app.main, instance.Launch {token = "test-launch", args = []string {dir}})
+	testing.expect(t, app.reveal_launch && !app.activation.ready, "restore after the build without giving the old shell the keyboard")
 	testing.expect_value(t, app.local_folders.data[0].token, "test-launch")
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			return app.local_folders.count == 0 && app.activation.block == 0
 		}, "the file manager launch consumes its token")
 	testing.expect(t, app.host == app.hosts.local && app.focus != old_local && app.focus_built == app.focus && shell_ready(s, app))
+	testing.expect(t, host.host_visible(&app.main))
 	testing.expect_value(t, len(shown_session(app).tabs), 2)
 	session.type_text(s, "pwd")
 	session.key(s, .Return)
-	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "open here") }, "the requested folder")
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "Données de test") }, "the requested literal folder")
 	testing.expect_value(t, len(h.model.sessions[0].tabs), 1)
 	host_show(app, h, h.model.sessions[0].id)
 	host_remove(app, h)
@@ -804,7 +828,7 @@ pane_zoom_survives_reopen_and_reset :: proc(t: ^testing.T) {
 	for expected, i in ([3]f32 { 1, 1.5, 1 }) {
 		conn := conn_start([]string {tr.sock})
 		app  := app_open({.conn, headless = true, size = {900, 600}, pref_args = test_prefs(nil), zoom_path = path})
-		if !testing.expect(t, app != nil, "window opens") { conn_stop(conn); return }
+		if !testing.expect(t, app != nil, "window opens") do return
 		defer app_close(app)
 		began := time.monotonic_now()
 
@@ -833,7 +857,7 @@ last_focused_session_restores_across_restarts :: proc(t: ^testing.T) {
 
 	conn1 := conn_start([]string {tr.sock})
 	app1  := app_open({conn = conn1, headless = true, size = {900, 600}, pref_args = test_prefs(nil), last_session_path = lfile})
-	if !testing.expect(t, app1 != nil, "first ardoise opens") { conn_stop(conn1); return }
+	if !testing.expect(t, app1 != nil, "first ardoise opens") do return
 	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app1)
 	s1 := session.attach(t, {win = app1.main.win, state = &app1.main.state, renderer = &app1.shared.r, user = app1, allocator = heap,
 			frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) } })
@@ -873,7 +897,7 @@ last_focused_session_restores_across_restarts :: proc(t: ^testing.T) {
 	// Reopen a fresh Ardoise instance against the same Rex server and state file: it must focus second_rex_id.
 	conn2 := conn_start([]string {tr.sock})
 	app2  := app_open({conn = conn2, headless = true, size = {900, 600}, pref_args = test_prefs(nil), last_session_path = lfile})
-	if !testing.expect(t, app2 != nil, "second ardoise opens") { conn_stop(conn2); return }
+	if !testing.expect(t, app2 != nil, "second ardoise opens") do return
 	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app2)
 	s2 := session.attach(t, {win = app2.main.win, state = &app2.main.state, renderer = &app2.shared.r, user = app2, allocator = heap,
 			frame = proc(user: rawptr) { host.host_frame(&(^App)(user).main) } })

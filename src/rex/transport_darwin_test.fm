@@ -46,12 +46,22 @@ darwin_unix_address_reserves_space_for_terminator :: proc(t: ^testing.T) {
 }
 
 @(test)
-darwin_unavailable_endpoints_do_not_dial :: proc(t: ^testing.T) {
-	// The reserved .invalid suffix keeps these fixtures independent of any actual Rex installation.
-	for endpoint in ([]string { "ssh://rex.invalid", "wss://rex.invalid", "https://rex.invalid", "rex.invalid" }) {
-		connection, reason := ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL)
-		testing.expect(t, connection == nil && reason != "")
-	}
+darwin_malformed_wss_and_ssh_do_not_dial :: proc(t: ^testing.T) {
+	connection, reason := ws_connect_endpoint("wss://", CONTROL_PATH, CONTROL_SUBPROTOCOL)
+	defer ws_destroy(connection)
+	testing.expect(t, connection == nil)
+	testing.expect_value(t, reason, "invalid Rex address; specify a WebSocket URL, host and port, Unix socket or SSH endpoint")
+	control, failure := control_connect("ssh://", "test", "1", {}, autostart = false, ssh_transport = .System)
+	defer control_destroy(control)
+	testing.expect(t, control == nil)
+	testing.expect_value(t, failure, "invalid Rex SSH address")
+}
+
+@(test)
+darwin_welcome_accepts_websocket_without_raw_transport :: proc(t: ^testing.T) {
+	websocket: WS
+	darwin_welcome_received(&websocket)
+	testing.expect(t, websocket.tr == nil)
 }
 
 // The runner can be busy, but teardown must beat both the send timeout and the peer's fallback close.
@@ -312,7 +322,8 @@ darwin_unix_control_frames_and_close_while_reading :: proc(t: ^testing.T) {
 	directory, err := os.make_directory_temp("", "rex-*", context.temp_allocator)
 	if !testing.expect_value(t, err, os.Error.None) do return
 	defer _ = os.remove(directory)
-	path := fmt.temp("{}/s", directory)
+	// A resolved Unix endpoint must preserve percent escapes as literal bytes and keep trailing spaces.
+	path := fmt.temp("{}/s%20 é ", directory)
 	address, valid := unix_address(path)
 	if !testing.expect(t, valid, "TMPDIR must leave room for a private path in sockaddr_un") do return
 	listener := darwin.socket(darwin.AF_UNIX, darwin.SOCK_STREAM, TEST_UNIX_PROTOCOL)
@@ -340,10 +351,18 @@ darwin_unix_control_frames_and_close_while_reading :: proc(t: ^testing.T) {
 		}, user = &got_reply)
 	testing.expect(t, sent, "could not send the control request")
 	testing.expect(t, wait_for_pong(&peer), "reader did not answer the peer's ping")
+	pending_callbacks := 0
+	// The peer leaves the next frame incomplete, so shutdown must finish the unanswered call.
+	pending := control_call(control, "test.pending", done = proc(user: rawptr, _, code, _: string) {
+			count := (^int)(user)
+			if code == "closed" { count^ += 1 } else { count^ = -1 }
+		}, user = &pending_callbacks)
+	testing.expect(t, pending)
 	started := time.monotonic_now()
 	control_destroy(control)
 	testing.expect(t, time.monotonic_since(started) < TEST_CLOSE_LIMIT, "control reader did not stop promptly")
 	testing.expect(t, got_reply, "missing the expected control reply")
+	testing.expect_value(t, pending_callbacks, 1)
 	testing.expect(t, !lost, "the reader reported a remote disconnect before local close")
 }
 
@@ -405,7 +424,7 @@ darwin_tcp_rejects_embedded_nul_before_resolution :: proc(t: ^testing.T) {
 	connection, reason := ws_connect_endpoint(endpoint, CONTROL_PATH, CONTROL_SUBPROTOCOL)
 	defer ws_destroy(connection)
 	testing.expect(t, connection == nil, "the host must not be truncated to loopback")
-	testing.expect_value(t, reason, "invalid Rex host")
+	testing.expect_value(t, reason, "invalid Rex address; specify a WebSocket URL, host and port, Unix socket or SSH endpoint")
 }
 
 @(test)

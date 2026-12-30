@@ -12,9 +12,11 @@
 // On Windows a copy that is not installed offers the install at its start; on Linux Nix installs it, or
 // `ardoise --install`. A second start sends its local folder and activation token to the first window.
 
+#import "base:target"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
+filepath :: #import "std:path"
 #import "std:strings"
 #import "std:sync"
 desktop :: #import "trame:desktop"
@@ -24,6 +26,7 @@ instance :: #import "trame:instance"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 setup :: #import "trame:setup"
+#import "trame:ui"
 
 ICON_PNGS := [5]desktop.Icon {
 	{16, #load("../assets/logo_16.png")},
@@ -87,9 +90,21 @@ SETUP_CHOICES := [1]setup.Choice {
 	SETUP_PATH = {label = i18n.later("Ardoise in the terminal (on the PATH)"), on = true, parts = {.Path}},
 }
 
+// Setup needs the main window's active view scope, which launch delivery does not provide.
+setup_request :: proc(app: ^App) {
+	if app.quit || app.install.prefs == nil do return
+	app.setup_requested = true
+	platform.wake(app.main.win)
+}
+
 // Each frame: the install's dialog and page. The installed copy started takes over once this one ends. (The menu's
 // and the session's switches follow the installed copy by themselves: prefs_page.install_follow.)
 install_follow :: proc(app: ^App) {
+	if app.install.prefs == nil do return
+	if app.setup_requested {
+		app.setup_requested = false
+		if !app.quit { prefs_page.install_open(&app.install) }
+	}
 	// (the installed copy starts at the end: app_close)
 	if prefs_page.install_frame(&app.install) == .Launched { app.quit = true }
 }
@@ -108,44 +123,95 @@ app_running :: proc() -> bool { return instance.running({ name = app_instance_na
 // Asks the ardoise that runs to end as its Quit does (--quit: setup.Setup_Options.quit); true when it took the request.
 app_quit :: proc() -> bool { return instance.quit({ name = app_instance_name() }) }
 
-Folder_Launch :: struct {
-	dir, token: string,
-	activate:   bool,
+app_instance_quit :: proc(h: ^host.Host) {
+	(^App)(h.user).quit = true
 }
 
-Folder_Activation :: struct {
-	block: u32,
+startup_endpoint :: proc(argument, environment: string) -> string {
+	return argument if argument != "" else environment
+}
+
+implicit_launch_folder :: proc(cwd, home: string) -> string {
+	if cwd == home || (target.OS == .Darwin && cwd == "/") do return ""
+	return cwd
+}
+
+// Leave space for repeated desktop launches without growing the queue with a disconnected server.
+@(private) FOLDER_QUEUE_LIMIT :: 8
+// Allow an initial connection and session bootstrap before reporting the folder as unavailable.
+@(private) FOLDER_CONNECT_LIMIT_MS :: 10000
+
+Folder_Launch :: struct {
+	dir, token:    string,
+	activate:      bool,
+	connect_until: f64,
+}
+
+Launch_Activation :: struct {
+	block: u32, // Zero for a reveal without a shell.
 	token: string,
 	ready: bool,
 }
 
 // The launch token belongs to this request, not to whichever pane happens to have focus.
-local_folder :: proc(app: ^App, dir: string, token: string = "", activate := false) {
-	if dir == "" do return
-	app.restore_pending = false
+local_folder :: proc(app: ^App, dir: string, token: string = "", activate := false) -> bool {
+	if !filepath.is_absolute(dir) || strings.contains(dir, "\0") do return false
+	if app.local_folders.count >= FOLDER_QUEUE_LIMIT do return false
 	heap := os.heap_allocator()
 	if app.local_folders.allocator.procedure == nil {
 		app.local_folders = collections.array_make(Folder_Launch, 0, heap)
 	}
-	launch         := Folder_Launch {.activate}
-	launch.dir, _   = strings.clone(dir, heap)
-	launch.token, _ = strings.clone(token, heap)
-	_ = collections.append(&app.local_folders, launch)
+	path_copy := strings.clone(dir, heap) or { return false }
+	token_copy := strings.clone(token, heap) or {
+		memory.free(path_copy, heap)
+		return false
+	}
+	if collections.append(&app.local_folders, Folder_Launch {
+			dir = path_copy, token = token_copy, .activate,
+			connect_until = ui.now_ms() + FOLDER_CONNECT_LIMIT_MS,
+		}) != .None {
+		memory.free(path_copy, heap)
+		memory.free(token_copy, heap)
+		return false
+	}
+	app.restore_pending = false
+	if activate {
+		memory.free(app.activation.token, heap)
+		app.activation = {}
+	}
+	// Instance delivery happens after model_take. A minimized window needs a wake for the next turn.
+	platform.wake(app.main.win)
+	return true
 }
 
 open_local_folders :: proc(app: ^App) {
-	if app.opening_folder do return
-	h := app.hosts.local
-	if h == nil || h.conn == nil || h.model == nil || h.conn.state.load(.Acquire) != .Ready { return }
-	host_show(app, h, 0)
-	app.opening_folder = true
-	dir := app.local_folders.data[0].dir
-	if shown_session(app) == nil {
-		session_new(app, "", dir, folder_created)
-	} else {
-		tab_create(app, shell_layout(dir), folder_created)
+	if app.quit || app.opening_folder || app.local_folders.count == 0 do return
+	h     := app.hosts.local
+	state := h.conn != nil ?h.conn.state.load(.Acquire): Conn_State.Lost
+	if state != .Ready || h.model == nil {
+		left := app.local_folders.data[0].connect_until - ui.now_ms()
+		if h.conn != nil && !h.conn.discovery_idle.load(.Acquire) && state != .Refused && left > 0 {
+			// A minimized window does not run UI timers.
+			platform.wait_deadline_set(max(int(left), 1), folder_wake, app)
+			return
+		}
+		host_show(app, h, 0)
+		say(app, "{}", conn_why(h.conn, i18n.tr("Rex could not open the requested folder. Check the local connection.")))
+		folder_result(app, 0)
+		if app.local_folders.count > 0 {
+			platform.wait_deadline_set(0, folder_wake, app)
+		} else {
+			platform.wait_deadline_clear(app)
+		}
+		return
 	}
+	platform.wait_deadline_clear(app)
+	host_show(app, h, 0)
+	folder_request(app, app.local_folders.data[0].dir)
 }
+
+@(private = "file")
+folder_wake :: proc(user: rawptr) { platform.wake((^App)(user).main.win) }
 
 folder_result :: proc(app: ^App, block: u32) {
 	heap   := os.heap_allocator()
@@ -155,11 +221,12 @@ folder_result :: proc(app: ^App, block: u32) {
 	memory.free(launch.dir, heap)
 	memory.free(app.activation.token, heap)
 	app.activation = {}
-	if launch.activate && block != 0 && app.local_folders.count == 0 {
-		app.activation = {.block, token = launch.token}
-	} else {
-		memory.free(launch.token, heap)
+	if launch.activate && app.local_folders.count == 0 {
+		app.activation = {.block, token = launch.token, ready = block == 0}
+		return
 	}
+	memory.free(launch.token, heap)
+	if app.local_folders.count > 0 { platform.wake(app.main.win) }
 }
 
 folder_focus_built :: proc(app: ^App, id: u32) {
@@ -168,23 +235,47 @@ folder_focus_built :: proc(app: ^App, id: u32) {
 	}
 }
 
-folder_activate_after_frame :: proc(h: ^host.Host) {
+folder_connection_changed :: proc(app: ^App) {
+	if app.host != app.hosts.local || app.activation.block == 0 do return
+	app.activation.block = 0
+	app.activation.ready = true
+	say(app, i18n.tr("Rex could not open the requested folder. Check the local connection."))
+}
+
+launch_after_frame :: proc(h: ^host.Host) {
 	app := (^App)(h.user)
+	if app.quit do return
+	if app.reveal_launch {
+		app.reveal_launch = false
+		if target.OS == .Darwin {
+			// Showing an ordered-out Darwin window also activates it.
+			if app.activation.ready && !host.host_visible(h) { host.host_show(h) }
+		} else if !host.host_visible(h) || platform.is_minimized(h.win) { host.host_show(h) }
+	}
 	if !app.activation.ready do return
+	if app.activation.block != 0 && (app.host != app.hosts.local || app.focus != app.activation.block) do return
+	if !host.host_visible(h) { host.host_show(h) }
 	activation    := app.activation
 	app.activation = {}
 	defer memory.free(activation.token, os.heap_allocator())
-	if app.host == app.hosts.local && app.focus == activation.block {
-		platform.raise_window_token(h.win, activation.token)
-	}
+	platform.raise_window_token(h.win, activation.token)
 }
 
-app_launch :: proc(h: ^host.Host, launch: instance.Launch) -> bool {
-	if len(launch.args) != 1 do return false
+app_launch :: proc(h: ^host.Host, launch: instance.Launch) {
 	app := (^App)(h.user)
-	if !host.host_visible(h) || platform.is_minimized(h.win) { host.host_show(h) }
-	if launch.args[0] == "--setup" { prefs_page.install_open(&app.install); return true }
-	local_folder(app, launch.args[0], launch.token, activate = true)
+	if app.quit || len(launch.args) > 1 do return
+	if len(launch.args) == 1 && launch.args[0] == "--setup" && app.install.prefs == nil do return
+	app.reveal_launch = true
 	host.host_settle(h)
-	return false
+	if len(launch.args) > 0 && launch.args[0] != "--setup" {
+		if local_folder(app, launch.args[0], launch.token, activate = true) do return
+		say(app, i18n.tr("Ardoise could not queue the requested folder."))
+	} else if len(launch.args) > 0 {
+		setup_request(app)
+	}
+	// Instance posts run during the build. AppKit and Wayland activation run after it.
+	heap := os.heap_allocator()
+	memory.free(app.activation.token, heap)
+	token, _      := strings.clone(launch.token, heap)
+	app.activation = {.token, ready = true}
 }

@@ -1,0 +1,127 @@
+#+build linux, darwin
+#module ardoisetool
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "std:testing"
+time :: #import "std:temporal"
+
+@(test)
+installed_fixture_requires_an_explicit_bundle_helper_and_capture :: proc(t: ^testing.T) {
+	bundle :: "/private/tmp/Applications é/Ardoise.app"
+	capture :: "/private/tmp/Output é/live terminal.png"
+	helper :: "/Volumes/Rex é/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+	testing.expect(t, installed_window_inputs_valid({bundle, capture, helper}))
+	testing.expect(t, !installed_window_inputs_valid({bundle, capture}))
+	testing.expect(t, !installed_window_inputs_valid({bundle, capture, "rex"}), "never resolve Rex by name")
+	testing.expect(t, !installed_window_inputs_valid({bundle, capture, helper[1:]}), "never resolve a relative helper")
+	testing.expect(t, !installed_window_inputs_valid({"/bad\x00" + bundle, capture, helper}), "reject a truncated bundle path")
+	testing.expect(t, !installed_window_inputs_valid({bundle, capture, "/bad\x00" + helper}), "reject a truncated helper path")
+}
+
+@(test)
+installed_fixture_keeps_profile_paths_and_drops_inherited_variables :: proc(t: ^testing.T) {
+	// A synthetic parent variable represents any caller's Rex, proxy or session configuration.
+	sentinel :: "ARDOISE_TEST_INHERITED"
+	if !testing.expect_value(t, os.set_env(sentinel, "must not reach fixture"), os.Error.None) do return
+	defer _ = os.unset_env(sentinel)
+	fixture: Installed_Fixture
+	defer testing.expect(t, installed_fixture_close(&fixture))
+
+	if !testing.expect_value(t, installed_fixture_create(&fixture, "", "/bin/sh"), "") do return
+
+	for name in ([]string { "HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR" }) {
+		prefix := fmt.temp("{}=", name)
+		value  := ""
+
+		for entry in fixture.environment {
+			if strings.has_prefix(entry, prefix) { value = entry[len(prefix):]; break }
+		}
+
+		testing.expectf(t, strings.has_prefix(value, fmt.temp("{}/", fixture.root)) && os.is_dir(value), "{} is a fixture directory", name)
+	}
+
+	output := path.join(fixture.root, "profile output é", allocator = context.temp_allocator)
+	capture, open_error := os.open(output, {.Write, .Create, .Trunc})
+	if !testing.expect_value(t, open_error, os.Error.None) do return
+	defer _ = os.close(capture)
+
+	child, start_error := installed_fixture_command(&fixture, {
+			"/bin/sh", "-c", `test -z "${ARDOISE_TEST_INHERITED+x}${REX_SERVER+x}" && test "$HOME" -ef . && printf '%s\n' "$HOME"`,
+		}, capture)
+	if !testing.expect_value(t, start_error, os.Error.None) do return
+	defer _ = os.process_close(&child)
+	// A local shell only prints the fixture home path.
+	state, wait_error := os.process_wait(&child, 2 * time.Second)
+	if !testing.expect(t, wait_error == .None && state.success) do return
+	testing.expect_value(t, installed_fixture_read(output), fmt.temp("{}\n", fixture.home))
+	testing.expect(t, strings.has_suffix(fixture.home, "/Fixture é"))
+}
+
+#if #config(ARDOISE_REX_STATUS_TEST, false) {
+	@(test)
+	installed_fixture_real_rex_reports_its_private_socket_and_pid :: proc(t: ^testing.T) {
+		helper := os.get_env("ARDOISE_TEST_REX_HELPER", context.temp_allocator)
+		if !testing.expect(t, path.is_absolute(helper) && os.is_file(helper), "pass an absolute Rex helper as ARDOISE_TEST_REX_HELPER") do return
+		fixture: Installed_Fixture
+		defer testing.expect(t, installed_fixture_close(&fixture))
+		if !testing.expect_value(t, installed_fixture_create(&fixture, "", helper), "") do return
+		// Startup must verify the live helper's JSON before creating any terminal.
+		testing.expect_value(t, installed_fixture_start(&fixture), "")
+	}
+}
+
+@(test)
+installed_fixture_refuses_existing_socket_path_and_invalid_start :: proc(t: ^testing.T) {
+	fixture: Installed_Fixture
+	defer testing.expect(t, installed_fixture_close(&fixture))
+
+	if !testing.expect_value(t, installed_fixture_create(&fixture, "", ""), "") do return
+	fixture.helper = path.join(fixture.root, "not installed", allocator = context.temp_allocator)
+	if !testing.expect_value(t, os.write_entire_file(fixture.socket, {}), os.Error.None) do return
+	testing.expect(t, !installed_fixture_no_autostart(&fixture), "never run the helper for a pre-existing endpoint")
+	testing.expect(t, os.exists(fixture.socket))
+	if !testing.expect_value(t, os.remove(fixture.socket), os.Error.None) do return
+	testing.expect_value(t, installed_fixture_start(&fixture), "the private no-autostart Rex status check failed")
+	testing.expect(t, fixture.server.pid == 0 && !os.exists(fixture.socket))
+}
+
+@(test)
+installed_fixture_abort_reaps_owned_child_and_removes_profile :: proc(t: ^testing.T) {
+	fixture: Installed_Fixture
+	defer testing.expect(t, installed_fixture_close(&fixture))
+	if !testing.expect_value(t, installed_fixture_create(&fixture, "", "/bin/sh"), "") do return
+	// Keep the write end open so the shell cannot exit by reading EOF.
+	reader, writer, pipe_error := os.pipe()
+	if !testing.expect_value(t, pipe_error, os.Error.None) do return
+	defer _ = os.close(reader)
+	defer _ = os.close(writer)
+	child, start_error := os.process_start({
+			command = {"/bin/sh", "-c", `IFS= read -r line`}, stdin = reader,
+			working_dir = fixture.home, env = fixture.environment, unset_env = fixture.inherited_names, kill_tree = true,
+		})
+	if !testing.expect_value(t, start_error, os.Error.None) do return
+	fixture.server = child
+	root := fixture.root
+	testing.expect(t, installed_fixture_close(&fixture), "terminate and reap the child on abort")
+	testing.expect(t, !os.exists(root))
+	_, wait_again := os.process_wait(&child, 0)
+	testing.expect(t, wait_again != .None && wait_again != .Timeout, "the original child is no longer waitable")
+}
+
+#if #config(ARDOISE_REX_FIXTURE_TEST, false) {
+	@(test)
+	installed_fixture_real_rex_prints_terminal_text :: proc(t: ^testing.T) {
+		a      := context.temp_allocator
+		helper := os.get_env("ARDOISE_TEST_REX_HELPER", a)
+		if !testing.expect(t, path.is_absolute(helper) && os.is_file(helper), "pass an absolute Rex helper as ARDOISE_TEST_REX_HELPER") do return
+		parent := os.canonical_path("/tmp", a) or { testing.expect(t, false, "resolve the short temporary directory"); return }
+		fixture: Installed_Fixture
+		defer testing.expect(t, installed_fixture_close(&fixture))
+		if !testing.expect_value(t, installed_fixture_create(&fixture, parent, helper), "") do return
+		if !testing.expect_value(t, installed_fixture_start(&fixture), "") do return
+		testing.expect_value(t, installed_fixture_terminal(&fixture), "")
+	}
+}

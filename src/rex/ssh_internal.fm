@@ -20,6 +20,12 @@ Ssh_Transport :: enum u8 {
 	System   = 1, // External system `ssh` command tunnel
 }
 
+#if target.OS == .Darwin {
+	DEFAULT_SSH_TRANSPORT :: Ssh_Transport.System
+} else {
+	DEFAULT_SSH_TRANSPORT :: Ssh_Transport.Internal
+}
+
 // Reference-counted handle to an authenticated `ssh.Ssh_Client` and its target Rex Unix socket path.
 // Stays alive until `Control` and every multiplexed `Stream` channel opened on it have been destroyed.
 Ssh_Session :: struct {

@@ -15,6 +15,10 @@ attaches to the panes of the session it shows. Rendering and key encoding are lo
   active tab are attached at once, at an estimated size, so that the first frame finds their screens filled.
 - **Every tab of the session shown is attached.** A session change marks the connection for reconciliation.
   The window applies the change before its next build. Detached windows keep their panes attached.
+- **Reader shutdown follows stream ownership.** A pane keeps its stream if a close worker cannot start.
+  The connection's shutdown worker closes retained streams before it retires the panes.
+  Once startup attaches the local connection to the host list, the app must stop that connection before it
+  frees the list, even if the first window fails to open.
 - **Search and clipboard output use snapshots.** A worker reads the terminal history. The search keeps its last
   snapshot until the worker publishes a new one.
 - **A pane's size is laid out once before it is told.** A box new in a frame has no layout: the grid keeps its size

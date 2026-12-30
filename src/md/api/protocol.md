@@ -15,8 +15,11 @@ answers the programs. Ardoise draws, takes the keyboard and the pointer, and cal
   theme, child_exited) as APC sequences signed with the stream's nonce. The window parses them into its own terminal.
 - **Transport**: a Unix socket or a named pipe for the local server, with Ardoise's own WebSocket framing; `ws://` or
   `wss://` for a host on the network, through trame:http ([../features/hosts.md](../features/hosts.md)).
-  On macOS, Ardoise uses its existing Rex framing over Darwin Unix sockets and plain TCP. See
-  [the macOS client](../features/macos.md) for the available endpoints.
+  macOS uses the same framing on Unix sockets, plain TCP and explicit SSH forwards.
+  Secure WebSockets use Trame with Network.framework. See [Rex transports](../features/mac-transports.md).
+  An explicit server takes precedence over `REX_SERVER`. If neither is set on macOS, the worker
+  [asks Rex for its personal socket](../features/mac-discovery.md). An absent server leaves the host list available.
+  A forwarded launch never opens a second connection during startup.
   Darwin uses Formula's system bindings for Unix addresses and TCP name resolution. Reject embedded NUL bytes
   before a path or host reaches the system so its C representation cannot select a different endpoint.
   The system resolver runs on the connection worker. Its result list stays live through the last connect attempt.

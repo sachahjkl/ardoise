@@ -14,6 +14,8 @@ local one.
   can send the first characters to the old shell, even on another computer. Never replay keys across shells.
   The pane marks the request ready during the build. Only the main host's after-frame hook can
   raise the window. Wayland dispatch uses foreign callbacks that Formula rejects during a build.
+  Bind the create call to the control that supplied the displayed local model on macOS.
+  If that control is lost, finish the request without sending or retrying it on a replacement.
 
 - **Rex owns the shared list of hosts, with a local fallback.** When a writable local Rex server is connected, "Add a
   computer" stores the host via `hosts.put` so every device and the `rex` command line see the same list. When no local
@@ -31,6 +33,8 @@ local one.
 - **Endpoints are tried in the list's order** until one answers; the next try starts again at the first. The forms are
   those of `rex -S`:
   - `unix:///path` or a path: a Unix socket (the local end of an `ssh -L` forward). Ardoise's own WebSocket framing.
+    In the macOS host dialog, a local socket address takes the rest of the field as literal path bytes.
+    Put any preceding network or SSH endpoints before it. This keeps spaces and percent signs unambiguous.
   - `ssh://[user@]host[/remote/socket]`: connects over SSH to the remote Rex Unix socket (defaulting to
     `/run/rex/server.sock`). Two transports are selectable globally via `ssh.transport` and overridable per host in the
     "Add a computer" dialog and host context menu (`Default`, `Built-in`, `System`, persisted in `hosts.json`):

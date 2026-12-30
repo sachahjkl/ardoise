@@ -1,0 +1,20 @@
+#module rex
+
+#import "std:testing"
+
+@(test)
+endpoint_websocket_requires_one_exact_rex_subprotocol :: proc(t: ^testing.T) {
+	testing.expect(t, ws_subprotocol_selected("sEc-WeBsOcKeT-pRoToCoL:\trex.control.v1 \r\n\r\n", CONTROL_SUBPROTOCOL))
+	testing.expect(t, ws_subprotocol_selected("Sec-WebSocket-Protocol: rex.data.terminal.v1\r\n", DATA_SUBPROTOCOL))
+
+	for headers in ([]string {
+			"Upgrade: websocket\r\n",
+			"Sec-WebSocket-Protocol: Rex.control.v1\r\n",
+			"Sec-WebSocket-Protocol: rex.data.terminal.v1\r\n",
+			"Sec-WebSocket-Protocol: rex.control.v1, rex.data.terminal.v1\r\n",
+			"Sec-WebSocket-Protocol: rex.control.v1\r\n rex.data.terminal.v1\r\n",
+			"Sec-WebSocket-Protocol: rex.control.v1\r\nsec-websocket-protocol: rex.control.v1\r\n",
+		}) {
+		testing.expectf(t, !ws_subprotocol_selected(headers, CONTROL_SUBPROTOCOL), "accepted {:q}", headers)
+	}
+}

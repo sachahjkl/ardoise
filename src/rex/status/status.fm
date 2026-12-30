@@ -1,0 +1,38 @@
+#module status
+
+#import "std:encoding/json"
+#import "std:net/address"
+#import "std:strings"
+
+// A caller must still check that the reported socket exists and belongs to the expected user.
+parse :: proc(output: string, allocator: Allocator = context.temp_allocator) -> (path: string, pid: i64) {
+	report, failure := json.parse(output, allocator = allocator)
+	if failure.kind != .None do return
+	pid = json.integer(report, "pid")
+	if pid <= 0 do return
+	return socket_path(json.text(report, "endpoint"), allocator), pid
+}
+
+// Rex reports a URL or a literal absolute path. Only the URL form uses percent escapes.
+@(private = "file")
+socket_path :: proc(endpoint: string, allocator: Allocator) -> string {
+	encoded := strings.trim_prefix(endpoint, "unix://")
+	if !strings.has_prefix(encoded, "/") || strings.has_prefix(encoded, "//") ||
+	strings.has_suffix(encoded, "/") || strings.index_byte(encoded, 0) >= 0 do return ""
+	if encoded == endpoint do return encoded
+
+	// RFC 3986 path characters. Query, fragment, and other filename bytes must be escaped.
+	for character in transmute([]u8) encoded {
+		if ('a' <= character && character <= 'z') || ('A' <= character && character <= 'Z') ||
+		('0' <= character && character <= '9') || strings.index_byte("/-._~!$&'()*+,;=:@%", character) >= 0 do continue
+		return ""
+	}
+
+	decoded, valid := address.percent_decode_alloc(encoded, allocator)
+	if !valid || strings.index_byte(decoded, 0) >= 0 do return ""
+	// An encoded separator or dot segment changes how the kernel resolves the URL path.
+	if strings.count(decoded, "/") != strings.count(encoded, "/") do return ""
+	if strings.contains(decoded, "/./") || strings.contains(decoded, "/../") ||
+	strings.has_suffix(decoded, "/.") || strings.has_suffix(decoded, "/..") do return ""
+	return decoded
+}

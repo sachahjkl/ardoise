@@ -33,39 +33,47 @@ pane_view_of :: proc(app: ^App, id: u32) -> ^Pane_View {
 	if app.conn == nil || id == 0 do return nil
 	// Only the interface changes the pane map while this connection is shown.
 	pv, _ := collections.get(&app.conn.panes, id)
+	if pv != nil && (pv.gone.load(.Acquire) || (pv.conn != nil && !pane_connection_current(pv))) do return nil
 	return pv
 }
 
 @(private = "file")
-focus_post :: proc(app: ^App, session_rex_id, block_rex_id: string, folder := false) {
-	Made :: struct { app: ^App, sid, bid: u32, folder: bool }
-	m, _ := memory.new(Made, os.heap_allocator())
-	m^    = {app, rex_id_u32(session_rex_id), rex_id_u32(block_rex_id), folder}
-	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
+focus_post :: proc(app: ^App, session_rex_id, block_rex_id: string) {
+	Made :: struct { app: ^App, sid, bid: u32 }
+	m := memory.new(Made, os.heap_allocator()) or { return }
+	m^ = {app, rex_id_u32(session_rex_id), rex_id_u32(block_rex_id)}
+	app_post_owned(app, proc(data: rawptr, _: u64) {
 			m := (^Made)(data)
 			defer memory.free(m, os.heap_allocator())
-			if m.folder { folder_result(m.app, m.bid) }
+			if m.app.quit do return
 			if m.bid != 0 { m.app.focus_asked = m.bid }
 			if m.sid != 0 { m.app.session = m.sid }
-		}, m)
+		}, m, proc(data: rawptr) { memory.free((^Made)(data), os.heap_allocator()) })
 }
 
-// A call the person asked for that the server refused: its message in the status, on the interface's thread.
+// The message becomes the window's status on its own thread.
 refused_post :: proc(app: ^App, em: string) {
+	status_post(app, fmt.temp(i18n.tr("The server refused: {}"), em))
+}
+
+@(private = "file")
+status_post :: proc(app: ^App, message: string) {
 	Refused :: struct { app: ^App, msg: string }
-	heap   := os.heap_allocator()
-	r, _   := memory.new(Refused, heap)
-	msg, _ := strings.clone(em, heap)
-	r^      = {app, msg}
-	ui.post(&app.main.state, proc(data: rawptr, _: u64) {
+	heap := os.heap_allocator()
+	r    := memory.new(Refused, heap) or { return }
+	msg  := strings.clone(message, heap) or { memory.free(r, heap); return }
+	r^    = {app, msg}
+	dispose :: proc(data: rawptr) {
+		r    := (^Refused)(data)
+		heap := os.heap_allocator()
+		memory.free(r.msg, heap)
+		memory.free(r, heap)
+	}
+	app_post_owned(app, proc(data: rawptr, _: u64) {
 			r := (^Refused)(data)
-			defer {
-				h := os.heap_allocator()
-				memory.free(r.msg, h)
-				memory.free(r, h)
-			}
-			say(r.app, i18n.tr("The server refused: {}"), r.msg)
-		}, r)
+			defer dispose(r)
+			if !r.app.quit { say(r.app, "{}", r.msg) }
+		}, r, dispose)
 }
 
 // The reply of a call the person asked for: a refusal is said.
@@ -73,36 +81,118 @@ refused_reply :: proc(user: rawptr, _, ec, em: string) {
 	if ec != "" { refused_post((^App)(user), em != "" ?em: ec) }
 }
 
-shell_created :: proc(user: rawptr, res, ec, em: string) {
-	shell_reply((^App)(user), res, ec, em, false)
-}
-
-folder_created :: proc(user: rawptr, res, ec, em: string) {
-	shell_reply((^App)(user), res, ec, em, true)
-}
-
-shell_reply :: proc(app: ^App, res, ec, em: string, folder: bool) {
-	sid, bid := "", ""
-	defer focus_post(app, sid, bid, folder)
-	if ec != "" { refused_post(app, em != "" ?em: ec); return }
-	v, err := json.parse(res, allocator = context.temp_allocator)
+@(private = "file")
+shell_result :: proc(response: string) -> (session, block: string) {
+	value, err := json.parse(response, allocator = context.temp_allocator)
 	if err.kind != .None do return
-	window := v
-	if wins, ok := json.as_array(json_field(v, "initial_windows")); ok && len(wins) > 0 {
-		sid    = json_text(v, "session_id")
-		window = wins[0]
-		if sid != "" { conn_attach_session(folder ?app.hosts.local.conn: app.conn, sid) }
+	window := value
+	if windows, ok := json.as_array(json_field(value, "initial_windows")); ok && len(windows) > 0 {
+		session = json_text(value, "session_id")
+		window  = windows[0]
 	}
-	if bids, ok := json.as_array(json_field(window, "block_ids")); ok && len(bids) > 0 {
-		if bs, sok := bids[0].(json.String); sok { bid = bs }
+	if blocks, ok := json.as_array(json_field(window, "block_ids")); ok && len(blocks) > 0 {
+		block, _ = blocks[0].(json.String)
+	}
+	return
+}
+
+Shell_Reply :: struct {
+	app:      ^App,
+	conn:     ^Conn,
+	delivery: ^ui.Task_Reply,
+	identity: Maybe(u64),
+	folder:   bool,
+	session, block: u32,
+	status:         string,
+	error: string,
+}
+
+folder_request :: proc(app: ^App, directory: string) {
+	if shown_session(app) == nil {
+		session_new(app, "", directory, folder = true)
+	} else {
+		tab_create(app, shell_layout(directory), folder = true)
 	}
 }
 
-session_new :: proc(app: ^App, name: string, dir: string = "", done: rex.Reply_Proc = shell_created) {
+@(private = "file")
+shell_request :: proc(app: ^App, method, payload: string, folder: bool) {
+	heap     := os.heap_allocator()
+	reply, _ := memory.new(Shell_Reply, heap)
+	if reply != nil {
+		delivery := ui.task_reply_reserve(app.reply_link)
+		if delivery != nil {
+			connection := app.conn
+			identity: Maybe(u64)
+			#if target.OS == .Darwin {
+				// The folder's session ID comes from the displayed model, which can lag behind a reconnect.
+				if folder { identity = connection != nil ?connection.shown_connection: u64(0) }
+			}
+			reply^ = {.app, conn = connection, .delivery, .identity, .folder}
+			if folder { app.opening_folder = true }
+			conn_call_safe(connection, method, payload, shell_created, reply, connection_identity = identity)
+			return
+		}
+		memory.free(reply, heap)
+	}
+	if folder {
+		say(app, i18n.tr("Ardoise could not queue the requested folder."))
+		folder_result(app, 0)
+	}
+}
+
+shell_created :: proc(user: rawptr, res, ec, em: string) {
+	reply := (^Shell_Reply)(user)
+	if ec == "" {
+		session, block := shell_result(res)
+		reply.session, reply.block = rex_id_u32(session), rex_id_u32(block)
+		if session != "" { conn_attach_session(reply.conn, session, reply.identity) }
+		if reply.folder && reply.block == 0 { reply.status = i18n.tr("Rex did not return a shell for the requested folder.") }
+	} else if reply.folder && (ec == "offline" || ec == "closed" || ec == "timeout") {
+		reply.status = i18n.tr("Rex could not open the requested folder. Check the local connection.")
+	} else {
+		reply.error, _ = strings.clone(em != "" ?em: ec, os.heap_allocator())
+	}
+	_ = ui.task_reply_post(reply.delivery, shell_reply_apply, reply, shell_reply_free)
+}
+
+@(private = "file")
+shell_reply_apply :: proc(data: rawptr, _: u64) {
+	reply := (^Shell_Reply)(data)
+	defer shell_reply_free(reply)
+	app := reply.app
+	if app.quit do return
+	if reply.folder {
+		local := app.hosts.local
+		host_show(app, local, 0)
+		if identity, bound := reply.identity.?; bound && reply.block != 0 &&
+		(local.conn != reply.conn || local.conn.paste_connection.load(.Acquire) != identity) {
+			reply.block  = 0
+			reply.status = i18n.tr("Rex could not open the requested folder. Check the local connection.")
+		}
+		folder_result(app, reply.block)
+	}
+	if reply.status != "" { say(app, "{}", reply.status) }
+	if reply.error != "" { say(app, i18n.tr("The server refused: {}"), reply.error) }
+	if app.conn == reply.conn {
+		if reply.block != 0 { app.focus_asked = reply.block }
+		if reply.session != 0 && (!reply.folder || reply.block != 0) { app.session = reply.session }
+	}
+}
+
+@(private = "file")
+shell_reply_free :: proc(data: rawptr) {
+	reply := (^Shell_Reply)(data)
+	heap  := os.heap_allocator()
+	memory.free(reply.error, heap)
+	memory.free(reply, heap)
+}
+
+session_new :: proc(app: ^App, name: string, dir: string = "", folder := false) {
 	lbl := name != "" ?fmt.temp(`"label":{},`, json_quoted(name)): ""
 	payload := fmt.temp(
 		`{{{}"initial_windows":[{{"layout":{}}}]}}`, lbl, shell_layout(dir))
-	conn_call_safe(app.conn, "session.create", payload, done, app)
+	shell_request(app, "session.create", payload, folder)
 }
 
 session_show :: proc(app: ^App, id: u32) {
@@ -152,11 +242,11 @@ duplicate_tab :: proc(app: ^App, t: ^Tab_M) {
 	if layout := duplicate_layout(t, t.layout); layout != "" { tab_create(app, layout) }
 }
 
-tab_create :: proc(app: ^App, layout: string, done: rex.Reply_Proc = shell_created) {
+tab_create :: proc(app: ^App, layout: string, folder := false) {
 	s := shown_session(app)
 	if s == nil do return
 	payload := fmt.temp(`{{"session_id":{},"focus":true,"layout":{}}}`, json_quoted(s.rex_id), layout)
-	conn_call_safe(app.conn, "session.new_window", payload, done, app)
+	shell_request(app, "session.new_window", payload, folder)
 }
 
 tab_close :: proc(app: ^App) {
@@ -511,7 +601,7 @@ host_add_view :: proc(v: ^ui.View, app: ^App) {
 		#if target.OS == .Darwin {
 			ui.space(ui.SPACE_2)
 			ui.next({width = ui.fill()})
-			ui.paragraph(i18n.tr("Use a host and port, a plain ws:// URL, or an absolute Unix socket path."))
+			ui.paragraph(i18n.tr("Use wss://, https://, ssh://, ws://, a host and port, or an absolute Unix socket path."))
 		}
 
 		ui.space(ui.SPACE_3)

@@ -1,37 +1,97 @@
 #+build darwin
 #module rex
 
+#import "std:net/address"
 #import "std:strings"
 #import "std:text/unicode"
+http :: #import "trame:http"
 
 Darwin_Endpoint_Error :: enum {
 	None,
 	Unix_Path,
-	Secure,
+	Secure_Scheme,
 	Ssh,
 	Address,
 }
 
-// Validate the address before saving a host, with the same parser and Unix path limit as the dialer.
+// Validate saved addresses and direct connections with the same rules.
 darwin_endpoint_error :: proc(endpoint: string) -> Darwin_Endpoint_Error {
 	if strings.has_prefix(endpoint, "/") || strings.has_prefix(endpoint, "unix://") {
 		path := strings.trim_prefix(endpoint, "unix://")
 		if strings.has_suffix(path, "/") do return .Unix_Path
 		_, valid := unix_address(path)
-		return valid ? .None: .Unix_Path
+		return .None if valid else .Unix_Path
 	}
-	if strings.has_prefix(endpoint, "ssh://") do return .Ssh
-	if strings.has_prefix(endpoint, "wss://") || strings.has_prefix(endpoint, "https://") do return .Secure
-	if !strings.has_prefix(endpoint, "ws://") && !has_port(endpoint) do return .Address
+	if strings.has_prefix(endpoint, "ssh://") {
+		_, _, _, valid := darwin_parse_ssh_endpoint(endpoint)
+		return .None if valid else .Ssh
+	}
 
 	for character in endpoint {
-		if unicode.is_control(character) do return .Address
+		if unicode.is_control(character) || unicode.is_space(character) do return .Address
 	}
 
 	if strings.index_any(endpoint, "?#\\") >= 0 do return .Address
 
+	if strings.has_prefix(endpoint, "wss://") || strings.has_prefix(endpoint, "https://") {
+		url := endpoint
+		if strings.has_prefix(url, "wss://") {
+			url = strings.concatenate([]string {"https://", url[len("wss://"):]}, context.temp_allocator) or_else ""
+		}
+		parts, valid := http.url_parse(url)
+		if !valid || !darwin_remote_host_valid(parts.host) do return .Address
+		return .None
+	}
+	if !strings.has_prefix(endpoint, "ws://") && !has_port(endpoint) do return .Address
 	url := endpoint_url(endpoint, "")
-	if strings.has_prefix(url, "wss://") do return .Secure
+	if strings.has_prefix(url, "wss://") do return .Secure_Scheme
 	host, _, _, valid := parse_tcp_url(url)
-	return valid && strings.index_any(host, "[]") < 0 ? .None: .Address
+	return .None if valid && strings.index_any(host, "[]") < 0 else .Address
+}
+
+@(private = "file")
+darwin_remote_host_valid :: proc(host: string) -> bool {
+	// RFC 1035 permits 253 presentation bytes without the final root dot.
+	DNS_NAME_LIMIT :: 253
+	if host == "" || len(host) > DNS_NAME_LIMIT || host[0] == '-' do return false
+	if strings.has_prefix(host, "[") && strings.has_suffix(host, "]") {
+		_, error := address.parse_ip6(host[1:len(host) - 1])
+		return error == .None
+	}
+
+	for character in transmute([]u8) host {
+		if !darwin_ascii_alphanumeric(character) && character != '.' && character != '-' do return false
+	}
+
+	return true
+}
+
+@(private = "file")
+darwin_ascii_alphanumeric :: proc(character: u8) -> bool {
+	return 'a' <= character && character <= 'z' || 'A' <= character && character <= 'Z' || '0' <= character && character <= '9'
+}
+
+@(private)
+darwin_parse_ssh_endpoint :: proc(endpoint: string) -> (host, user, remote_socket: string, valid: bool) {
+	destination, path, parsed := parse_ssh_endpoint(endpoint)
+	if !parsed || strings.index_any(path, ":\\%?#") >= 0 do return
+
+	for character in path {
+		if unicode.is_control(character) || unicode.is_space(character) do return
+	}
+
+	if separator := strings.index_byte(destination, '@'); separator >= 0 {
+		user = destination[:separator]
+		if user == "" do return
+
+		for character in transmute([]u8) user {
+			if !darwin_ascii_alphanumeric(character) && character != '_' && character != '-' && character != '.' do return
+		}
+
+		destination = destination[separator + 1:]
+	}
+	if !darwin_remote_host_valid(destination) do return
+	host = strings.trim(destination, "[]")
+	remote_socket = path
+	return host, user, remote_socket, true
 }

@@ -13,6 +13,7 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 #import "std:sync"
+time :: #import "std:temporal"
 http :: #import "trame:http"
 
 Transport :: struct {
@@ -38,6 +39,7 @@ WS :: struct {
 	rpos:       int,
 	closed:     Atomic(bool),
 	net:        ^http.Socket, // a server on the network: trame:http's socket, and no transport of ours
+	net_welcome_deadline: time.Monotonic_Instant, // Cleared after the first complete message.
 }
 
 @(private)
@@ -125,13 +127,36 @@ ws_open :: proc(tr: ^Transport, host, path, subprotocol: string) -> (ws: ^WS, wh
 	hdr         := string(ws.rbuf.data[:hdr_end])
 	line_end    := strings.index_string(hdr, "\r\n")
 	status_line := line_end >= 0 ?hdr[:line_end]: hdr
-	if !strings.contains(status_line, " 101 ") {
+	status      := strings.fields(status_line, context.temp_allocator) or_else nil
+	if len(status) < 2 || !strings.has_prefix(status[0], "HTTP/") || status[1] != "101" {
 		why_str := fmt.temp("websocket upgrade rejected: {}", status_line)
 		ws_destroy(ws)
 		return nil, why_str
 	}
+	#if target.OS == .Darwin {
+		if !ws_subprotocol_selected(hdr[line_end + len("\r\n"):], subprotocol) {
+			ws_destroy(ws)
+			return nil, "websocket upgrade did not select the Rex subprotocol"
+		}
+	}
 	ws.rpos = hdr_end
 	return ws, ""
+}
+
+@(private)
+ws_subprotocol_selected :: proc(headers, expected: string) -> bool {
+	selected := false
+	rest     := headers
+
+	for line in strings.lines_iterator(&rest) {
+		if line != "" && (line[0] == ' ' || line[0] == '\t') do return false
+		colon := strings.index_byte(line, ':')
+		if colon < 0 || !strings.ascii_equal_fold(line[:colon], "Sec-WebSocket-Protocol") do continue
+		if selected || strings.trim(line[colon + 1:], " \t\r") != expected do return false
+		selected = true
+	}
+
+	return selected
 }
 
 ws_close :: proc(ws: ^WS) {
@@ -212,9 +237,15 @@ ws_send :: proc(ws: ^WS, op: WS_Opcode, payload: []u8) -> bool {
 ws_recv :: proc(ws: ^WS, allocator: Allocator = context.temp_allocator) -> (op: WS_Opcode, payload: []u8, ok: bool) {
 	if ws == nil do return
 	if ws.net != nil {
-		m, err := http.ws_recv(ws.net)
+		wait: time.Duration
+		if ws.net_welcome_deadline != {} {
+			wait = time.monotonic_diff(time.monotonic_now(), ws.net_welcome_deadline)
+			if wait <= 0 do return .Close, nil, false
+		}
+		m, err := http.ws_recv(ws.net, wait)
 		if err != .None || m.kind == .Close do return .Close, nil, false
-		out, _ := memory.make_slice(u8, len(m.data), allocator)
+		ws.net_welcome_deadline = {}
+		out := memory.make_slice(u8, len(m.data), allocator) or { return .Close, nil, false }
 		copy(out, m.data)
 		return m.kind == .Binary ? .Binary: .Text, out, true
 	}

@@ -1,0 +1,275 @@
+#module ardoise
+
+#import "base:target"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:base"
+#import "trame:desktop"
+#import "trame:host"
+#import "trame:instance"
+#import "trame:platform"
+#import "trame:prefs_page"
+#import "trame:setup"
+#import "trame:tasks"
+#import "trame:testkit/session"
+#import "trame:ui"
+
+@(test)
+instance_launch_keeps_option_values_out_of_setup :: proc(t: ^testing.T) {
+	command, args, values := launch_words({"--working-directory", "--setup", "-S", "--quit", "--pref", "--install"})
+	testing.expect_value(t, command, setup.Command.None)
+	if !testing.expect_value(t, len(args), 3) || !testing.expect_value(t, len(values), 3) do return
+	testing.expect_value(t, args[0], "--working-directory")
+	testing.expect_value(t, values[0], "--setup")
+	testing.expect_value(t, args[1], "-S")
+	testing.expect_value(t, values[1], "--quit")
+	testing.expect_value(t, args[2], "--pref")
+	testing.expect_value(t, values[2], "--install")
+	real_command, _, _ := launch_words({"--working-directory", "--setup", "--status"})
+	testing.expect_value(t, real_command, setup.Command.Status)
+}
+
+@(test)
+instance_implicit_folder_respects_launch_origin :: proc(t: ^testing.T) {
+	home :: "/Users/ardoise-test"
+	folder :: "/Volumes/Données de test"
+	testing.expect_value(t, implicit_launch_folder(home, home), "")
+	testing.expect_value(t, implicit_launch_folder(folder, home), folder)
+	testing.expect_value(t, implicit_launch_folder("/", home), target.OS == .Darwin ?"": "/")
+}
+
+@(test)
+instance_plain_launch_preserves_the_current_ui :: proc(t: ^testing.T) {
+	_, app := start_ui(t)
+	app.restore_pending = true
+	host.host_hide(&app.main)
+	app_launch(&app.main, {})
+	testing.expect(t, app.activation.ready)
+	launch_after_frame(&app.main)
+	testing.expect(t, host.host_visible(&app.main))
+	testing.expect(t, app.restore_pending, "a plain launch leaves session restoration in place")
+	testing.expect_value(t, app.local_folders.count, 0)
+}
+
+@(test)
+instance_explicit_folder_without_rex_reports_failure :: proc(t: ^testing.T) {
+	_, app := start_ui(t)
+	folder :: "/Données de test"
+	token :: "test launch"
+	message    := instance.launch_encode({.token, args = []string {folder}})
+	launch, ok := instance.launch_decode(message)
+	if !testing.expect(t, ok) do return
+	platform.minimize(app.main.win)
+	_ = platform.poll_events(app.main.win, false)
+	_ = platform.take_wake(app.main.win)
+	app_launch(&app.main, launch)
+	_ = platform.poll_events(app.main.win, false)
+	#if target.OS == .Darwin {
+		testing.expect(t, platform.take_wake(app.main.win), "the folder wakes a minimized owner for another turn")
+	}
+	testing.expect(t, platform.is_minimized(app.main.win))
+	testing.expect(t, !app.activation.ready, "the folder selects a local pane before activation")
+	testing.expect_value(t, app.local_folders.count, 1)
+	testing.expect_value(t, app.local_folders.data[0].dir, folder)
+	testing.expect_value(t, app.local_folders.data[0].token, token)
+	open_local_folders(app)
+	testing.expect_value(t, app.local_folders.count, 0)
+	testing.expect_value(t, app.status, "Rex could not open the requested folder. Check the local connection.")
+	testing.expect(t, !app.opening_folder && app.conn == nil)
+}
+
+@(test)
+instance_folder_rpc_refusal_reports_the_rex_message :: proc(t: ^testing.T) {
+	s, app := start_ui(t)
+	folder :: "/"
+	reason :: "Test server denied shell creation"
+	if !testing.expect(t, local_folder(app, folder, activate = true)) do return
+	testing.expect_value(t, app.local_folders.data[0].dir, folder)
+	// Force the reserved reply to spill instead of waiting for a frame.
+	ring_capacity :: 2
+	ui.post_configure(&app.main.state, capacity = ring_capacity, overflow = .Block)
+
+	for _ in 0..<ring_capacity {
+		if !testing.expect(t, ui.post(&app.main.state, proc(_: rawptr, _: u64) {})) do return
+	}
+
+	reply := memory.new(Shell_Reply, os.heap_allocator()) or { testing.expect(t, false); return }
+	reply^ = {.app, folder = true, delivery = ui.task_reply_reserve(app.reply_link)}
+	if !testing.expect(t, reply.delivery != nil) { memory.free(reply, os.heap_allocator()); return }
+	app.opening_folder = true
+	shell_created(reply, "", "forbidden", reason)
+	testing.expect_value(t, ui.post_stats(&app.main.state).spilled, 1)
+	session.wait_until_with(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.status != "" && app.local_folders.count == 0
+		}, "the Rex refusal resolves the forwarded request")
+	testing.expect_value(t, app.status, "The server refused: " + reason)
+	testing.expect(t, !app.opening_folder && app.focus == 0)
+}
+
+@(test)
+instance_folder_without_reply_link_resolves_before_sending :: proc(t: ^testing.T) {
+	_, app := start_ui(t)
+	link   := app.reply_link
+	app.reply_link = nil
+	defer { app.reply_link = link }
+	if !testing.expect(t, local_folder(app, "/", activate = true)) do return
+	folder_request(app, "/")
+	testing.expect_value(t, app.local_folders.count, 0)
+	testing.expect(t, !app.opening_folder && app.activation.ready)
+	testing.expect_value(t, app.status, "Ardoise could not queue the requested folder.")
+}
+
+@(test)
+instance_shutdown_discards_accepted_replies_on_worker :: proc(t: ^testing.T) {
+	app := app_open({headless = true})
+	if !testing.expect(t, app != nil) do return
+	server: ^instance.Server
+	options: instance.Instance_Options
+	// The profile name must survive the second acquire after shutdown.
+	defer {
+		if options.name != "" { memory.free(options.name, os.heap_allocator()) }
+	}
+	#if target.OS == .Linux || target.OS == .Darwin {
+		options.name  = fmt.to_string("ardoise.shutdown.{}", os.pid(), allocator = os.heap_allocator())
+		first, owner := instance.acquire(options, nil)
+		if !testing.expect_value(t, first, instance.Outcome.First) {
+			testing.expect(t, app_close(app))
+			return
+		}
+		server = app_instance_start(app, owner)
+		if !testing.expect(t, server != nil) {
+			testing.expect(t, app_close(app))
+			return
+		}
+	}
+	if desktop.supported() {
+		// A cold explicit launch still reads the installation facts without making an automatic offer.
+		prefs_page.install_offer(&app.install, &app.main.state, offer = false)
+		setup_request(app)
+		testing.expect(t, app.setup_requested && !prefs_page.install_open_now(&app.install))
+		host.host_frame(&app.main)
+		testing.expect(t, prefs_page.install_open_now(&app.install))
+		testing.expect(t, !app.setup_requested && ui.view_is_open(&app.views, setup.VIEW))
+		testing.expect(t, app.install.state == &app.main.state && app.install.dialog.state.load(.Acquire) == &app.main.state)
+		testing.expect(t, app.install.watch != 0 && app.install.mark_renderer == &app.shared.r)
+		setup_request(app)
+	} else {
+		host.host_frame(&app.main)
+	}
+	Probe :: struct {
+		app:    ^App,
+		lost:   bool,
+		done:   bool,
+		worker: bool,
+		setup_detached: bool,
+		caller:         u64,
+	}
+	probe := Probe {.app, caller = u64(sync.current_thread_id())}
+	// Only the shutdown drain runs this task; its timer cannot expire during the fixture.
+	shutdown_only := int(time.Hour / time.Millisecond)
+	testing.expect(t, tasks.add(&app.pool, proc(data: rawptr) {
+				probe   := (^Probe)(data)
+				install := &probe.app.install
+				probe.setup_detached = !probe.app.setup_requested && install.ending == desktop.supported() &&
+				install.prefs == nil && install.state == nil && install.dialog.state.load(.Acquire) == nil &&
+				install.dialog.views == nil && install.watch == 0 && install.mark_renderer == nil &&
+				!prefs_page.install_open_now(install)
+			}, &probe, {after_ms = shutdown_only}))
+	app_post_owned(app, proc(data: rawptr, _: u64) { (^Probe)(data).done = true }, &probe, proc(data: rawptr) {
+			probe       := (^Probe)(data)
+			probe.lost   = probe.app.main.state.window != nil
+			probe.worker = u64(sync.current_thread_id()) != probe.caller
+		})
+	blocking_before := base.blocking_count_here()
+	if !testing.expect(t, app_close(app, server)) do return
+	testing.expect(t, probe.lost && !probe.done && probe.worker)
+	testing.expect(t, probe.setup_detached, "Setup detached before the worker drained the app pool")
+	testing.expect_value(t, base.blocking_count_here(), blocking_before)
+	#if target.OS == .Linux || target.OS == .Darwin {
+		again, next_owner := instance.acquire(options, nil)
+		testing.expect(t, again == .First, "shutdown released the profile")
+		instance.owner_stop(&next_owner)
+	}
+}
+
+@(test)
+instance_window_close_requests_quit :: proc(t: ^testing.T) {
+	s, app := start_ui(t)
+	setup_request(app)
+	testing.expect_value(t, app.setup_requested, desktop.supported())
+	platform.request_close(app.main.win)
+	session.wait_until_with(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.quit
+		}, "the close request reaches the application")
+	testing.expect(t, !prefs_page.install_open_now(&app.install), "closing before the next build does not open Setup")
+}
+
+#if target.OS == .Linux || target.OS == .Darwin {
+	@(test)
+	instance_second_launch_delivers_folder_and_quit :: proc(t: ^testing.T) {
+		s, app := start_ui(t)
+		heap   := os.heap_allocator()
+		name   := fmt.to_string("ardoise.test.{}", os.pid(), allocator = heap)
+		defer memory.free(name, heap)
+		options      := instance.Instance_Options {.name}
+		first, owner := instance.acquire(options, nil)
+		if !testing.expect_value(t, first, instance.Outcome.First) do return
+		server := app_instance_start(app, owner)
+		if !testing.expect(t, server != nil) do return
+		defer {
+			if server != nil {
+				ui.post_close(&app.main.state)
+				instance.serve_stop(server)
+			}
+		}
+
+		plain := instance.launch_encode({})
+
+		for _ in 0..<INSTANCE_POST_LIMIT {
+			testing.expect_value(t, instance.send(options, plain), instance.Outcome.Forwarded)
+		}
+
+		testing.expect(t, instance.running(options), "status still answers while the window has not drained launches")
+		testing.expect_value(t, instance.send(options, plain), instance.Outcome.Unresponsive)
+		host.host_frame(&app.main)
+
+		folder :: "/-Données de test"
+		word := instance.launch_encode({args = []string {folder}})
+		second, contender := instance.acquire(options, word)
+		instance.owner_stop(&contender)
+		testing.expect_value(t, second, instance.Outcome.Forwarded)
+		session.wait_until_with(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return app.status != "" && app.local_folders.count == 0
+			}, "the refused folder reaches the window that owns the instance")
+
+		setup_launch := instance.launch_encode({args = {"--setup"}})
+		expected     := desktop.supported() ?instance.Outcome.Forwarded: .Unresponsive
+		testing.expect_value(t, instance.send(options, setup_launch), expected)
+		testing.expect(t, !prefs_page.install_open_now(&app.install), "admission does not open Setup")
+		session.frame(s)
+		testing.expect_value(t, ui.view_is_open(&app.views, setup.VIEW), desktop.supported())
+		testing.expect(t, !app.setup_requested)
+
+		testing.expect(t, instance.quit(options), "Quit reaches the same instance")
+		session.wait_until_with(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return app.quit
+			}, "the instance receives Quit")
+		ui.post_close(&app.main.state)
+		instance.serve_closing_begin(server)
+		app_instance_wait_closed(server)
+		testing.expect(t, !instance.running(options))
+		closing, blocked := instance.acquire({name = options.name, wait_ms = -1}, nil)
+		testing.expect(t, closing != .First, "the closing owner still holds the profile")
+		instance.owner_stop(&blocked)
+		instance.serve_stop(server)
+		server = nil
+
+		again, new_owner := instance.acquire(options, nil)
+		testing.expect_value(t, again, instance.Outcome.First)
+		instance.owner_stop(&new_owner)
+	}
+}

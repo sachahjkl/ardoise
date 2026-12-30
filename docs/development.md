@@ -22,7 +22,8 @@ export MACOSX_DEPLOYMENT_TARGET=13.0
 mkdir -p build
 nice -n 16 formula --threads 2 build --target darwin --os-minimum "$MACOSX_DEPLOYMENT_TARGET" --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/ardoisetool -o build/ardoisetool.o
 clang -arch arm64 -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET" build/ardoisetool.o \
-  -framework AppKit -framework CoreFoundation -framework CoreGraphics -framework QuartzCore -lobjc -o build/ardoisetool
+  -framework AppKit -framework CoreFoundation -framework CoreGraphics -framework Network \
+  -framework QuartzCore -lobjc -o build/ardoisetool
 ./build/ardoisetool build
 ./build/ardoise --version
 ```
@@ -33,29 +34,46 @@ Trame Darwin source check when run on Linux.
 
 Ardoise uses AppKit and Metal. By default, the traffic lights share a row with the tabs.
 Enable **The system's title bar** in Window settings to use a separate bar.
-Command opens application shortcuts, including Command+, for settings.
+Use Command+, for settings.
 Trame stores preferences in `~/Library/Application Support/FromentSoftware/Ardoise/prefs`.
 With terminal focus, Control sends terminal input. Command+W closes the window and Command+Q quits the client.
-Rex keeps the sessions in both cases. macOS launches do not forward to a running Ardoise process.
+Rex keeps the sessions in both cases. A second ordinary launch forwards to the running Ardoise window for that profile.
+Use `--working-directory <folder>` to request a local shell there. An explicit `-S` opens a separate window.
 
-To view existing sessions, pass an explicit Rex endpoint with `-S`, set `REX_SERVER`, or use **Add a computer**.
-Use an absolute Unix socket path or a plain `ws://` endpoint on a trusted network. Rex must already listen on that
-endpoint. Ardoise does not start Rex or create an initial session on macOS. Direct SSH, secure WebSockets and local
-Rex discovery are outside this build's scope. Use a test fixture when checking session behavior.
+Set the endpoint with `-S` or `REX_SERVER`, in that order. With neither, Ardoise looks for a running personal Rex server.
+If none appears, use **Reconnect** to try discovery again or **Add a computer** to save an endpoint.
+An ordinary Finder launch does not start Rex or create a shell.
+The official Rex bundle requires macOS 15 or later. Explicit connections to running servers work on macOS 13 and 14.
+
+Ardoise accepts an absolute Unix socket path, WebSockets and explicit `ssh://[user@]host[/absolute/socket]` endpoints.
+Use `ws://` only on a trusted network. Secure WebSockets use macOS trust.
+SSH uses system OpenSSH and requires an existing known-hosts entry. It does not read SSH configuration or prompt.
+See [Rex transports](../src/md/features/mac-transports.md) for the address and authentication rules.
 
 ### macOS smoke test
 
-The **Apple Silicon** workflow on GitHub Actions installs the DMG on macOS 26.
-It checks the installed window with Launch Services and saves a screenshot.
-Download the DMG and screenshot from that workflow's artifacts.
+The **Apple Silicon** workflow on GitHub Actions copies Ardoise from its DMG into a private directory on macOS 26.
+It checks the signature and the macOS 13 deployment target. It verifies the pinned official Rex DMG by SHA-256 before mounting.
+The `installed-window` command starts Rex with a private socket, a fresh profile and an empty configuration.
+It checks the official helper's status JSON against the private socket and foreground process ID.
+The status checks use an explicit address with autostart off and no `REX_SERVER`.
+Rex exposes no verified private selector for implicit Darwin discovery, so this test never probes the default server.
+It creates a terminal and checks its text. It opens the copied bundle through Launch Services with DevTools disabled.
+Trame checks the focused terminal frame and a normal quit. Download the DMG and `connected.png` from the workflow artifacts.
+The workflow also runs counted tests for discovery, forwarding, refusal, transport, drag-and-drop and AppKit menus.
 
-Use a disposable Apple Silicon macOS 26 VM or a fresh test account. Use only a disposable Rex fixture.
+For a status-only check, build the tool's tests with `-D ARDOISE_REX_STATUS_TEST=true`.
+Set `ARDOISE_TEST_REX_HELPER` to the absolute path of a verified Rex CLI.
+Run the `installed_fixture_real_rex_reports_its_private_socket_and_pid` filter in a short, private temporary directory.
+Expect one passing test. It starts no shell and opens no window.
 
-1. Open the installed bundle in Finder with no saved hosts and no `REX_SERVER` override.
+For manual checks, use a disposable Apple Silicon macOS 26 VM or a fresh test account. Use a private Rex fixture.
+
+1. Stop the fixture. Open the installed bundle in Finder with no saved hosts, discoverable server or `REX_SERVER` override.
    Check for **No computer connected** and the **Add a computer** button.
 2. Check that the traffic lights appear to the left of the tabs and move with the window.
    Click and drag an empty part of the title row. Check that the in-window menu button is absent.
-3. Use **File > Add a computer**. Check that the dialog opens while no server is connected.
+3. Start the fixture. Use **File > Add a computer**. Check that the dialog opens while no server is connected.
    Enter the fixture's Unix socket or plain loopback WebSocket address.
 4. Create a session and tab from **File**. Split a pane from **Window**. Use **View > Computers and sessions** to toggle the sidebar.
 5. Press Command+, and enable **The system's title bar**. Check that the traffic lights move to a separate title bar.
@@ -78,7 +96,8 @@ formula build --emit obj --collection trame=ext/trame/src --collection vendor=ex
 | Command | What it does |
 |---|---|
 | `build [release]` | the toolkit's native library and libghostty-vt when needed, then `build/ardoise` |
-| `test [names]` | the tests of `src` and of the packages for the toolkit, with no window of the system |
+| `test` | the headless tests of `src` and its packages; also the tool's fixture tests on Linux and macOS |
+| `installed-window <installed .app> <new .png> <absolute Rex helper>` | the installed terminal window and its PNG on the isolated macOS 26 CI runner |
 | `check` | the changelog and roadmap, the binding against the headers, the scopes, platform and tool source checks, the tests, and a release build |
 | `vt [--check]` | `src/vt/vt_gen.fm` from libghostty-vt's headers |
 | `bench start|latency|flood|scroll|resize|all` | the budgets, measured on this machine (an optimised build) |

@@ -1,0 +1,70 @@
+#+build darwin
+#module ardoisetool
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:sys/darwin"
+time :: #import "std:temporal"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+@(private) INSTALLED_WINDOW_USAGE :: "<installed .app> <new .png> <absolute Rex helper>"
+
+@(private)
+run_installed_window :: proc(args: []string) -> cli.Exit {
+	if !installed_window_inputs_valid(args) {
+		fmt.eprintln("installed-window {}", INSTALLED_WINDOW_USAGE)
+		return .Usage
+	}
+	a := context.temp_allocator
+	if os.get_env("GITHUB_ACTIONS", a) != "true" || os.get_env("RUNNER_OS", a) != "macOS" {
+		return installed_window_failure("requires an isolated GitHub macOS runner")
+	}
+	if os.get_env("TRAME_DEVTOOLS", a) != "" do return installed_window_failure("the runner must disable TRAME_DEVTOOLS")
+	bundle := os.canonical_path(args[0], a) or { return installed_window_failure("cannot resolve the installed bundle") }
+	if !os.is_dir(bundle) do return installed_window_failure("the installed bundle is not a directory")
+	capture := os.absolute_path(args[1], a) or { return installed_window_failure("cannot resolve the capture destination") }
+	if _, failure := os.lstat(capture, a); failure != .Not_Found {
+		return installed_window_failure("the capture destination must be a new file")
+	}
+	helper := os.canonical_path(args[2], a) or { return installed_window_failure("cannot resolve the Rex helper") }
+	// Allow time for the runner to run a system identification tool under load.
+	CHECK_LIMIT :: 5 * time.Second
+	if !toolbox.run({ "/usr/bin/lipo", "-verify_arch", "arm64", helper }, { limit = CHECK_LIMIT }) {
+		return installed_window_failure("the Rex helper must support arm64")
+	}
+	fixture: Installed_Fixture
+	why := installed_window_proof(&fixture, bundle, capture, helper)
+	if !installed_fixture_close(&fixture) {
+		if why != "" { _ = installed_window_failure(why) }
+		return installed_window_failure("cannot clean up the private Rex fixture")
+	}
+	if why != "" do return installed_window_failure(why)
+	return toolbox.ended(true)
+}
+
+@(private = "file")
+installed_window_proof :: proc(fixture: ^Installed_Fixture, bundle, capture, helper: string) -> string {
+	// The standard macOS TMPDIR can leave too few bytes in sockaddr_un for a private socket.
+	if why := installed_fixture_create(fixture, "/private/tmp", helper); why != "" do return why
+	if why := installed_fixture_start(fixture); why != "" do return why
+	if why := installed_fixture_terminal(fixture); why != "" do return why
+
+	// If argument handling ever loses -S, the replacement endpoint is also private and cannot pass readiness.
+	environment := installed_fixture_arguments(fixture.environment, {fmt.temp("REX_SERVER=unix://{}/missing", fixture.root)})
+	if environment == nil do return "cannot allocate the application profile environment"
+	return toolbox.window_test(bundle, capture, {"-S", fixture.endpoint, "--pref", "update.auto=false"},
+		require_ready = true, environment = environment)
+}
+
+@(private)
+installed_fixture_terminate :: proc(identifier: i32) -> bool {
+	SIGTERM :: i32(15) // Darwin signal.h: let Rex close its PTY before group termination.
+	return darwin.kill(identifier, SIGTERM) == 0
+}
+
+@(private = "file")
+installed_window_failure :: proc(why: string) -> cli.Exit {
+	fmt.eprintln("installed-window: {}", why)
+	return toolbox.ended(false)
+}

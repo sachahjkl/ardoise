@@ -31,6 +31,15 @@ code has its shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's 
 - **Interface**: takes each host's newer model, reads the changed rows of the visible panes and draws. It never waits:
   every call is queued.
 
+The startup worker must obtain Trame's chores pool before preparing DevTools, starting a writer, or opening a window.
+If the pool is unavailable, the startup worker releases the launch connection and the app opens no window.
+This keeps lazy pool creation off the interface thread. Headless startup does not prepare DevTools.
+DevTools is optional. A nil server or a refused asynchronous submission does not prevent the window from opening.
+The interface submits that server once with the window. Until Trame reports Ready, the server cannot serve a frame.
+After the last build, the interface detaches it with the live main state. The shutdown worker owns the server from
+then on and finishes it before stopping chores. A failed window open detaches the unsubmitted server without a state.
+The shutdown worker stops the connection producers and finishes DevTools before stopping chores in this case too.
+
 ## State machines
 
 - A host's connection: connecting (each endpoint in turn) → ready → lost (tries again, backing off) → ready; refused
@@ -51,10 +60,14 @@ code has its shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's 
 
 On a tag push, publication requires the master CI run for the same commit.
 Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
+The macOS workflow tests a signed copy from the disk image against a private Rex session before keeping the artifacts.
 
 ## File Index
 
 - [features/macos.md](features/macos.md): AppKit window, input routing and supported Rex endpoints
+- [features/mac-discovery.md](features/mac-discovery.md): how the connection worker finds a running personal Rex server
+- [features/mac-transports.md](features/mac-transports.md): WebSocket, Unix socket and SSH connections
+- [features/installed-window.md](features/installed-window.md): the packaged Apple Silicon client and its isolated Rex fixture
 - [features/sidebar.md](features/sidebar.md): local ordering, pins, filters and Rex session order
 - [features/review.md](features/review.md): task states, clocks, notification destinations and tab previews
 - [features/global-search.md](features/global-search.md): search cursors and shell command history

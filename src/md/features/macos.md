@@ -3,8 +3,26 @@
 Trame owns the AppKit window, native menus and Metal presentation. The default title row is unified with the window.
 Trame places the traffic lights and reserves their space. The sidebar search stays below the unified row so the
 traffic lights do not reduce its width. The System title bar preference keeps the native title bar separate.
-Close Window and Quit disconnect the client. Rex keeps its sessions. Each launch opens its own window until Trame
-can forward a launch to a running instance on macOS.
+Close Window and Quit disconnect the client. Rex keeps its sessions. An ordinary launch uses Trame's per-profile
+instance service. The second process exits after forwarding its request. If the owner does not respond, the second
+process reports the failure and exits. Explicit `-S` launches keep separate windows. Acknowledge a request only after
+the window's post queue admits it. Reserve Rex replies before sending the request so a full ring cannot lose the
+result. On close, the interface closes post admission before any worker is joined.
+The shutdown worker stops the direct producers and discards queued replies while it owns the closed UI state.
+AppKit still handles native completions. Each shutdown worker has 30 seconds from admission. This gives
+an in-flight Rex connection or handshake time to unwind and leaves time for profile writes. If the bound
+expires, the process exits with status 124 without freeing data that the worker can still use.
+If the worker cannot start, report the failure and exit with the remaining state intact.
+Close detached windows before the main window so the renderer lives through their teardown.
+Keep the profile lock until the windows and their profile writers close.
+
+Ardoise uses the disk image on macOS and refuses Setup there. On Linux and Windows, a first launch or a
+forwarded request marks Setup pending and wakes the main window. The owner takes the request inside its next
+build, before updating the dialog. Trame needs that build's state and view scope. The startup offer still reads
+installation facts on a worker; an explicit request does not wait for those facts or retry if the owner refuses it.
+If the window closes first, discard the request. Close post admission and detach the installer on the interface
+thread. Release its logos before the renderer. The worker finishes the same installer object.
+Start an installed copy only after releasing the profile lock.
 
 The native menu and the fallback button use Ardoise's action registry for labels, state and dispatch.
 Hide the fallback button only after Trame accepts the model. Publish outside the frame build and dispatch on
@@ -21,19 +39,29 @@ Trame sets Ctrl for both Command and Control and marks Command with `Event.super
 belongs to the application or its native menus. Physical Control belongs to the terminal. The native Edit menu
 uses the same Command path as keyboard events. Text fields retain Trame's normal editing behavior.
 
-Ardoise uses the same Rex control and data protocols as on Linux and Windows. An explicit Unix socket path or
-plain TCP endpoint identifies a running Rex server. The client never starts Rex or creates a shell at startup on
-macOS. Rex still decides which requests the connected user can perform.
+Ardoise uses the same Rex control and data protocols as on Linux and Windows. The client does not start Rex or
+create a shell on a plain Finder launch. Rex still decides which requests the connected user can perform.
 
 Trame removes the LaunchServices process serial number before setup and option handling.
-The server override and early commands then use the same path as terminal launches.
+Ardoise separates option values before Trame scans for setup commands. A folder named `--setup` stays a folder.
+The server override and early commands then use the same path as terminal launches. The root working directory from
+LaunchServices carries no folder intent. An explicit `--working-directory /` still requests a shell in the root.
+A launch without a folder raises the current window. A folder belongs to the local Rex connection, even if the window
+shows a remote computer. Preserve the path as one argument and raise the window after the requested pane takes focus.
+If the connection or request fails, raise the window with the error. A minimized window waits without taking focus
+while the folder request connects. Instance delivery wakes the owner again because post delivery follows the model
+update in a frame. Trame acknowledges delivery to the instance;
+the Rex result appears in that instance's window.
+A folder request that loses its connection reports the failure. It does not create a shell on a later connection.
 
-A Finder launch without a server override opens the saved server list. If no server is connected, the window
-offers Add a computer and explains that it needs a running Rex server. A new address belongs to this Mac's
-saved list. A worker validates and saves it, then starts the same connection and retry cycle as for saved hosts.
-The dialog offers an absolute Unix socket path, `unix://`, `ws://`, or a host and port that resolve to plain WebSocket.
-Reject endpoints that require secure WebSocket or direct SSH before saving them. A Unix socket path must fit
-the system socket address. The dialog keeps the existing space-separated endpoint list for ordered fallback.
+The first profile owner can [discover a running Rex server](mac-discovery.md) on its connection worker.
+An explicit server argument takes priority over the environment. Both take priority over discovery.
+If no endpoint is found, the connection stays offline until the user chooses Reconnect.
+The window shows saved servers and offers Add a computer while the local connection is offline.
+A worker validates and saves new addresses, then connects. See [Rex transports](mac-transports.md) for supported
+addresses and authentication. Ordered fallbacks belong to one saved host. Pane streams use the active control
+connection's dial endpoint and do not try other endpoints with its tickets.
+After a disconnect, the next control gets a fresh pane state and a fresh server identity.
 
 The first-window test submits through the visible field and button. An edit clears the previous validation
 message and moves the button. Wait for the new layout before resolving the click position. A visible button
@@ -47,10 +75,5 @@ Use the system resolver and socket ABI on the connection workers. Bound the sock
 System name resolution has its own timeout. Idle sessions stay attached until the peer closes the stream or the
 client disconnects.
 
-Trame's Darwin HTTP backend does not expose a WebSocket client. Secure WebSocket support needs a cancellable client
-with platform trust, Rex subprotocol negotiation, text and binary messages, and concurrent send and receive.
-Direct SSH needs supported Darwin authentication and stream-local channel transport. Local discovery and startup
-need a Rex-defined endpoint and lifecycle on macOS. Ardoise does not guess any of these contracts.
-
-The pinned standard library exposes Darwin socket calls. A reusable transport would also need a deadline for
-outbound TCP and Unix socket connections, OS hostname resolution, and a shutdown that wakes a blocked reader.
+An installed-window test marks the window ready before presenting a frame with keyboard focus and a loaded pane.
+This keeps early chooser frames from replacing the connected frame expected by the fixture.

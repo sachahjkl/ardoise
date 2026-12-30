@@ -3,16 +3,14 @@
 #import "base:target"
 time :: #import "std:temporal"
 
-#if target.OS != .Linux && target.OS != .Windows {
+#if target.OS != .Linux && target.OS != .Windows && target.OS != .Darwin {
 	Ssh_Tunnel :: struct {
 		local_endpoint: string,
 	}
 
-	#if target.OS != .Darwin {
-		@(private)
-		ssh_tunnel_open :: proc(_: string, _: string, _: time.Duration = 8 * time.Second) -> (^Ssh_Tunnel, string) {
-			return nil, "ssh:// endpoints are not supported on this platform"
-		}
+	@(private)
+	ssh_tunnel_open :: proc(_: string, _: string, _: time.Duration = 8 * time.Second) -> (^Ssh_Tunnel, string) {
+		return nil, "ssh:// endpoints are not supported on this platform"
 	}
 
 	@(private)

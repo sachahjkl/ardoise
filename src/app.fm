@@ -2,10 +2,11 @@
 
 // The window's state. Everything here belongs to the interface's thread; the connection's threads hand over what they
 // receive under its lock, and a post wakes the window. Reading the preferences, the themes file and
-// the last crash establishes the window's size and appearance before it opens. The Darwin startup worker reads
-// the saved state before AppKit creates the window.
+// the last crash establishes the window's size and appearance before it opens. The startup worker reads
+// the saved state before the window opens.
 
 #import "base:target"
+#import "trame:cli"
 #import "std:collections"
 json :: #import "std:encoding/json"
 fmt :: #import "std:format"
@@ -13,12 +14,15 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
+thread :: #import "std:threads"
 config :: #import "trame:config"
 crash_bar :: #import "trame:crash_bar"
+desktop :: #import "trame:desktop"
 #import "trame:devtools"
 #import "trame:font"
 host :: #import "trame:host"
 i18n :: #import "trame:i18n"
+instance :: #import "trame:instance"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 process :: #import "trame:process"
@@ -41,11 +45,14 @@ App :: struct {
 	headless:     bool,
 	frame:        u64,
 	quit:         bool,
-	launch_after: string,
+	reply_link:   ^ui.Task_Box,
+	instance_launches: [INSTANCE_POST_LIMIT]Instance_Launch,
+	launch_after:      string,
 	exe:     string,
 	pool:    tasks.Pool,
 	install: prefs_page.Install,
-	opened:  collections.Array(string), // headless: what a launch would have started (owned)
+	setup_requested: bool,
+	opened: collections.Array(string), // headless: what a launch would have started (owned)
 
 	prefs:         config.Prefs,
 	prefs_writer:  config.User_Writer,
@@ -146,7 +153,8 @@ App :: struct {
 	restore_pending:    bool,
 	local_folders:      collections.Array(Folder_Launch),
 	opening_folder:     bool,
-	activation:         Folder_Activation,
+	reveal_launch:      bool,
+	activation:         Launch_Activation,
 	last_saved_host:    string, // owned
 	last_saved_session: string, // owned
 }
@@ -164,44 +172,48 @@ App_Options :: struct {
 }
 
 Host_Save_Request :: struct {
-	app: ^App,
+	app:   ^App,
+	reply: ^ui.Task_Reply,
 	address, name, previous_label, error: string,
 	write_failed: bool,
 }
 
+// Takes ownership of o.conn even if startup or the first window fails.
 app_open :: proc(o: App_Options) -> ^App {
 	heap := os.heap_allocator()
 	ctx  := context
 	ctx.allocator = heap
 	context       = ctx
-	app, _       := memory.new(App, heap)
-	app.headless  = o.headless
-	app.opened    = collections.array_make(string, 0, heap)
-	Startup :: struct { app: ^App, options: App_Options }
-	startup := Startup {app, o}
+	Startup :: struct { options: App_Options, app: ^App }
+	startup := Startup {options = o}
 	prepare := proc(data: rawptr) {
-		startup := (^Startup)(data)
-		app_startup(startup.app, startup.options)
+		startup    := (^Startup)(data)
+		startup.app = app_startup(startup.options)
 	}
-	#if target.OS == .Darwin {
-		if o.headless {
-			// A headless fixture can open again on a test thread that has drawn a frame.
-			prepare(&startup)
-		} else if !tasks.run_startup(prepare, &startup) {
-			memory.free(app, heap)
-			return nil
-		}
-	} else {
+	if o.headless {
+		// A headless fixture can open again on a test thread that has drawn a frame.
 		prepare(&startup)
+	} else if !tasks.run_startup(prepare, &startup) {
+		fmt.eprintln("ardoise: cannot start the startup worker")
+		cli.exit(.Failed)
 	}
+	app := startup.app
+	if app == nil do return nil
 	crash_bar.init(&app.crash_bar, o.last_crash)
-	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
 	if !o.headless { platform.set_app_id(APP_NAME) }
 	size := o.size != {}?o.size: app.settings.size
 	if !host.host_open(&app.main, &app.shared, { title = APP_TITLE, .size, integrated_title = !o.headless && !app.settings.system_title, headless = o.headless, headless_gpu = o.headless_gpu }, view_build, app) {
-		app.hosts.local.conn = nil // (the caller stops it)
-		ui.views_destroy(&app.views)
-		app_free(app)
+		devtools.stop_begin(app.devtools)
+		crash_bar.destroy(&app.crash_bar)
+		shutdown := App_Shutdown {.app}
+		ui.views_destroy_begin(&app.views, &shutdown.storage)
+		if !app_shutdown_run(o.headless, proc(data: rawptr) {
+				app_stop_producers(data)
+				app_finish_shutdown(data)
+			}, &shutdown) {
+			fmt.eprintln("ardoise: cannot start the shutdown worker")
+			cli.exit(.Failed)
+		}
 		return nil
 	}
 	ui.set_app_look(&app.shared.theme, ui.App_Look {
@@ -217,14 +229,19 @@ app_open :: proc(o: App_Options) -> ^App {
 		})
 	if o.headless && o.headless_gpu { render.set_depth_pass(&app.shared.r, true) }
 	h := &app.main
+	app.reply_link = ui.task_link(&h.state)
+	ui.set_post_wake(&h.state, proc(window: rawptr) { platform.wake((^platform.Window)(window)) }, h.win)
 	if o.headless { platform.set_integrated_title(h.win, !app.settings.system_title) }
 	if r := config.ref_of(&app.prefs, prefs_page.SYSTEM_TITLE_PREF); r != config.NO_REF {
 		config.entry(&app.prefs, r).def.hidden = !platform.system_title_available(h.win)
 	}
-	if logo, ok := setup.logo_make(&app.shared.r, ICON_PNGS[4].png); ok {
-		app.install.logo = logo
+	if desktop.supported() {
+		prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
+		if logo, ok := setup.logo_make(&app.shared.r, ICON_PNGS[4].png); ok {
+			app.install.logo = logo
+		}
+		prefs_page.install_vendor_mark(&app.install, &app.shared.r, VENDOR_MARK_PNG)
 	}
-	prefs_page.install_vendor_mark(&app.install, &app.shared.r, VENDOR_MARK_PNG)
 	tasks.start(&app.pool, {threads = 1, grow = 2, submission_capacity = ui.POST_CAPACITY_DEFAULT})
 	app.zoom_path, _ = strings.clone(o.zoom_path, heap)
 	app.zooms_ready  = o.headless && o.zoom_path == ""
@@ -244,10 +261,13 @@ app_open :: proc(o: App_Options) -> ^App {
 	ui.set_logo(&h.state, [][]u8 {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png})
 	h.params      = app_params
 	h.input       = app_input
-	h.after_frame = folder_activate_after_frame
+	h.after_frame = launch_after_frame
 	#if target.OS == .Darwin {
+		h.after_build = proc(h: ^host.Host) {
+			platform.window_test_ready(h.win, connected_frame_ready((^App)(h.user)))
+		}
 		h.after_frame = proc(h: ^host.Host) {
-			folder_activate_after_frame(h)
+			launch_after_frame(h)
 			darwin_menu_publish((^App)(h.user), h.win)
 		}
 	}
@@ -258,10 +278,10 @@ app_open :: proc(o: App_Options) -> ^App {
 		last_session_note(app)
 		if !app.headless { devtools.service(app.devtools, &h.state, &app.shared.r) }
 	}
-	h.close_asked = proc(h: ^host.Host) { (^App)(h.user).quit = true }
+	h.close_asked = app_instance_quit
 	licence_init(app)
 	if !o.headless {
-		app.devtools = devtools.start_from_env(h.win, APP_NAME)
+		_ = devtools.start_from_env_async(app.devtools, h.win)
 		prefs_page.placement_restore(&app.placement, &app.prefs, h.win)
 		updates_init(app)
 		app.changelog.english = CHANGELOG
@@ -277,25 +297,30 @@ app_open :: proc(o: App_Options) -> ^App {
 	app.ratios = collections.map_make(u32, f32, 8, heap)
 	hosts_set_wake(app.hosts, proc(user: rawptr) {
 			app := (^App)(user)
-			// (every host's connection wakes the window this way; model_take answers each)
-			ui.post(&app.main.state, proc(data: rawptr, _: u64) {
-					app := (^App)(data)
-					host.host_settle(&app.main)
-				}, app)
+			platform.wake(app.main.win)
 		}, app)
+	if o.conn != nil && o.conn.start_deferred { conn_begin(o.conn) }
 	#if target.OS == .Darwin { darwin_menu_publish(app, h.win) }
 	return app
 }
 
 @(private = "file")
-app_startup :: proc(app: ^App, o: App_Options) {
+app_startup :: proc(o: App_Options) -> ^App {
 	heap := os.heap_allocator()
 	ctx  := context
 	ctx.allocator = heap
 	context       = ctx
-	hpath        := o.hosts_path != "" ?o.hosts_path: (!o.headless ?hosts_file(context.temp_allocator): "")
-	app.hosts     = hosts_make(o.conn, hpath)
-	lpath        := o.last_session_path != "" ?o.last_session_path: (!o.headless ?last_session_path(context.temp_allocator): "")
+	if !o.headless && ui.chores() == nil {
+		fmt.eprintln("ardoise: cannot start the chores pool")
+		conn_stop(o.conn)
+		return nil
+	}
+	app, _      := memory.new(App, heap)
+	app.headless = o.headless
+	app.opened   = collections.array_make(string, 0, heap)
+	hpath       := o.hosts_path != "" ?o.hosts_path: (!o.headless ?hosts_file(context.temp_allocator): "")
+	app.hosts    = hosts_make(o.conn, hpath)
+	lpath       := o.last_session_path != "" ?o.last_session_path: (!o.headless ?last_session_path(context.temp_allocator): "")
 	if lpath != "" {
 		app.last_session_path, _ = strings.clone(lpath, heap)
 		last_session_load(app)
@@ -315,6 +340,7 @@ app_startup :: proc(app: ^App, o: App_Options) {
 	collections.destroy(&problems)
 	app.settings = prefs_read(&app.prefs)
 	if !o.headless {
+		app.devtools, _ = devtools.start_prepare(APP_NAME)
 		prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
 		app.prefs_path = prefs_file(heap)
 		config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
@@ -323,6 +349,7 @@ app_startup :: proc(app: ^App, o: App_Options) {
 	if !o.headless { ui.views_init(&app.views, { path = views_path() }) } else { ui.views_init(&app.views, {}) }
 	hosts_set_ssh_transport(app.hosts, app.settings.ssh_transport)
 	hosts_load_saved(app.hosts)
+	return app
 }
 
 // Publish the saved window state before panes and tab menus accept changes.
@@ -350,58 +377,143 @@ app_step :: proc(app: ^App) {
 		config.user_writer_save(&app.prefs_writer, &app.prefs)
 		if config.user_writer_failed(&app.prefs_writer) { say(app, i18n.tr("The preferences cannot be written")) }
 	}
-	if !app.quit && !platform.is_closed(app.main.win) { terminal_frame(app) }
+	if !app.quit { terminal_frame(app) }
 	trace_report()
 }
 
-app_close :: proc(app: ^App) {
-	heap := os.heap_allocator()
-	ctx  := context
-	ctx.allocator = heap
-	context       = ctx
+connected_frame_ready :: proc(app: ^App) -> bool {
+	if app.conn == nil || app.conn.state.load(.Acquire) != .Ready || app.focus == 0 || app.focus_built != app.focus do return false
+	pane := focused_pane(app)
+	if pane == nil || pane.conn != app.conn || pane.connection_identity == 0 || !pane.loaded.load(.Acquire) || !pane.view.text_drawn do return false
+	state := &app.main.state
+	box   := ui.box_of(state, ui.focus_key_of(state))
+	return box != nil && box.custom_user == &pane.view
+}
+
+app_close :: proc(app: ^App, server: ^instance.Server = nil, program: ^host.Program_Start = nil) -> bool {
+	app.quit = true
+	app.setup_requested = false
+	devtools.stop_begin(app.devtools, &app.main.state)
+	platform.wait_deadline_clear(app)
 	if !app.headless && app.main.win != nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
-	ui.post_close(&app.main.state)
+
+	for window := app.shared.hosts; window != nil; window = window.next { ui.post_close(&window.state) }
+
+	#if target.OS == .Darwin { if !app.headless { platform.hide_window(app.main.win) } }
 	ui.tab_out_destroy(&app.tab_out)
-
-	paste_queue_retire(app, &app.paste_queue)
-
-	for &w in collections.to_slice(&app.tab_windows) { paste_queue_retire(app, &w.paste_queue) }
-
-	collections.destroy(&app.tab_windows)
-	#if target.OS == .Darwin {
-		// A host save can still own the saved list after the post queue closes.
-		tasks.stop(&app.pool)
-		host_dialog_save_free_darwin(app)
+	if app.install.prefs != nil {
+		prefs_page.install_end_begin(&app.install)
+		setup.logo_destroy(&app.shared.r, &app.install.logo)
 	}
-	// (the window closed: its panes are let go; the servers keep them)
-	hosts_free(app.hosts)
-	app.hosts, app.host, app.conn, app.model = nil, nil, nil, nil
-	#if target.OS != .Darwin { tasks.stop(&app.pool) }
-	paste_retired_destroy(app)
-	prefs_page.updates_stop(&app.updates)
-	devtools.stop(app.devtools)
-	ui.chores_stop()
-	prefs_page.install_end(&app.install)
-	setup.logo_destroy(&app.shared.r, &app.install.logo)
+
+	shutdown := App_Shutdown {.app, .server, .program}
+	if !app_shutdown_run(app.headless, app_stop_producers, &shutdown) do return false
+
 	prefs_page.changelog_destroy(&app.changelog)
 	crash_bar.destroy(&app.crash_bar)
-	ui.views_destroy(&app.views)
-	host.host_close(&app.main)
-	prefs_page.install_launch(&app.install)
-	launch := app.launch_after
-	app.launch_after = ""
-	app_free(app)
-	if launch != "" {
-		if !setup.launch(launch, nil) {
-			log.errorf("ardoise: {} does not start", launch)
-		}
-		memory.free(launch, heap)
+	prefs_page.standard_unwatch(&app.standard)
+	ui.palette_destroy_begin(&app.palette, &shutdown.storage)
+
+	for window := app.shared.hosts; window != nil; window = window.next {
+		ui.file_pickers_destroy_begin(&window.state, &shutdown.storage)
 	}
+
+	ui.views_destroy_begin(&app.views, &shutdown.storage)
+	collections.destroy(&app.tab_windows)
+	host.host_close(&app.main)
+
+	// AppKit can run a completion while the final worker closes the program logger.
+	ctx       := context
+	ctx.logger = {}
+	context    = ctx
+	return app_shutdown_run(app.headless, app_finish_shutdown, &shutdown)
 }
 
 @(private = "file")
-app_free :: proc(app: ^App) {
+App_Shutdown :: struct {
+	app:     ^App,
+	server:  ^instance.Server,
+	program: ^host.Program_Start,
+	storage: ui.Storage_Close,
+}
+
+@(private = "file")
+app_shutdown_run :: proc(headless: bool, work: proc(rawptr), data: rawptr) -> bool {
+	#if target.OS == .Darwin {
+		if !headless do return app_shutdown_run_darwin(work, data)
+	} else { _ = headless }
+	worker_context := context
+	worker_context.allocator = os.heap_allocator()
+	worker := thread.create_and_start_with_data(data, work, worker_context)
+	if worker == nil do return false
+	thread.join(worker)
+	thread.destroy(worker)
+	return true
+}
+
+@(private = "file")
+app_stop_producers :: proc(data: rawptr) {
+	shutdown := (^App_Shutdown)(data)
+	app      := shutdown.app
+	instance.serve_closing_begin(shutdown.server)
+	app_instance_wait_closed(shutdown.server)
+	tasks.stop(&app.pool)
+	hosts_free(app.hosts)
+	app.hosts, app.host, app.conn, app.model = nil, nil, nil, nil
+	paste_queue_retire(app, &app.paste_queue)
+
+	for &window in collections.to_slice(&app.tab_windows) { paste_queue_retire(app, &window.paste_queue) }
+
+	paste_retired_destroy(app)
+	prefs_page.updates_stop(&app.updates)
+	app_stop_devtools_and_chores(app)
+
+	for window := app.shared.hosts; window != nil; window = window.next {
+		discarded := ui.post_discard_closed(&window.state)
+		assert(discarded, "Close post admission before stopping its producers")
+	}
+
+	#if target.OS == .Darwin { host_dialog_save_free_darwin(app) }
+	ui.task_link_release(app.reply_link)
+	app.reply_link = nil
+}
+
+@(private = "file")
+app_stop_devtools_and_chores :: proc(app: ^App) {
+	devtools.stop_finish(app.devtools)
+	app.devtools = nil
+	ui.chores_stop(bound = 0)
+}
+
+// Nonessential replies can be dropped if their reservation cannot be allocated.
+app_post_owned :: proc(app: ^App, done: ui.Post_Proc, data: rawptr, lost: tasks.Work) {
+	reply := ui.task_reply_reserve(app.reply_link)
+	if reply == nil { lost(data); return }
+	_ = ui.task_reply_post(reply, done, data, lost)
+}
+
+@(private = "file")
+app_finish_shutdown :: proc(data: rawptr) {
+	shutdown := (^App_Shutdown)(data)
+	app      := shutdown.app
+	ui.storage_close_finish(&shutdown.storage)
+	if app.install.ending { prefs_page.install_end_finish(&app.install) }
+	app_free_state(app)
+	instance.serve_stop(shutdown.server)
+	if app.install.launch != "" { prefs_page.install_launch(&app.install) }
+	launch := app.launch_after
+	if launch != "" {
+		if !setup.launch(launch, nil) { fmt.eprintln("ardoise: {} does not start", launch) }
+		memory.free(launch, os.heap_allocator())
+	}
+	memory.free(app, os.heap_allocator())
+	if shutdown.program != nil { host.program_end(shutdown.program) }
+}
+
+@(private = "file")
+app_free_state :: proc(app: ^App) {
 	heap := os.heap_allocator()
+
 	memory.free(app.status, heap)
 	memory.free(app.exe, heap)
 	memory.free(app.link_asked, heap)
@@ -435,20 +547,16 @@ app_free :: proc(app: ^App) {
 	store.kept_destroy(&app.tab_edges)
 	store.close(&app.tab_edge_store)
 	memory.free(app.zoom_path, heap)
-	if app.hosts != nil { hosts_free(app.hosts) }
-	ui.palette_destroy(&app.palette)
 	ui.shortcuts_sheet_destroy(&app.sheet)
 	prefs_page.destroy(&app.settings_page)
 	prefs_page.themes_file_destroy(&app.themes_file)
 	licence_destroy(app)
 	settings_free(&app.settings)
-	prefs_page.standard_unwatch(&app.standard)
 	ui.keymap_destroy(&app.keymap)
 	if !app.headless { config.user_writer_stop(&app.prefs_writer, &app.prefs) }
 	prefs_page.placement_keeper_destroy(&app.placement)
 	config.prefs_destroy(&app.prefs)
 	memory.free(app.prefs_path, heap)
-	memory.free(app, heap)
 }
 
 @(private = "file")

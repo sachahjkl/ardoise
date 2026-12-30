@@ -1,0 +1,68 @@
+#module rex
+
+fmt :: #import "std:format"
+#import "std:testing"
+rex_status :: #import "status"
+
+@(test)
+rex_status_decodes_local_urls_once :: proc(t: ^testing.T) {
+	// Any positive PID identifies the synthetic server in this report.
+	fixture_pid :: 42
+	cases := []struct { endpoint, path: string } {
+		{"unix:///tmp/s%20%C3%A9", "/tmp/s é"},
+		{"unix:///tmp/s%2520%20%C3%A9+", "/tmp/s%20 é+"},
+		{"unix:///tmp/s%3F%23%20", "/tmp/s?# "},
+		{"unix:///tmp/s%252F", "/tmp/s%2F"},
+		{"/tmp/s%20 é?# ", "/tmp/s%20 é?# "},
+	}
+
+	for example in cases {
+		report := fmt.temp(`{{"endpoint":{},"pid":{}}}`, json_quote(example.endpoint), fixture_pid)
+		path, identifier := rex_status.parse(report)
+		testing.expect_value(t, path, example.path)
+		testing.expect_value(t, identifier, i64(fixture_pid))
+	}
+}
+
+@(test)
+rex_status_refuses_ambiguous_or_malformed_paths :: proc(t: ^testing.T) {
+	// The endpoint, not the PID, must cause each refusal.
+	fixture_pid :: 42
+
+	for endpoint in ([]string {
+			"unix://relative.sock",
+			"unix://localhost/tmp/s",
+			"unix://user@localhost/tmp/s",
+			"unix:////tmp/s",
+			"unix://%2Ftmp/s",
+			"unix:///tmp/s%2fname",
+			"unix:///tmp/%2e%2e/s",
+			"unix:///tmp/./s",
+			"unix:///tmp/",
+			"unix:///tmp/s?query",
+			"unix:///tmp/s#fragment",
+			"unix:///tmp/s é",
+			"unix:///tmp/s\\name",
+			"unix:///tmp/s%",
+			"unix:///tmp/s%2",
+			"unix:///tmp/s%XY",
+			"unix:///tmp/s%00other",
+			"/tmp/s\x00other",
+			"ssh://localhost/tmp/s",
+			"wss://localhost",
+		}) {
+		report  := fmt.temp(`{{"endpoint":{},"pid":{}}}`, json_quote(endpoint), fixture_pid)
+		path, _ := rex_status.parse(report)
+		testing.expectf(t, path == "", "accepted {:q}", endpoint)
+	}
+
+	for report in ([]string {
+			"",
+			`{"endpoint":"unix:///tmp/s","pid":42`,
+			`{"endpoint":"unix:///tmp/s","pid":0}`,
+			`{"endpoint":"unix:///tmp/s"}`,
+		}) {
+		path, _ := rex_status.parse(report)
+		testing.expectf(t, path == "", "accepted {:q}", report)
+	}
+}

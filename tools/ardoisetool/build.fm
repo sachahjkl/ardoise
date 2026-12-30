@@ -4,6 +4,7 @@
 // libghostty-vt is managed by Trame via toolbox.Feature.Vt (reused from TRAME_NATIVE_PREBUILT, fetched from
 // Trame's release archives, or built with pinned Zig by trame build_native).
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
@@ -17,13 +18,21 @@ GHOSTTY_COMMIT :: "58deb5fb92503433c9da25047f9e7932b0ef1a2c"
 TESTS := [4]toolbox.Test_Package {
 	{path = "src", one_thread = true}, {path = "src/vt"}, {path = "src/termview", one_thread = true}, {path = "src/rex"},
 }
-CHECKS := [1]toolbox.Build_Check {check_vt_binding}
+TOOL_TEST := toolbox.Test_Package {path = "tools/ardoisetool"}
+CHECKS    := [1]toolbox.Build_Check {check_vt_binding}
 
 build_options :: proc() -> toolbox.Build_Options {
-	p := project()
+	p     := project()
+	tests := TESTS[:]
+	#if target.OS == .Linux || target.OS == .Darwin {
+		packages := collections.array_make(toolbox.Test_Package, len(TESTS) + 1, context.allocator)
+		_         = collections.append_slice(&packages, tests)
+		_         = collections.append(&packages, TOOL_TEST)
+		tests     = collections.to_slice(&packages)
+	}
 	// (notices: the archive ships THIRD-PARTY-NOTICES, so check keeps it up to date)
 	return {
-		project = p, changelog_command = changelog.command(p), tests = TESTS[:], catalogues = I18N, notices = true,
+		project = p, changelog_command = changelog.command(p), .tests, catalogues = I18N, notices = true,
 		checks = CHECKS[:], iterate = .Dev, fresh = true,
 	}
 }

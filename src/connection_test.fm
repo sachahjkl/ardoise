@@ -1,0 +1,363 @@
+#module ardoise
+
+#import "base:target"
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+address :: #import "std:net/address"
+socket :: #import "std:net/socket"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:testing"
+thread :: #import "std:threads"
+#import "trame:desktop"
+#import "trame:host"
+#import "trame:instance"
+#import "trame:prefs_page"
+#import "trame:setup"
+#import "trame:testkit/session"
+#import "trame:ui"
+rex :: #import "rex"
+
+@(test)
+connection_startup_endpoint_keeps_override_bytes :: proc(t: ^testing.T) {
+	argument :: "unix:///Données de test/rex.sock"
+	environment :: "  ssh://rex.example  "
+	testing.expect_value(t, startup_endpoint(argument, environment), argument)
+	testing.expect_value(t, startup_endpoint("", environment), environment)
+	testing.expect_value(t, startup_endpoint("", ""), "")
+}
+
+@(private = "file") discovery_calls: Atomic(int)
+@(private = "file") discovery_release: sync.Futex
+
+@(test)
+connection_offline_discovery_keeps_the_window_usable :: proc(t: ^testing.T) {
+	discovery_calls.store(0, .Release)
+	discovery_release.store(0, .Release)
+	conn := conn_start(nil, discover = proc(_: ^Atomic(bool), _: Allocator) -> string {
+			_ = discovery_calls.add(1, .Acq_Rel)
+			// Give the fixture time to draw while discovery is still running.
+			_ = sync.futex_wait_with_timeout(&discovery_release, 0, 5 * time.Second)
+			return ""
+		}, defer_start = true)
+	view, app := start_ui(t, conn = conn)
+	defer {
+		discovery_release.store(1, .Release)
+		sync.futex_signal(&discovery_release)
+	}
+	session.wait_until_with(view, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return discovery_calls.load(.Acquire) == 1 && app.conn.state.load(.Acquire) == .Connecting
+		}, "the window draws while the discovery worker waits")
+	testing.expect(t, !connected_frame_ready(app))
+	testing.expect(t, app.model == nil && app.focus == 0)
+	discovery_release.store(1, .Release)
+	sync.futex_signal(&discovery_release)
+
+	session.wait_until_with(view, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.conn.discovery_idle.load(.Acquire) && app.conn.shown_reason != ""
+		}, "a missing endpoint returns to the host chooser")
+	testing.expect_value(t, conn.state.load(.Acquire), Conn_State.Lost)
+	session.wait_box(view, "empty_add_host")
+	testing.expect(t, session.find(view, "empty_new_session") == nil)
+	if !testing.expect(t, local_folder(app, "/-Données de test")) do return
+	open_local_folders(app)
+	testing.expect_value(t, app.local_folders.count, 0)
+	testing.expect(t, strings.contains(app.status, "No running local Rex server was found."))
+
+	session.click(view, "empty_add_host")
+	session.wait_box(view, "host_addr")
+	session.key(view, .Escape)
+	session.wait_gone(view, "host_addr")
+	testing.expect_value(t, discovery_calls.load(.Acquire), 1)
+	testing.expect(t, app.model == nil && app.focus == 0 && conn.panes.count == 0)
+	#if target.OS == .Darwin {
+		session.wait_box(view, "empty_reconnect")
+		session.click(view, "empty_reconnect")
+	} else {
+		conn_reconnect_now(conn)
+	}
+	session.wait_until_with(view, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return discovery_calls.load(.Acquire) == 2 && app.conn.discovery_idle.load(.Acquire)
+		}, "an explicit reconnect runs discovery again")
+	app_launch(&app.main, instance.Launch {args = {"--setup"}})
+	supported := desktop.supported()
+	testing.expect_value(t, app.setup_requested, supported)
+	testing.expect(t, !prefs_page.install_open_now(&app.install))
+	session.frame(view)
+	testing.expect_value(t, prefs_page.install_open_now(&app.install), supported)
+	testing.expect_value(t, ui.view_is_open(&app.views, setup.VIEW), supported)
+	testing.expect(t, !app.setup_requested)
+}
+
+@(test)
+connection_refusal_appears_in_the_folder_status :: proc(t: ^testing.T) {
+	// Port zero asks the kernel for an unused loopback port.
+	listener, err := socket.tcp_listen(address.socket_address(address.IP4_LOOPBACK, 0))
+	if !testing.expect_value(t, err, socket.Socket_Error.None) do return
+	defer socket.listener_close(&listener)
+	endpoint, _ := socket.tcp_local_address(listener)
+	fixture     := Refusing_Rex {.listener}
+	worker      := thread.create_and_start_with_poly_data(&fixture, refuse_rex_upgrade, context)
+	if !testing.expect(t, worker != nil) do return
+	defer {
+		fixture.done.store(true, .Release)
+		thread.join(worker)
+		thread.destroy(worker)
+	}
+	conn      := conn_start({fmt.temp("ws://127.0.0.1:{}", endpoint.port)}, folder_requested = true, defer_start = true)
+	view, app := start_ui(t, conn = conn)
+	if !testing.expect(t, local_folder(app, "/-Données de test", activate = true)) do return
+	session.wait_until_with(view, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.conn.state.load(.Acquire) == .Refused && app.local_folders.count == 0
+		}, "the refused upgrade resolves the folder request")
+	testing.expect(t, strings.contains(app.status, "HTTP/1.1 403 Forbidden"))
+	testing.expect(t, !app.opening_folder && app.model == nil && app.focus == 0)
+	session.wait_box(view, "empty_add_host")
+}
+
+@(private = "file")
+Refusing_Rex :: struct {
+	listener: socket.Tcp_Listener,
+	done:     Atomic(bool),
+}
+
+@(private = "file")
+refuse_rex_upgrade :: proc(fixture: ^Refusing_Rex) {
+	// Keep the listener live through a few attempts, but bound the fixture and each read.
+	fixture_timeout :: 5 * time.Second
+	io\    _timeout :: time.Second
+	poll_slice :: 20 * time.Millisecond
+	deadline := time.monotonic_advance(time.monotonic_now(), fixture_timeout)
+
+	for !fixture.done.load(.Acquire) && time.monotonic_now() < deadline {
+		ready, _ := socket.poll_readable_listener(fixture.listener, poll_slice)
+		if !ready do continue
+		client, _ := socket.tcp_accept(fixture.listener) or_continue
+		defer socket.tcp_close(&client)
+		_ = socket.tcp_set_timeout(client, io_timeout)
+		// A Rex upgrade request from this test fits in one KiB.
+		request: [1024]u8
+
+		for received := 0; received < len(request); {
+			count, read_error := socket.tcp_read(client, request[received:])
+			if count <= 0 || read_error != .None do break
+			received += count
+			if !strings.contains(string(request[:received]), "\r\n\r\n") do continue
+			_ = socket.tcp_write_all(client, transmute([]u8) "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+			break
+		}
+	}
+}
+
+@(test)
+connection_cancelled_control_never_dials :: proc(t: ^testing.T) {
+	// Cancellation wins over endpoint validation and never opens a socket.
+	cancelled: Atomic(bool)
+	cancelled.store(true, .Release)
+	control, why := rex.control_connect("ws://", APP_TITLE, APP_VERSION, {}, autostart = false, cancelled = &cancelled)
+	testing.expect(t, control == nil)
+	testing.expect_value(t, why, "Rex connection cancelled")
+}
+
+@(test)
+connected_frame_requires_current_focused_loaded_glyphs :: proc(t: ^testing.T) {
+	app := memory.new(App, context.allocator) or { testing.expect(t, false); return }
+	defer memory.free(app, context.allocator)
+	conn: Conn
+	conn.panes = collections.map_make(u32, ^Pane_View, 0, context.temp_allocator)
+	defer collections.destroy(&conn.panes)
+	// A replacement control can reuse the former control's pane identifier.
+	pane_id :: u32(1)
+	previous :: u64(1)
+	current :: previous + 1
+	pane := Pane_View {id = pane_id, conn = &conn, connection_identity = previous}
+	_     = collections.set(&conn.panes, pane_id, &pane)
+	app.conn, app.focus, app.focus_built = &conn, pane_id, pane_id
+	// A kept box can outlive the build that drew its terminal.
+	box_key :: ui.Key(1)
+	box := ui.Box {custom_user = &pane.view, last_build = app.main.state.build_index}
+	app.main.state.boxes = collections.map_make(ui.Key, ^ui.Box, 0, context.temp_allocator)
+	defer collections.destroy(&app.main.state.boxes)
+	_ = collections.set(&app.main.state.boxes, box_key, &box)
+	app.main.state.focus_key = box_key
+	conn.state.store(.Ready, .Release)
+	conn.paste_connection.store(current, .Release)
+	pane.loaded.store(true, .Release)
+	pane.view.text_drawn = true
+	testing.expect(t, !connected_frame_ready(app), "a stale pane cannot make the proof ready")
+	pane.connection_identity = current
+	testing.expect(t, connected_frame_ready(app))
+	conn.state.store(.Lost, .Release)
+	testing.expect(t, !connected_frame_ready(app), "a lost connection cannot make the proof ready")
+	conn.state.store(.Ready, .Release)
+	pane.loaded.store(false, .Release)
+	testing.expect(t, !connected_frame_ready(app))
+	pane.loaded.store(true, .Release)
+	app.main.state.focus_key = 0
+	testing.expect(t, !connected_frame_ready(app))
+	app.main.state.focus_key    = box_key
+	app.main.state.build_index += 1
+	testing.expect(t, !connected_frame_ready(app), "a box from an earlier build cannot make the proof ready")
+	box.last_build       = app.main.state.build_index
+	pane.view.text_drawn = false
+	testing.expect(t, !connected_frame_ready(app))
+}
+
+@(private = "file") discovery_shutdown_phase: sync.Futex
+
+@(test)
+connection_shutdown_cancels_active_discovery :: proc(t: ^testing.T) {
+	discovery_shutdown_phase.store(0, .Release)
+	entered :: u32(1)
+	stopped :: entered + 1
+	// Bound a broken test without imposing a fixed delay on the successful path.
+	fixture_limit :: 5 * time.Second
+	cancel_poll :: 5 * time.Millisecond
+	conn := conn_start(nil, discover = proc(cancelled: ^Atomic(bool), _: Allocator) -> string {
+			discovery_shutdown_phase.store(entered, .Release)
+			sync.futex_signal(&discovery_shutdown_phase)
+			deadline := time.monotonic_advance(time.monotonic_now(), fixture_limit)
+
+			for !cancelled.load(.Acquire) && time.monotonic_now() < deadline {
+				_ = sync.futex_wait_with_timeout(&discovery_shutdown_phase, entered, cancel_poll)
+			}
+
+			if cancelled.load(.Acquire) { discovery_shutdown_phase.store(stopped, .Release) }
+			return ""
+		}, defer_start = true)
+	app := app_open({.conn, headless = true})
+	if !testing.expect(t, app != nil) do return
+	deadline := time.monotonic_advance(time.monotonic_now(), fixture_limit)
+
+	for discovery_shutdown_phase.load(.Acquire) == 0 {
+		left := time.monotonic_diff(time.monotonic_now(), deadline)
+		if left <= 0 do break
+		_ = sync.futex_wait_with_timeout(&discovery_shutdown_phase, 0, left)
+	}
+
+	testing.expect_value(t, discovery_shutdown_phase.load(.Acquire), entered)
+	host.host_frame(&app.main)
+	testing.expect(t, app_close(app))
+	testing.expect_value(t, discovery_shutdown_phase.load(.Acquire), stopped)
+}
+
+@(test)
+connection_stale_pane_cannot_target_a_new_control :: proc(t: ^testing.T) {
+	// Consecutive identities distinguish a pane's connection from the next connection to the same host.
+	previous :: u64(1)
+	current :: previous + 1
+	heap     := os.heap_allocator()
+	conn     := conn_start({"ssh://fixture.invalid"}, defer_start = true)
+	pane     := memory.new(Pane_View, heap) or { conn_stop(conn); testing.expect(t, false); return }
+	_         = conn.references.add(1, .Relaxed)
+	pane.conn = conn
+	pane.connection_identity = previous
+	pane.holds.store(1, .Release)
+	_ = collections.set(&conn.panes, pane.id, pane)
+	// The requested SSH address and the established forward are different endpoints.
+	dial_endpoint :: "unix:///private/test-forward.sock"
+	control: rex.Control
+	conn.ctrl    = &control
+	conn.dial_ep = dial_endpoint
+	conn.state.store(.Ready, .Release)
+	conn.paste_connection.store(previous, .Release)
+	testing.expect(t, pane_connection_current(pane))
+	resolved, _, connected := conn_stream_target(conn, previous)
+	testing.expect(t, connected)
+	testing.expect_value(t, resolved, dial_endpoint)
+	conn.paste_connection.store(current, .Release)
+	testing.expect(t, !pane_connection_current(pane))
+	_, _, ready := conn_stream_target(conn, previous)
+	testing.expect(t, !ready)
+	conn.ctrl, conn.dial_ep = nil, ""
+	conn_stop(conn)
+	testing.expect(t, pane.gone.load(.Acquire), "the outstanding reader still owns the pane and its connection")
+	pane_unhold(pane)
+}
+
+@(test)
+connection_queued_create_cannot_target_a_replacement_control :: proc(t: ^testing.T) {
+	// No thread drains the queue until after the replacement is ready.
+	conn := conn_start(nil, defer_start = true)
+	first, replacement: rex.Control
+	first.pending       = {allocator = os.heap_allocator()}
+	replacement.pending = {allocator = os.heap_allocator()}
+	defer collections.destroy(&first.pending)
+	defer collections.destroy(&replacement.pending)
+	defer {
+		conn.ctrl = nil
+		conn_stop(conn)
+	}
+
+	Result :: struct { calls: int, code: string }
+	done :: proc(data: rawptr, _, code, _: string) {
+		result       := (^Result)(data)
+		result.calls += 1
+		result.code   = code
+	}
+	stale, disconnected, current: Result
+	conn.ctrl       = &first
+	first_identity := paste_identity_next()
+	conn.paste_connection.store(first_identity, .Release)
+	conn.state.store(.Ready, .Release)
+	conn_call_safe(conn, "session.create", "{}", done, &stale, connection_identity = first_identity)
+	conn.ctrl = nil
+	conn.state.store(.Lost, .Release)
+	conn.paste_connection.store(0, .Release)
+	conn_call_safe(conn, "session.create", "{}", done, &disconnected, connection_identity = u64(0))
+
+	conn.ctrl      = &replacement
+	next_identity := paste_identity_next()
+	conn.paste_connection.store(next_identity, .Release)
+	conn.state.store(.Ready, .Release)
+	conn_call_safe(conn, "session.create", "{}", done, &current, connection_identity = next_identity)
+	conn_out(conn, {kind = .Stop})
+	conn_send(conn)
+
+	current_requests :: 1 // Only the call that targeted the replacement can reach its request allocator.
+	testing.expect_value(t, first.next_id, i64(0))
+	testing.expect_value(t, replacement.next_id, i64(current_requests))
+	testing.expect_value(t, stale, Result {1, "closed"})
+	testing.expect_value(t, disconnected, Result {1, "closed"})
+	// The simulated controls have no socket. A failed write must resolve once instead of waiting for reconnect.
+	testing.expect_value(t, current, Result {1, "closed"})
+	testing.expect_value(t, conn_retries_pending(conn), 0)
+}
+
+#if target.OS == .Darwin {
+	@(test)
+	connection_forwarded_folder_finishes_when_its_control_is_replaced :: proc(t: ^testing.T) {
+		view, app := start_ui(t)
+		conn      := conn_start(nil, defer_start = true)
+		app.conn   = conn
+		app.hosts.local.conn = conn
+		first, replacement: rex.Control
+		replacement.pending = {allocator = os.heap_allocator()}
+		defer collections.destroy(&replacement.pending)
+		defer { conn.ctrl = nil }
+
+		conn.ctrl = &first
+		conn.shown_connection = paste_identity_next()
+		conn.paste_connection.store(conn.shown_connection, .Release)
+		conn.state.store(.Ready, .Release)
+		folder :: "/private/Rex Test"
+		if !testing.expect(t, local_folder(app, folder)) do return
+		folder_request(app, folder)
+		if !testing.expect(t, app.opening_folder) do return
+
+		conn.ctrl = &replacement
+		conn.paste_connection.store(paste_identity_next(), .Release)
+		conn_out(conn, {kind = .Stop})
+		conn_send(conn)
+
+		session.wait_until(view, app, proc(_: ^session.Session, app: ^App) -> bool {
+				return app.local_folders.count == 0 && !app.opening_folder
+			}, "the forwarded folder completes against the lost control")
+		testing.expect_value(t, replacement.next_id, i64(0))
+		testing.expect_value(t, conn_retries_pending(conn), 0)
+		testing.expect_value(t, app.status, "Rex could not open the requested folder. Check the local connection.")
+	}
+}

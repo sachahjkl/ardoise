@@ -28,6 +28,8 @@ Every terminal session you have, on this computer and on the others, in one wind
   it (src/md/features/budgets.md).
 
 One file for Windows and Linux, in English and in French. It installs itself and updates itself.
+On Apple Silicon macOS 13 or later, install Ardoise from its disk image. Connect to a running Rex server.
+Automatic discovery can use the official Rex bundle on macOS 15 or later. Explicit connections also work on macOS 13 and 14.
 
 ## Work across terminals
 

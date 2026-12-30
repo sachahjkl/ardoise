@@ -4,6 +4,7 @@
 #import "std:testing"
 #import "trame:host"
 #import "trame:platform"
+#import "trame:ui"
 
 @(test)
 folder_activation_after_build :: proc(t: ^testing.T) {
@@ -12,7 +13,7 @@ folder_activation_after_build :: proc(t: ^testing.T) {
 	folder_result(app, 42)
 	app.focus = 42
 	folder_focus_built(app, 41)
-	folder_activate_after_frame(&app.main)
+	launch_after_frame(&app.main)
 	testing.expect_value(t, app.activation.block, 42)
 	app.main.build = proc(h: ^host.Host, _: host.Vec2) {
 		app := (^App)(h.user)

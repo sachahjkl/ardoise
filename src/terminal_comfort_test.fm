@@ -11,6 +11,9 @@ session :: #import "trame:testkit/session"
 #import "trame:ui"
 termview :: #import "termview"
 
+// Zero means the owning context has lost its control connection.
+@(private = "file") TEST_PASTE_CONNECTION :: u64(1)
+
 @(test)
 editor_locations_are_data :: proc(t: ^testing.T) {
 	testing.expect_value(t, editor_uri("src/main.fm:142:8", "/project #1"), "vscode://file/project%20%231/src/main.fm:142:8")
@@ -57,6 +60,7 @@ clipboard_paste_keeps_its_original_pane :: proc(t: ^testing.T) {
 	defer collections.destroy(&conn.panes)
 	_ = collections.set(&conn.panes, pane.id, &pane)
 	conn.state.store(.Ready, .Release)
+	conn.paste_connection.store(TEST_PASTE_CONNECTION, .Release)
 	app := App {conn = &conn, focus = pane.id}
 	s := session.start(t, { user = &app, no_renderer = true, build = proc(s: ^session.Session) {
 				app := (^App)(s.user)
@@ -78,6 +82,17 @@ clipboard_paste_keeps_its_original_pane :: proc(t: ^testing.T) {
 	session.wait_until(s, &app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.paste_queue.first == nil
 		}, "the stale paste reply is consumed")
+	testing.expect_value(t, writes, 1)
+
+	app.focus = pane.id
+	session.event(s, {kind = .Key_Press, key = .V, mods = {.Ctrl, .Shift}})
+	session.event(s, {kind = .Key_Release, key = .V, mods = {.Ctrl, .Shift}})
+	session.frame(s)
+	if !testing.expect(t, app.paste_queue.first != nil) do return
+	conn.paste_connection.store(0, .Release)
+	session.wait_until(s, &app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.paste_queue.first == nil
+		}, "the clipboard reply cannot reach a pane after disconnect")
 	testing.expect_value(t, writes, 1)
 }
 
@@ -105,6 +120,7 @@ drop_offer_path_then_text :: proc(t: ^testing.T) {
 	defer collections.destroy(&conn.panes)
 	_ = collections.set(&conn.panes, pane.id, &pane)
 	conn.state.store(.Ready, .Release)
+	conn.paste_connection.store(TEST_PASTE_CONNECTION, .Release)
 	app.conn, app.focus = &conn, pane.id
 	defer { app.conn, app.focus = nil, 0 }
 
@@ -162,6 +178,7 @@ drop_offer_multiline_files_then_replacement :: proc(t: ^testing.T) {
 	defer collections.destroy(&conn.panes)
 	_ = collections.set(&conn.panes, pane.id, &pane)
 	conn.state.store(.Ready, .Release)
+	conn.paste_connection.store(TEST_PASTE_CONNECTION, .Release)
 	app.conn, app.focus = &conn, pane.id
 	defer { app.conn, app.focus = nil, 0 }
 
@@ -209,6 +226,7 @@ drop_offer_discards_stale_destination :: proc(t: ^testing.T) {
 	_ = collections.set(&conn.panes, first.id, &first)
 	_ = collections.set(&conn.panes, second.id, &second)
 	conn.state.store(.Ready, .Release)
+	conn.paste_connection.store(TEST_PASTE_CONNECTION, .Release)
 	app.conn, app.focus = &conn, first.id
 	defer { app.conn, app.focus = nil, 0 }
 
