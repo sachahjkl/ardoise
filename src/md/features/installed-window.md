@@ -7,6 +7,7 @@ The pane must hold keyboard focus in the main window's current build.
 The terminal view records that fact during its normal row draw. The callback never scans pane contents.
 A chooser and a terminal without focus cannot pass.
 
+Trame draws the terminal rows directly with Metal. Keep the retained rows and the normal glyph atlas in this test.
 The draw callback can record a glyph even if Metal omits the retained row.
 Rex first confirms the exact fixture text in the active terminal.
 Then check the WindowServer capture for a line of glyph strokes in the terminal.
