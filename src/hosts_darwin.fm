@@ -57,7 +57,7 @@ host_dialog_save_darwin :: proc(app: ^App, address, name: string) {
 	if app.host_save_darwin != nil do return
 	heap := os.heap_allocator()
 	save := memory.new(Host_Save_Request, heap) or {
-		host_add_set_error(app, i18n.tr("The computer could not be saved. Try again."))
+		host_add_set_error(app, i18n.tr("Couldn’t save the computer. Try again."))
 		return
 	}
 	app.host_save_darwin = save
@@ -72,7 +72,7 @@ host_dialog_save_darwin :: proc(app: ^App, address, name: string) {
 	if save.reply == nil || address_error != .None || name_error != .None || label_error != .None ||
 	!tasks.submit(&app.pool, host_dialog_save_work_darwin, save) {
 		host_dialog_save_free_darwin(app)
-		host_add_set_error(app, i18n.tr("The computer could not be saved. Try again."))
+		host_add_set_error(app, i18n.tr("Couldn’t save the computer. Try again."))
 	}
 }
 
@@ -87,7 +87,7 @@ host_dialog_save_work_darwin :: proc(data: rawptr) {
 
 		for computer in collections.to_slice(&hosts.list)[1:] {
 			if ascii.equal_fold(computer.label, label) && !ascii.equal_fold(computer.label, save.previous_label) {
-				error = i18n.tr("A computer with this name already exists")
+				error = i18n.tr("This name is in use. Choose another.")
 				break
 			}
 		}

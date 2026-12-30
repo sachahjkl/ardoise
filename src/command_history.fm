@@ -136,7 +136,7 @@ history_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Pale
 	app := (^App)(src.user)
 	log := focused_history(app)
 	if log == nil {
-		ui.palette_answer_error_here(q, i18n.tr("No shell commands recorded in this pane"))
+		ui.palette_answer_error_here(q, i18n.tr("No commands recorded in this pane"))
 		return
 	}
 	job, _ := memory.new(History_Job, os.heap_allocator())
@@ -233,6 +233,6 @@ command_copy_free :: proc(data: rawptr) {
 }
 
 command_to_clipboard :: proc(app: ^App, text: string) {
-	if text == "" { say(app, i18n.tr("No shell commands recorded in this pane")); return }
+	if text == "" { say(app, i18n.tr("No commands recorded in this pane")); return }
 	if platform.clipboard_set_later(app.main.win, { .text }) { ui.announce(&app.announcer, .Good, i18n.tr("Copied command")) }
 }

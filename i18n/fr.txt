@@ -226,7 +226,7 @@ fr Quitter (les sessions continuent)
 en The preferences cannot be written
 fr Les préférences ne peuvent pas être écrites
 
-en No shell commands recorded in this pane
+en No commands recorded in this pane
 fr Aucune commande enregistrée dans ce volet
 
 en Copied command
@@ -241,8 +241,8 @@ fr Aller au volet
 en Command history
 fr Historique des commandes
 
-en Search text exceeds 1024 bytes
-fr Le texte recherché dépasse 1 024 octets
+en Shorten your search to 1024 bytes or less
+fr Limitez la recherche à 1024 octets
 
 en Search failed for {} targets
 fr La recherche a échoué pour {} cibles
@@ -259,14 +259,14 @@ fr Saisissez un nom d'hôte ou une adresse IP
 en Invalid host address
 fr Adresse d'hôte invalide
 
-en Invalid port in host address
-fr Port invalide dans l'adresse d'hôte
+en Use : followed by a port from 1 to 65535
+fr Après « : », indiquez un port entre 1 et 65535
 
 en Name must be 64 characters or fewer
 fr Le nom doit comporter 64 caractères au maximum
 
-en A computer with this name already exists
-fr Un ordinateur porte déjà ce nom
+en This name is in use. Choose another.
+fr Ce nom est déjà utilisé. Choisissez-en un autre.
 
 en This computer cannot be edited here
 fr Cet ordinateur ne peut pas être modifié ici
@@ -283,8 +283,8 @@ fr Saisissez ssh://[utilisateur@]hôte. Vous pouvez ajouter le chemin absolu du 
 en Use wss:// or ws:// for a tailnet address with a port.
 fr Si l’adresse du réseau Tailscale inclut un port, utilisez wss:// ou ws://.
 
-en The computer could not be saved. Try again.
-fr Ardoise ne peut pas enregistrer cet ordinateur. Réessayez.
+en Couldn’t save the computer. Try again.
+fr Impossible d’enregistrer l’ordinateur. Réessayez.
 
 en The computer could not be saved for the next launch.
 fr Ardoise ne peut pas enregistrer cet ordinateur pour le prochain lancement.
@@ -385,23 +385,23 @@ fr À traiter
 en No active tasks
 fr Aucune tâche en cours
 
-en Text size of the shells
-fr Taille du texte des shells
+en Shell text size
+fr Taille du texte du terminal
 
-en The size of the shells' text, in points. Ctrl and the wheel, or Ctrl+= and Ctrl+-, zoom a pane alone.
-fr La taille du texte des shells, en points. Ctrl et la molette, ou Ctrl+= et Ctrl+-, zooment un seul volet.
+en In points. To zoom one pane, use Ctrl+wheel, Ctrl+= or Ctrl+-.
+fr En points. Pour zoomer dans un volet, utilisez Ctrl+molette, Ctrl+= ou Ctrl+-.
 
 en Line height
 fr Hauteur de ligne
 
-en The height of a row of the shells, times the face's own.
-fr La hauteur d'une ligne des shells, en multiple de celle de la police.
+en Multiplier for the font’s line height.
+fr Facteur appliqué à la hauteur de ligne de la police.
 
 en History
 fr Historique
 
-en The lines a pane keeps above its screen. The server keeps them, and a window that attaches gets them all.
-fr Les lignes qu'un volet garde au-dessus de son écran. Le serveur les garde, et une fenêtre qui s'attache les reçoit toutes.
+en Lines Rex keeps above each pane’s screen and restores when you attach.
+fr Nombre de lignes que Rex garde au-dessus de chaque volet et restaure quand vous l’ouvrez.
 
 en Blinking cursor
 fr Curseur clignotant
@@ -415,23 +415,20 @@ fr Ligatures
 en The face's ligatures (=> and != drawn as one sign). Off: each cell its own letter.
 fr Les ligatures de la police (=> et != dessinés comme un seul signe). Désactivées : chaque cellule sa lettre.
 
-en Copy what is selected
-fr Copier la sélection
+en Copy on selection
+fr Copier la sélection automatiquement
 
-en A selection made with the pointer goes to the clipboard at once.
-fr Une sélection faite au pointeur va tout de suite dans le presse-papiers.
+en Applies to pointer selections only.
+fr Uniquement pour les sélections au pointeur.
 
-en Dim the other panes
-fr Atténuer les autres volets
+en Dim inactive panes
+fr Assombrir les volets inactifs
 
-en The panes without the keyboard are drawn a little darker.
-fr Les volets sans le clavier sont dessinés un peu plus sombres.
+en Let programs write to the clipboard
+fr Autoriser les programmes à écrire dans le presse-papiers
 
-en Programs may write the clipboard
-fr Les programmes peuvent écrire le presse-papiers
-
-en A program puts text on the clipboard with OSC 52 (over ssh too). Reading the clipboard is never allowed.
-fr Un programme met du texte dans le presse-papiers avec OSC 52 (aussi par ssh). La lecture du presse-papiers n'est jamais permise.
+en Allows OSC 52 writes, including over SSH. Programs cannot read the clipboard.
+fr Autorise l’écriture via OSC 52, y compris par SSH. Les programmes ne peuvent pas lire le presse-papiers.
 
 en Shell
 fr Shell
@@ -445,11 +442,8 @@ fr Programmes qui reviennent
 en The programs that may start again by themselves after the server restarts, one name a line (OSC 7577). None by default.
 fr Les programmes qui peuvent redémarrer d'eux-mêmes après un redémarrage du serveur, un nom par ligne (OSC 7577). Aucun par défaut.
 
-en Computers and their sessions
-fr Les ordinateurs et leurs sessions
-
-en The side panel: this computer and each other one, with its sessions.
-fr Le panneau latéral : cet ordinateur et chacun des autres, avec ses sessions.
+en Show the sidebar.
+fr Afficher la barre latérale.
 
 en SSH client
 fr Client SSH
@@ -502,14 +496,14 @@ fr Mises à jour
 en Rendering
 fr Rendu
 
-en Find a session
-fr Chercher une session
+en Filter sidebar
+fr Filtrer la barre latérale
 
 en Sidebar options
 fr Options de la barre latérale
 
-en No matching sessions
-fr Aucune session trouvée
+en No matches
+fr Aucun résultat
 
 en Connected
 fr Connecté
@@ -580,8 +574,8 @@ fr Replier toutes les sessions
 en Hide disconnected computers
 fr Masquer les ordinateurs déconnectés
 
-en Reconnect now
-fr Reconnecter maintenant
+en Reconnect
+fr Reconnecter
 
 en Edit computer…
 fr Modifier l'ordinateur…
@@ -655,11 +649,11 @@ fr Enregistrer
 en Add
 fr Ajouter
 
-en Remove this computer?
-fr Retirer cet ordinateur ?
+en Remove computer from the list?
+fr Retirer l’ordinateur de la liste ?
 
-en Its sessions go on: only the list forgets it.
-fr Ses sessions continuent : seule la liste l'oublie.
+en Its sessions keep running.
+fr Ses sessions restent ouvertes.
 
 en Remove
 fr Retirer
@@ -670,8 +664,8 @@ fr Renommer la session
 en Rename the tab
 fr Renommer l'onglet
 
-en Empty: the name of what runs in it.
-fr Vide : le nom de ce qui y tourne.
+en Leave blank for the automatic title.
+fr Laissez le champ vide pour utiliser le titre automatique.
 
 en Rename
 fr Renommer
@@ -679,8 +673,8 @@ fr Renommer
 en Open this link?
 fr Ouvrir ce lien ?
 
-en It is not a web page: a program of this computer opens it.
-fr Ce n'est pas une page web : un programme de cet ordinateur l'ouvre.
+en This non-web link opens in a local app.
+fr Ce lien non web s’ouvre dans une application locale.
 
 en Open
 fr Ouvrir
@@ -730,11 +724,11 @@ fr Réinitialiser le zoom
 en No computer connected
 fr Aucun ordinateur connecté
 
-en No local Rex server is running. Add a remote computer to open its sessions.
-fr Aucun serveur Rex local ne tourne. Ajoutez un ordinateur distant pour ouvrir ses sessions.
+en No local Rex server is running.
+fr Aucun serveur Rex local n’est en cours d’exécution.
 
-en Connect to a running Rex server to open its sessions.
-fr Connectez-vous à un serveur Rex déjà en cours d’exécution pour ouvrir ses sessions.
+en Connect to a running Rex server.
+fr Connectez-vous à un serveur Rex en cours d’exécution.
 
 en Connecting to {}…
 fr Connexion à {}…
@@ -751,11 +745,8 @@ fr Impossible de joindre {}
 en No sessions
 fr Aucune session
 
-en Reaching the local Rex server…
+en Connecting to local Rex…
 fr Connexion au serveur Rex local…
-
-en If no local server is installed, add a remote computer.
-fr Si aucun serveur local n'est installé, ajoutez un ordinateur distant.
 
 en Local Rex server refused the connection
 fr Le serveur Rex local a refusé la connexion
@@ -766,11 +757,11 @@ fr Mode sélection clavier (sélection) — Flèches déplacent · Entrée copie
 en Mark mode — Arrows move · Shift+Arrows or Space selects · Enter copies · Esc cancels
 fr Mode sélection clavier — Flèches déplacent · Maj+Flèches ou Espace sélectionne · Entrée copie · Échap annule
 
-en Reaching the server of the sessions…
-fr Connexion au serveur des sessions…
+en Connecting to Rex…
+fr Connexion à Rex…
 
-en The server does not answer: trying again (the shells go on)
-fr Le serveur ne répond pas : nouvel essai (les shells continuent)
+en Reconnecting. Shells keep running.
+fr Reconnexion. Les shells continuent de tourner.
 
 en Close the other tabs
 fr Fermer les autres onglets

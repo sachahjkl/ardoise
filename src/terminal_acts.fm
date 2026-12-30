@@ -667,7 +667,7 @@ host_add_view :: proc(v: ^ui.View, app: ^App) {
 host_remove_ask :: proc(app: ^App, h: ^Host) {
 	if h == nil || h == app.hosts.local do return
 	app.host_asked = h
-	ui.confirm_open(HOST_REMOVE, {title = i18n.tr("Remove this computer?"), note = i18n.tr("Its sessions go on: only the list forgets it."), lines = {h.label}, act = i18n.tr("Remove"), act_intent = .Danger})
+	ui.confirm_open(HOST_REMOVE, {title = i18n.tr("Remove computer from the list?"), note = i18n.tr("Its sessions keep running."), lines = {h.label}, act = i18n.tr("Remove"), act_intent = .Danger})
 }
 
 rename_ask :: proc(app: ^App, what: Rename_What) {
@@ -682,7 +682,7 @@ rename_ask :: proc(app: ^App, what: Rename_What) {
 	}
 	ui.line_edit_set(&app.rename_field, current)
 	ui.line_edit_select_all(&app.rename_field)
-	ui.prompt_open(RENAME_PROMPT, &app.rename_field, {.title, note = what == .Tab ?i18n.tr("Empty: the name of what runs in it."): "", act = i18n.tr("Rename")})
+	ui.prompt_open(RENAME_PROMPT, &app.rename_field, {.title, note = what == .Tab ?i18n.tr("Leave blank for the automatic title."): "", act = i18n.tr("Rename")})
 }
 
 dialogs_follow :: proc(app: ^App) {
@@ -720,7 +720,7 @@ link_ask :: proc(app: ^App, uri: string) {
 	heap := os.heap_allocator()
 	memory.free(app.link_asked, heap)
 	app.link_asked, _ = strings.clone(uri, heap)
-	ui.confirm_open(LINK_CONFIRM, {title = i18n.tr("Open this link?"), note = i18n.tr("It is not a web page: a program of this computer opens it."), lines = {uri}, act = i18n.tr("Open"), act_intent = .Primary})
+	ui.confirm_open(LINK_CONFIRM, {title = i18n.tr("Open this link?"), note = i18n.tr("This non-web link opens in a local app."), lines = {uri}, act = i18n.tr("Open"), act_intent = .Primary})
 }
 
 json_quoted :: proc(s: string) -> string {

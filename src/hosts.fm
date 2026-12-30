@@ -674,9 +674,9 @@ host_validate_endpoint :: proc(ep: string) -> string {
 		if close <= 1 do return i18n.tr("Invalid host address")
 		after := s[close + 1:]
 		if after != "" {
-			if len(after) < 2 || after[0] != ':' { return i18n.tr("Invalid port in host address") }
+			if len(after) < 2 || after[0] != ':' { return i18n.tr("Use : followed by a port from 1 to 65535") }
 			p, pok := strconv.parse_int(after[1:], 10)
-			if !pok || p <= 0 || p > 65535 { return i18n.tr("Invalid port in host address") }
+			if !pok || p <= 0 || p > 65535 { return i18n.tr("Use : followed by a port from 1 to 65535") }
 		}
 		return ""
 	}
@@ -684,7 +684,7 @@ host_validate_endpoint :: proc(ep: string) -> string {
 		colon := strings.index_byte(s, ':')
 		if colon == 0 { return i18n.tr("Enter a hostname or IP address") }
 		p, pok := strconv.parse_int(s[colon + 1:], 10)
-		if !pok || p <= 0 || p > 65535 { return i18n.tr("Invalid port in host address") }
+		if !pok || p <= 0 || p > 65535 { return i18n.tr("Use : followed by a port from 1 to 65535") }
 	}
 	return ""
 }
@@ -773,7 +773,7 @@ host_add :: proc(app: ^App, host_raw, name_raw: string, ssh_mode: Ssh_Mode = .De
 
 	for h in hosts_shown(app.hosts) {
 		if h != app.hosts.local && ascii.equal_fold(h.label, label) {
-			return false, i18n.tr("A computer with this name already exists")
+			return false, i18n.tr("This name is in use. Choose another.")
 		}
 	}
 
@@ -845,7 +845,7 @@ host_edit :: proc(app: ^App, target: ^Host, host_raw, name_raw: string, ssh_mode
 
 	for h in hosts_shown(app.hosts) {
 		if h != app.hosts.local && h != target && ascii.equal_fold(h.label, label) {
-			return false, i18n.tr("A computer with this name already exists")
+			return false, i18n.tr("This name is in use. Choose another.")
 		}
 	}
 

@@ -17,7 +17,7 @@ darwin_host_save_reports_missing_link_and_refused_submit :: proc(t: ^testing.T) 
 	link   := app.reply_link
 	app.reply_link = nil
 	address :: "unix:///private/unopened-test.sock"
-	error :: "The computer could not be saved. Try again."
+	error :: "Couldn’t save the computer. Try again."
 	host_dialog_save_darwin(app, address, "Fixture")
 	testing.expect(t, app.host_save_darwin == nil)
 	testing.expect_value(t, app.host_add_error, error)
@@ -159,7 +159,7 @@ darwin_ssh_preferences_offer_only_system :: proc(t: ^testing.T) {
 darwin_first_window_offers_rex_and_rejects_unsupported_addresses :: proc(t: ^testing.T) {
 	view, app := start_ui(t)
 	session.wait_text(view, "No computer connected")
-	session.wait_text(view, "Connect to a running Rex server to open its sessions.")
+	session.wait_text(view, "Connect to a running Rex server.")
 	session.wait_box(view, "empty_add_host")
 	session.click(view, "empty_add_host")
 	session.wait_box(view, "host_addr")

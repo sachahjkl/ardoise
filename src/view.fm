@@ -479,9 +479,9 @@ build_empty_state :: proc(app: ^App, em: f32) {
 
 	icon    := lucide.SERVER
 	heading := i18n.tr("No computer connected")
-	detail  := i18n.tr("No local Rex server is running. Add a remote computer to open its sessions.")
+	detail  := i18n.tr("No local Rex server is running.")
 	#if target.OS == .Darwin {
-		detail = i18n.tr("Connect to a running Rex server to open its sessions.")
+		detail = i18n.tr("Connect to a running Rex server.")
 	}
 	show_new_session := false
 	show_add_host    := true
@@ -519,8 +519,8 @@ build_empty_state :: proc(app: ^App, em: f32) {
 			show_add_host    = false
 		case .Connecting:
 			icon    = lucide.LOADER
-			heading = i18n.tr("Reaching the local Rex server…")
-			detail  = i18n.tr("If no local server is installed, add a remote computer.")
+			heading = i18n.tr("Connecting to local Rex…")
+			detail  = ""
 		case .Refused:
 			icon    = lucide.SERVER_CRASH
 			heading = i18n.tr("Local Rex server refused the connection")
@@ -566,7 +566,7 @@ build_empty_state :: proc(app: ^App, em: f32) {
 			#if target.OS == .Darwin {
 				if is_local && c != nil && (state == .Lost || state == .Refused) {
 					ui.space(ui.SPACE_2)
-					if ui.button("###empty_reconnect", text = i18n.tr("Reconnect now"), icon = lucide.REFRESH_CW,
+					if ui.button("###empty_reconnect", text = i18n.tr("Reconnect"), icon = lucide.REFRESH_CW,
 						o = {icon_font = ui.lucide_icons()}).clicked {
 						app.host_reconnect_due = h
 						host_settle(app)
@@ -812,8 +812,8 @@ status_words :: proc(app: ^App) -> string {
 	case .Ready: return ""
 	case .Connecting:
 		if ui.now_ms() < CONNECTING_SAY_MS { ui.wake_within(&app.main.state, int(CONNECTING_SAY_MS)); return "" }
-		return i18n.tr("Reaching the server of the sessions…")
-	case .Lost: return i18n.tr("The server does not answer: trying again (the shells go on)")
+		return i18n.tr("Connecting to Rex…")
+	case .Lost: return i18n.tr("Reconnecting. Shells keep running.")
 	case .Refused: return conn_refusal_take(c)
 	}
 	return ""

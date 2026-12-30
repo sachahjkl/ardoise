@@ -78,7 +78,7 @@ search_read :: proc(_: ^ui.Command_Palette, src: ^ui.Palette_Source, q: ui.Palet
 	}
 	if len(query) > 1024 {
 		search_destroy(app)
-		ui.palette_answer_error_here(q, i18n.tr("Search text exceeds 1024 bytes"))
+		ui.palette_answer_error_here(q, i18n.tr("Shorten your search to 1024 bytes or less"))
 		return
 	}
 	s, _      := memory.new(Terminal_Search, os.heap_allocator())

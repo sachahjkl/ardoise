@@ -36,7 +36,7 @@ sidebar_header :: proc(app: ^App, em: f32) -> (changed: bool) {
 			}
 			if ui.tags("bare") {
 				ui.next({width = ui.fill(), height = ui.pct(1), text_pad = 1, font_size = em * 0.9})
-				hint  := i18n.tr("Find a session")
+				hint  := i18n.tr("Filter sidebar")
 				field := ui.line_edit("###sidebar_filter", &side.filter, {placeholder = hint, placeholder_focused = true, clearable = true})
 				ui.a11y_set(field.box, {name = hint})
 				side.filter_key = field.box.key
@@ -69,7 +69,7 @@ sidebar_rows :: proc(app: ^App, list: ^ui.Box, em: f32) {
 	side.row_key = 0
 	sidebar_project(side, hosts_shown(app.hosts), collections.to_slice(&app.tab_windows))
 	if side.rows.count == 0 && ui.line_edit_string(&side.filter) != "" {
-		if ui.tags("weak") { ui.label(i18n.tr("No matching sessions")) }
+		if ui.tags("weak") { ui.label(i18n.tr("No matches")) }
 	}
 	pitch       := math.round(ui.dense(em * 2.4))
 	first, last := ui.reorder_visible(list.view_off[1], list.rect.max.y - list.rect.min.y, pitch, side.rows.count, 3)
@@ -437,7 +437,7 @@ host_menu_build :: proc(app: ^App, em: f32) {
 			ui.menu_separator()
 		}
 		if h != nil && h != app.hosts.local {
-			if ui.menu_item(i18n.tr("Reconnect now"), "", icon = lucide.REFRESH_CW).clicked {
+			if ui.menu_item(i18n.tr("Reconnect"), "", icon = lucide.REFRESH_CW).clicked {
 				app.host_reconnect_due = h
 				host_settle(app)
 			}
