@@ -104,7 +104,7 @@ darwin_host_dialog_round_trips_literal_socket_bytes :: proc(t: ^testing.T) {
 	// A trailing space and a percent sign are also part of a Unix filename.
 	path     := fmt.temp("{}/s é%20 ", directory)
 	endpoint := fmt.temp("unix://{}", path)
-	if !testing.expect_value(t, rex.darwin_endpoint_error(endpoint), rex.Darwin_Endpoint_Error.None) do return
+	if !testing.expect_value(t, rex.endpoint_error(endpoint), rex.Endpoint_Error.None) do return
 	// The socket is intentionally absent. The dialer's error identifies the exact attempted path.
 	dial_error := fmt.temp("cannot reach Rex server at {}", path)
 	label :: "Rex socket fixture"

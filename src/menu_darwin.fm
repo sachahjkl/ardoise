@@ -3,6 +3,7 @@
 
 i18n :: #import "trame:i18n"
 lucide :: #import "trame:lucide"
+#import "trame:host"
 #import "trame:platform"
 #import "trame:ui"
 
@@ -58,7 +59,7 @@ darwin_menu_model :: proc(app: ^App, items: ^[len(DARWIN_MENU)]platform.Menu_Com
 	return items^[:]
 }
 
-darwin_menu_publish :: proc(app: ^App, window: ^platform.Window) {
+menu_publish :: proc(app: ^App, window: ^platform.Window) {
 	if window.offscreen || app.quit do return
 	ui.use(&app.main.state)
 	items: [len(DARWIN_MENU)]platform.Menu_Command
@@ -81,15 +82,16 @@ darwin_menu_choose :: proc(app: ^App, command: string) -> bool {
 	return false
 }
 
-darwin_menu_input :: proc(app: ^App) {
-	for {
-		command := platform.take_menu_command(app.main.win, context.temp_allocator)
-		if command == "" do return
-		if darwin_menu_choose(app, command) { host_settle(app) }
-	}
+@(private)
+menu_command :: proc(h: ^host.Host, token: string) -> bool {
+	app := (^App)(h.user)
+	if app.quit || platform.is_closed(h.win) do return false
+	if h != &app.main || !h.win.focused || ui.views_hold_keys(&app.views) || ui.dialog_open() do return true
+	if darwin_menu_choose(app, token) { host_settle(app) }
+	return !app.quit && !platform.is_closed(h.win)
 }
 
-darwin_menu_button :: proc(app: ^App, em: f32) {
+menu_button :: proc(app: ^App, em: f32) {
 	MENU :: "###application_menu"
 	ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM)})
 	button := ui.button("###appmenu", icon = lucide.MENU, o = {icon_font = ui.lucide_icons(), tip = APP_TITLE})

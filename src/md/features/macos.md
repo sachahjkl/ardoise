@@ -25,8 +25,10 @@ thread. Release its logos before the renderer. The worker finishes the same inst
 Start an installed copy only after releasing the profile lock.
 
 The native menu and the fallback button use Ardoise's action registry for labels, state and dispatch.
-Hide the fallback button only after Trame accepts the model. Publish outside the frame build and dispatch on
-the main window's input path. AppKit owns the standard application, window and editing items.
+Hide the fallback button only after Trame accepts the model. Publish outside the frame build.
+The main Host dispatches each command between complete builds, after earlier input and before later input.
+Recheck the window and action state on delivery. Retire its queued commands after an accepted close.
+AppKit owns the standard application, window and editing items, including in detached terminals.
 Pane zoom uses Command-Option-Z because the native Edit menu sends Command-Shift-Z for Redo.
 Trame reads the current Ardoise keymap for native equivalents, including custom bindings. If AppKit owns the
 shortcut or cannot represent it, the menu item stays clickable and the binding stays in the interface.

@@ -142,7 +142,7 @@ ws_connect_endpoint :: proc(endpoint, path, subprotocol: string, autostart: bool
 			address = strings.trim_space(address)
 		}
 		if address != "" {
-			switch darwin_endpoint_error(address) {
+			switch endpoint_error(address) {
 			case .None:
 			case .Unix_Path: return nil, "invalid Rex Unix socket path"
 			case .Secure_Scheme: return nil, "specify wss:// or ws:// for a Rex tailnet address with a port"

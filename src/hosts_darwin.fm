@@ -37,7 +37,7 @@ host_endpoint_fields_darwin :: proc(address: string, allocator: Allocator) -> []
 }
 
 host_validate_endpoint_darwin :: proc(endpoint: string) -> string {
-	switch rex.darwin_endpoint_error(endpoint) {
+	switch rex.endpoint_error(endpoint) {
 	case .None: return ""
 	case .Unix_Path: return i18n.tr("Enter an absolute Unix socket path that fits the macOS limit.")
 	case .Address: return i18n.tr("Enter a WebSocket URL, a host and port, an absolute Unix socket path, or an ssh:// address.")

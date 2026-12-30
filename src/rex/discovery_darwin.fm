@@ -23,9 +23,9 @@ rex_status :: #import "status"
 @(private = "file") DISCOVERY_CANCEL_INTERVAL :: 25 * time.Millisecond
 
 // Worker only. The caller must resolve overrides first and own the returned string in allocator.
-darwin_discover_server_endpoint :: proc(cancelled: ^Atomic(bool), allocator: Allocator) -> string {
+discover_server_endpoint :: proc(cancelled: ^Atomic(bool), allocator: Allocator) -> string {
 	if connection_cancelled(cancelled) || base.on_interface_thread() || base.restricted() do return ""
-	base.blocking("rex.darwin_discover_server_endpoint")
+	base.blocking("rex.discover_server_endpoint")
 	user := darwin.getuid()
 	if user == 0 || user != darwin.geteuid() do return ""
 

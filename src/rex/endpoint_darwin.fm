@@ -6,7 +6,7 @@
 #import "std:text/unicode"
 http :: #import "trame:http"
 
-Darwin_Endpoint_Error :: enum {
+Endpoint_Error :: enum {
 	None,
 	Unix_Path,
 	Secure_Scheme,
@@ -15,7 +15,7 @@ Darwin_Endpoint_Error :: enum {
 }
 
 // Validate saved addresses and direct connections with the same rules.
-darwin_endpoint_error :: proc(endpoint: string) -> Darwin_Endpoint_Error {
+endpoint_error :: proc(endpoint: string) -> Endpoint_Error {
 	if strings.has_prefix(endpoint, "/") || strings.has_prefix(endpoint, "unix://") {
 		path := strings.trim_prefix(endpoint, "unix://")
 		if strings.has_suffix(path, "/") do return .Unix_Path

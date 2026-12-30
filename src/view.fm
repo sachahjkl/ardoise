@@ -237,7 +237,7 @@ build_title :: proc(app: ^App, em, side_width: f32) -> (corner: Terminal_Sidebar
 		if caption.custom == nil { caption.custom, caption.custom_user = ui.tab_line_draw, ui.tab_strip_look({}) }
 		#if target.OS == .Darwin {
 			ui.space(ui.SPACE_2)
-			if !app.native_menu { darwin_menu_button(app, em) }
+			if !app.native_menu { menu_button(app, em) }
 		}
 		s := shown_session(app)
 		tabs: []^Tab_M

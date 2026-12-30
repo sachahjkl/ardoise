@@ -30,7 +30,7 @@ unix_address :: proc(path: string) -> (address: darwin.Sockaddr_Un, valid: bool)
 	return darwin.unix_socket_address(path)
 }
 
-darwin_server_endpoint :: proc(endpoint: string) -> string {
+server_endpoint :: proc(endpoint: string) -> string {
 	if endpoint == "" { return os.get_env("REX_SERVER", context.temp_allocator) }
 	return endpoint
 }

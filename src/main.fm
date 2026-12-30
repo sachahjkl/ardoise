@@ -139,7 +139,7 @@ run :: proc(given: []string) -> cli.Exit {
 	#if target.OS == .Darwin {
 		endpoint := startup_endpoint(remote, os.get_env("REX_SERVER", context.temp_allocator))
 		discover: proc(cancelled: ^Atomic(bool), allocator: Allocator) -> string
-		if endpoint == "" && outcome == .First { discover = rex.darwin_discover_server_endpoint }
+		if endpoint == "" && outcome == .First { discover = rex.discover_server_endpoint }
 		conn = conn_start([]string {endpoint}, folder_requested = dir != "", discover = discover, defer_start = true)
 	} else {
 		conn = conn_start(remote != "" ? []string {remote}: nil, folder_requested = dir != "")

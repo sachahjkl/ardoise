@@ -176,7 +176,7 @@ jobs:
           check_tests tools_ardoisetool installed_fixture_ 4
 
           # This opt-in test asks AppKit to accept the real menu on the runner.
-          ARDOISE_TEST_APPKIT_MENU=1 check_tests src macos_menu_ 2
+          ARDOISE_TEST_APPKIT_MENU=1 check_tests src macos_menu_ 4
           grep -Fx 'Ardoise: AppKit accepted the menu.' "$fixture/src-macos_menu_.log"
       - name: Keep the failed first-window layout
         if: ${{ failure() && hashFiles('build/session/darwin_first_window_*/failure_tree.txt') != '' }}

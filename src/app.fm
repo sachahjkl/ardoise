@@ -263,12 +263,13 @@ app_open :: proc(o: App_Options) -> ^App {
 	h.input       = app_input
 	h.after_frame = launch_after_frame
 	#if target.OS == .Darwin {
+		h.menu_command = menu_command
 		h.after_build = proc(h: ^host.Host) {
 			platform.window_test_ready(h.win, connected_frame_ready((^App)(h.user)))
 		}
 		h.after_frame = proc(h: ^host.Host) {
 			launch_after_frame(h)
-			darwin_menu_publish((^App)(h.user), h.win)
+			menu_publish((^App)(h.user), h.win)
 		}
 	}
 	h.before_input = proc(h: ^host.Host) {
@@ -300,7 +301,7 @@ app_open :: proc(o: App_Options) -> ^App {
 			platform.wake(app.main.win)
 		}, app)
 	if o.conn != nil && o.conn.start_deferred { conn_begin(o.conn) }
-	#if target.OS == .Darwin { darwin_menu_publish(app, h.win) }
+	#if target.OS == .Darwin { menu_publish(app, h.win) }
 	return app
 }
 

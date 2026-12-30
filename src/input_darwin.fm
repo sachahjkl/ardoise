@@ -4,7 +4,7 @@
 #import "trame:platform"
 
 // Keep a release with its Command press even if the person lets go of Command first.
-darwin_interface_key :: proc(command_keys: ^platform.Keys, event: platform.Event) -> bool {
+interface_key :: proc(command_keys: ^platform.Keys, event: platform.Event) -> bool {
 	#partial switch event.kind {
 	case .Activate: command_keys^ = {}
 	case .Key_Press:

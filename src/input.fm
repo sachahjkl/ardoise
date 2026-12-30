@@ -31,7 +31,6 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 
 		return events
 	}
-	#if target.OS == .Darwin { if !app.quit { darwin_menu_input(app) } }
 	return terminal_input(h, events, &app.command_keys)
 }
 
@@ -47,7 +46,7 @@ terminal_input :: proc(h: ^host.Host, events: []platform.Event, command_keys: ^p
 	for e in events {
 		if review_notification_event(app, e) do continue
 		#if target.OS == .Darwin {
-			if darwin_interface_key(command_keys, e) {
+			if interface_key(command_keys, e) {
 				if keyboard != nil && e.kind == .Key_Press && e.mods == { .Ctrl } {
 					#partial switch e.key {
 					case .C: copy_selection(app); continue

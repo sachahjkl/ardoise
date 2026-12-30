@@ -7,10 +7,10 @@
 @(test)
 darwin_command_and_control_have_distinct_routes :: proc(t: ^testing.T) {
 	keys: platform.Keys
-	testing.expect(t, darwin_interface_key(&keys, {kind = .Key_Press, key = .K, mods = {.Ctrl}, super = true}))
-	testing.expect(t, darwin_interface_key(&keys, {kind = .Key_Release, key = .K}))
-	testing.expect(t, !darwin_interface_key(&keys, {kind = .Key_Press, key = .K, mods = {.Ctrl}}))
-	testing.expect(t, !darwin_interface_key(&keys, {kind = .Key_Release, key = .K}))
+	testing.expect(t, interface_key(&keys, {kind = .Key_Press, key = .K, mods = {.Ctrl}, super = true}))
+	testing.expect(t, interface_key(&keys, {kind = .Key_Release, key = .K}))
+	testing.expect(t, !interface_key(&keys, {kind = .Key_Press, key = .K, mods = {.Ctrl}}))
+	testing.expect(t, !interface_key(&keys, {kind = .Key_Release, key = .K}))
 }
 
 @(test)

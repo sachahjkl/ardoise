@@ -9,6 +9,46 @@ prefs_page :: #import "trame:prefs_page"
 session :: #import "trame:testkit/session"
 #import "trame:ui"
 
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	@(test)
+	macos_menu_rechecks_modal_opened_by_prefix :: proc(t: ^testing.T) {
+		view, app := start_ui(t)
+		session.activate(view, true)
+		session.wait_box(view, "appmenu")
+		// Use a free chord to open the existing dialog without any connection.
+		chord := ui.Chord {.J, {.Ctrl, .Alt}}
+		ui.keymap_bind(&app.keymap, ACTIONS[.Add_Host].id, {{chord, {}}})
+		sidebar := action_on(app, .Sidebar)
+		session.event(view, {kind = .Key_Press, key = chord.key, mods = chord.mods, super = true})
+		session.event(view, {kind = .Key_Release, key = chord.key, mods = chord.mods, super = true})
+		AFTER_KEY :: 2 // The dialog-opening chord takes one press and one release.
+		if !testing.expect(t, platform.inject_menu_command(view.win, ACTIONS[.Sidebar].id, AFTER_KEY)) do return
+		session.frame(view)
+		session.wait_box(view, "host_addr")
+		testing.expect_value(t, action_on(app, .Sidebar), sidebar)
+		testing.expect(t, app.conn == nil, "the fixture stays offline")
+	}
+
+	@(test)
+	macos_menu_stops_after_quit_in_same_poll :: proc(t: ^testing.T) {
+		view, app := start_ui(t)
+		session.activate(view, true)
+		session.wait_box(view, "appmenu")
+		BEFORE\ _KEY :: 0 // The first commands arrive before either key event.
+		AFTER\  _KEY :: 2 // The press and release of Command-Shift-Q.
+		sidebar := action_on(app, .Sidebar)
+		session.event(view, {kind = .Key_Press, key = .Q, mods = {.Ctrl, .Shift}, super = true})
+		session.event(view, {kind = .Key_Release, key = .Q, mods = {.Ctrl, .Shift}, super = true})
+		if !testing.expect(t, platform.inject_menu_command(view.win, "unknown", BEFORE_KEY)) do return
+		if !testing.expect(t, platform.inject_menu_command(view.win, ACTIONS[.Settings].id, BEFORE_KEY)) do return
+		if !testing.expect(t, platform.inject_menu_command(view.win, ACTIONS[.Sidebar].id, AFTER_KEY)) do return
+		session.frame(view)
+		testing.expect(t, app.settings_open, "the command before the key ran")
+		testing.expect(t, app.quit, "the key closed the app")
+		testing.expect_value(t, action_on(app, .Sidebar), sidebar)
+	}
+}
+
 @(test)
 macos_menu_uses_registered_commands_on_a_fresh_profile :: proc(t: ^testing.T) {
 	view, app := start_ui(t)
@@ -83,7 +123,7 @@ macos_menu_hides_the_fallback_after_appkit_accepts_it :: proc(t: ^testing.T) {
 	session.wait_box(view, "appmenu")
 	session.wait_box(view, "sidebar_top")
 	testing.expect(t, !platform.is_integrated_title(app.main.win))
-	darwin_menu_publish(app, app.main.win)
+	menu_publish(app, app.main.win)
 	testing.expect(t, !app.native_menu)
 
 	// The hosted Mac runner is the only test environment that opens a native window.
@@ -91,7 +131,7 @@ macos_menu_hides_the_fallback_after_appkit_accepts_it :: proc(t: ^testing.T) {
 	window := platform.open_window(APP_TITLE, app.settings.size, integrated_title = true)
 	if !testing.expect(t, window != nil) do return
 	defer platform.destroy_window(window)
-	darwin_menu_publish(app, window)
+	menu_publish(app, window)
 	if !testing.expect(t, app.native_menu) do return
 	session.wait_until(view, app, proc(view: ^session.Session, _: ^App) -> bool {
 			return session.find(view, "appmenu") == nil
