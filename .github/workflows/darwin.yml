@@ -41,6 +41,14 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - uses: ./ext/trame/.github/actions/setup-formula-darwin
+      - name: Check the pinned source and apply the window diagnostics
+        run: |
+          set -euo pipefail
+          # Only the five platform, render and toolbox sources of the diagnostic build can differ.
+          test "$(git -C ext/trame rev-parse HEAD)" = '71b76bf96b09daa81963f13eec7c0d0318883e83'
+          git -C ext/trame apply --index --unidiff-zero --whitespace=error "$PWD/.github/metal-window-proof.patch"
+          test "$(git -C ext/trame write-tree)" = 'c7ab80f4595281f7fa12e55fc448d42296658bc7'
+          git -C ext/trame diff --cached --stat
       - uses: ./ext/trame/.github/actions/build-app-darwin
         id: app
         with:

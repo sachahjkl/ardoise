@@ -1,0 +1,548 @@
+diff --git a/src/platform/window_darwin.fm b/src/platform/window_darwin.fm
+index ff68feebc3b96a1c46d0da5ea2dc10b98c830baf..13b03115974bc10d33e9b3c503d7720359b3e3e7 100644
+--- a/src/platform/window_darwin.fm
++++ b/src/platform/window_darwin.fm
+@@ -83,0 +84 @@ DARWIN_OCCLUSION_VISIBLE :: 1 << 1
++
+@@ -245,0 +247,2 @@ window_test_ready :: proc(w: ^Window, ready: bool = true) {
++Window_Capture_Area_Status :: enum { Available, No_Window, Geometry, Not_Ready, Hidden, No_Number }
++
+@@ -247 +250 @@ window_test_ready :: proc(w: ^Window, ready: bool = true) {
+-darwin_window_capture_area :: proc(handles: Surface_Handles, size: [2]int, require_ready: bool = false) -> (number: u32, bounds: Darwin_Rect, ok: bool) {
++window_capture_area :: proc(handles: Surface_Handles, size: [2]int, require_ready: bool = false) -> (number: u32, bounds: Darwin_Rect, status: Window_Capture_Area_Status) {
+@@ -249 +252 @@ darwin_window_capture_area :: proc(handles: Surface_Handles, size: [2]int, requi
+-	if window == nil do return
++	if window == nil do return 0, {}, .No_Window
+@@ -251,2 +254,3 @@ darwin_window_capture_area :: proc(handles: Surface_Handles, size: [2]int, requi
+-	if w == nil || w.closed || w.layer != handles.surface || w.size != size do return
+-	if require_ready && !w.test_ready do return
++	if w == nil || w.closed do return 0, {}, .No_Window
++	if w.layer != handles.surface || w.size != size do return 0, {}, .Geometry
++	if require_ready && !w.test_ready do return 0, {}, .Not_Ready
+@@ -255 +259 @@ darwin_window_capture_area :: proc(handles: Surface_Handles, size: [2]int, requi
+-	darwin_unsigned(window, darwin_sel("occlusionState")) & DARWIN_OCCLUSION_VISIBLE == 0 do return
++	darwin_unsigned(window, darwin_sel("occlusionState")) & DARWIN_OCCLUSION_VISIBLE == 0 do return 0, {}, .Hidden
+@@ -257 +261 @@ darwin_window_capture_area :: proc(handles: Surface_Handles, size: [2]int, requi
+-	if id == 0 do return
++	if id == 0 do return 0, {}, .No_Number
+@@ -261 +265,2 @@ darwin_window_capture_area :: proc(handles: Surface_Handles, size: [2]int, requi
+-	return u32(id), client, client.size.width > 0 && client.size.height > 0
++	status = client.size.width > 0 && client.size.height > 0 ? .Available: .Geometry
++	return u32(id), client, status
+diff --git a/src/render/metal_window_proof_darwin.fm b/src/render/metal_window_proof_darwin.fm
+index a043f9395a9876b1a9abde8a9286fafcc6ab7fe6..bfc77724a9fb29e68f28e28d7a5d9ce0f7e394ed 100644
+--- a/src/render/metal_window_proof_darwin.fm
++++ b/src/render/metal_window_proof_darwin.fm
+@@ -46,7 +46,8 @@ Metal_Window_Frame :: struct {
+-	number:  u32,
+-	bounds:  platform.Darwin_Rect,
+-	command: rawptr,
+-	texture: rawptr,
+-	size:    [2]int,
+-	nonce:   Metal_Window_Nonce,
+-	log:     bool,
++	number:   u32,
++	bounds:   platform.Darwin_Rect,
++	command:  rawptr,
++	texture:  rawptr,
++	size:     [2]int,
++	nonce:    Metal_Window_Nonce,
++	log:      bool,
++	diagnose: bool,
+@@ -63,0 +65 @@ Metal_Window_Proof :: struct {
++	diagnose:        bool, // AppKit thread only
+@@ -70,0 +73,76 @@ Metal_Window_Proof :: struct {
++// toolbox.window_test_diagnostic_line maps these wire codes to report labels.
++@(private)
++Metal_Window_Admission :: enum {
++	Admitted, No_Window, Geometry, Not_Ready, Hidden, No_Number, No_Memory, Pending_Replaced, Count,
++}
++
++@(private)
++Metal_Window_Outcome :: enum { Expired, Attempt_Limit, Replaced, GPU_Error, Canceled, Already_Matched, Matched, Count }
++
++@(private)
++Metal_Window_Capture :: enum { Not_Checked, Window_Absent, No_Image, Invalid_Size, No_Color_Space, No_Bitmap, No_Pixels, Sampled }
++
++@(private)
++Metal_Window_Contrast :: enum { Not_Checked, Insufficient, Passed }
++
++@(private)
++Metal_Window_Comparison :: struct {
++	expected_detail, required_detail, visible_detail, matched_detail, matched, required, total: int,
++	contrast: Metal_Window_Contrast,
++	passed:   int,
++}
++
++@(private)
++Metal_Window_Diagnostic :: struct {
++	outcome:      Metal_Window_Outcome,
++	capture:      Metal_Window_Capture,
++	capture_size: [2]uint,
++	comparison:   Metal_Window_Comparison,
++	gpu_state, gpu_wait, elapsed: u64,
++	attempts, captures: int,
++}
++
++@(private) metal_window_admissions: [int(Metal_Window_Admission.Count)]Atomic(bool)
++@(private) metal_window_outcomes: [int(Metal_Window_Outcome.Count)]Atomic(bool)
++
++// The launcher ignores incomplete or invalid records.
++@(private)
++metal_window_diagnostic_write :: proc(line: string) {
++	path := darwin.getenv("TRAME_WINDOW_DIAGNOSTICS")
++	if path == nil || string(path) == "" do return
++	file := os.open(string(path), { .Write, .Create, .Append }, { .Read_User, .Write_User }) or { return }
++	defer _ = os.close(file)
++	_, _ = os.write_string(file, line)
++}
++
++// The dispatch argument is a code, so it remains valid after surface destruction.
++@(private)
++metal_window_admission_write :: proc "c" (data: rawptr) {
++	push_context () {
++		buffer: [32]u8 // The tag and a single admission code fit in one record.
++		line, err := fmt.to_buffer(buffer, "admission {}\n", int(uintptr(data)))
++		if err == .None { metal_window_diagnostic_write(line) }
++	}
++}
++
++@(private)
++metal_window_admission :: proc(reason: Metal_Window_Admission, queue: rawptr = nil) {
++	if metal_window_admissions[int(reason)].exchange(true, .Acq_Rel) do return
++	worker_queue := queue == nil ?metal_global_queue(METAL_DISPATCH_DEFAULT, 0): queue
++	if worker_queue != nil { metal_dispatch(worker_queue, rawptr(uintptr(reason)), metal_window_admission_write) }
++}
++
++@(private)
++metal_window_candidate_write :: proc(diagnostic: ^Metal_Window_Diagnostic, size: [2]int) {
++	if metal_window_outcomes[int(diagnostic.outcome)].exchange(true, .Acq_Rel) do return
++	buffer: [512]u8 // Nineteen integers fit even at their maximum decimal width.
++	NS_PER_MS :: 1_000_000 // Milliseconds distinguish GPU delay from the two-second capture budget.
++	result := &diagnostic.comparison
++	line, err := fmt.to_buffer(buffer, "candidate {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
++		int(diagnostic.outcome), diagnostic.gpu_state, diagnostic.attempts, diagnostic.gpu_wait / NS_PER_MS, diagnostic.elapsed / NS_PER_MS,
++		diagnostic.captures, int(diagnostic.capture), size.x, size.y, diagnostic.capture_size.x, diagnostic.capture_size.y,
++		result.expected_detail, result.required_detail, result.visible_detail, result.matched_detail,
++		result.matched, result.required, result.total, int(result.contrast))
++	if err == .None { metal_window_diagnostic_write(line) }
++}
++
+@@ -122,0 +201,2 @@ metal_window_proof_submit :: proc(r: ^Renderer, command, staging: rawptr) {
++				path := darwin.getenv("TRAME_WINDOW_DIAGNOSTICS")
++				proof.diagnose = path != nil && string(path) != ""
+@@ -131,2 +211,15 @@ metal_window_proof_submit :: proc(r: ^Renderer, command, staging: rawptr) {
+-	number, bounds, visible := platform.darwin_window_capture_area(r.surface_handles, r.size, proof.require_ready)
+-	if !visible do return
++	diagnose := log && proof.diagnose
++	number, bounds, area := platform.window_capture_area(r.surface_handles, r.size, proof.require_ready)
++	if area != .Available {
++		if diagnose {
++			switch area {
++			case .No_Window: metal_window_admission(.No_Window)
++			case .Geometry: metal_window_admission(.Geometry)
++			case .Not_Ready: metal_window_admission(.Not_Ready)
++			case .Hidden: metal_window_admission(.Hidden)
++			case .No_Number: metal_window_admission(.No_Number)
++			case .Available:
++			}
++		}
++		return
++	}
+@@ -137 +230,4 @@ metal_window_proof_submit :: proc(r: ^Renderer, command, staging: rawptr) {
+-	if frame == nil do return
++	if frame == nil {
++		if diagnose { metal_window_admission(.No_Memory, queue) }
++		return
++	}
+@@ -139 +235,2 @@ metal_window_proof_submit :: proc(r: ^Renderer, command, staging: rawptr) {
+-	frame.log = log
++	frame.log      = log
++	frame.diagnose = diagnose
+@@ -150 +247,3 @@ metal_window_proof_submit :: proc(r: ^Renderer, command, staging: rawptr) {
+-		metal_window_frame_free((^Metal_Window_Frame)(old))
++		replaced := (^Metal_Window_Frame)(old)
++		if replaced.diagnose { metal_window_admission(.Pending_Replaced, queue) }
++		metal_window_frame_free(replaced)
+@@ -151,0 +251 @@ metal_window_proof_submit :: proc(r: ^Renderer, command, staging: rawptr) {
++	if diagnose { metal_window_admission(.Admitted, queue) }
+@@ -183 +283,3 @@ metal_window_proof_run :: proc "c" (data: rawptr) {
+-			metal_window_proof_poll(proof, frame, pid)
++			diagnostic: Metal_Window_Diagnostic
++			diagnose, size := frame.diagnose, frame.size
++			metal_window_proof_poll(proof, frame, pid, &diagnostic)
+@@ -184,0 +287 @@ metal_window_proof_run :: proc "c" (data: rawptr) {
++			if diagnose { metal_window_candidate_write(&diagnostic, size) }
+@@ -215,5 +318,13 @@ metal_window_sample_texture :: proc(frame: ^Metal_Window_Frame) {
+-metal_window_proof_poll :: proc(proof: ^Metal_Window_Proof, frame: ^Metal_Window_Frame, pid: i32) {
+-	RETRY_US :: 50_000
+-	MAX_ATTEMPTS :: 40
+-	DEADLINE_NS :: u64(RETRY_US * MAX_ATTEMPTS) * 1_000
+-	start := darwin.clock_gettime_nsec_np(darwin.CLOCK_MONOTONIC)
++metal_window_proof_poll :: proc(proof: ^Metal_Window_Proof, frame: ^Metal_Window_Frame, pid: i32, diagnostic: ^Metal_Window_Diagnostic) {
++	RETRY_US :: 50_000 // Allow WindowServer to publish a later composition without busy polling.
++	MAX_ATTEMPTS :: 40 // Forty waits match the two-second capture budget.
++	NS_PER_US :: 1_000 // The monotonic clock reports nanoseconds. The retry interval uses microseconds.
++	DEADLINE_NS :: u64(RETRY_US * MAX_ATTEMPTS) * NS_PER_US
++	start        := darwin.clock_gettime_nsec_np(darwin.CLOCK_MONOTONIC)
++	gpu_finished := false
++	defer {
++		if frame.diagnose && diagnostic.outcome != .Matched {
++			diagnostic.elapsed = darwin.clock_gettime_nsec_np(darwin.CLOCK_MONOTONIC) - start
++			if !gpu_finished { diagnostic.gpu_wait = diagnostic.elapsed }
++		}
++	}
+@@ -222,3 +333,7 @@ metal_window_proof_poll :: proc(proof: ^Metal_Window_Proof, frame: ^Metal_Window
+-		if proof.canceled.load(.Acquire) do return
+-		if proof.matched.load(.Acquire) > 0 && (!frame.log || metal_window_proved.load(.Acquire)) do return
+-		if darwin.clock_gettime_nsec_np(darwin.CLOCK_MONOTONIC) - start >= DEADLINE_NS do return
++		if proof.canceled.load(.Acquire) { diagnostic.outcome = .Canceled; return }
++		if proof.matched.load(.Acquire) > 0 && (!frame.log || metal_window_proved.load(.Acquire)) {
++			diagnostic.outcome = .Already_Matched
++			return
++		}
++		elapsed := darwin.clock_gettime_nsec_np(darwin.CLOCK_MONOTONIC) - start
++		if elapsed >= DEADLINE_NS { diagnostic.outcome = .Expired; return }
+@@ -226 +341,14 @@ metal_window_proof_poll :: proc(proof: ^Metal_Window_Proof, frame: ^Metal_Window
+-		if state == api.MTLCommandBufferStatusError { metal_trace_failure(frame.command, "window"); return }
++		if frame.diagnose {
++			// Zero means the worker did not read a Metal status.
++			diagnostic.gpu_state = 1 + min(u64(state), u64(api.MTLCommandBufferStatusError) + 1)
++			diagnostic.attempts += 1
++			if !gpu_finished && (state == api.MTLCommandBufferStatusCompleted || state == api.MTLCommandBufferStatusError) {
++				diagnostic.gpu_wait = elapsed
++				gpu_finished        = true
++			}
++		}
++		if state == api.MTLCommandBufferStatusError {
++			diagnostic.outcome = .GPU_Error
++			metal_trace_failure(frame.command, "window")
++			return
++		}
+@@ -231 +359,5 @@ metal_window_proof_poll :: proc(proof: ^Metal_Window_Proof, frame: ^Metal_Window
+-			if metal_window_visible(frame, pid) { matched = metal_window_capture_matches(frame) }
++			if metal_window_visible(frame, pid) {
++				matched = metal_window_capture_matches(frame, diagnostic)
++			} else {
++				diagnostic.capture = .Window_Absent
++			}
+@@ -234,0 +367,2 @@ metal_window_proof_poll :: proc(proof: ^Metal_Window_Proof, frame: ^Metal_Window
++				diagnostic.outcome = .Matched
++				if frame.diagnose { diagnostic.elapsed = darwin.clock_gettime_nsec_np(darwin.CLOCK_MONOTONIC) - start }
+@@ -239,2 +373,8 @@ metal_window_proof_poll :: proc(proof: ^Metal_Window_Proof, frame: ^Metal_Window
+-					if err == .None && !metal_window_proved.exchange(true, .Acq_Rel) {
+-						if !metal_window_save(frame, pid) {
++					if err == .None {
++						if metal_window_proved.exchange(true, .Acq_Rel) {
++							diagnostic.outcome = .Already_Matched
++							return
++						}
++						saved := metal_window_save(frame, pid)
++						if frame.diagnose { metal_window_candidate_write(diagnostic, frame.size) }
++						if !saved {
+@@ -250 +390 @@ metal_window_proof_poll :: proc(proof: ^Metal_Window_Proof, frame: ^Metal_Window
+-			if proof.pending.load(.Acquire) != rawptr(proof) do return
++			if proof.pending.load(.Acquire) != rawptr(proof) { diagnostic.outcome = .Replaced; return }
+@@ -253,0 +394,2 @@ metal_window_proof_poll :: proc(proof: ^Metal_Window_Proof, frame: ^Metal_Window
++
++	diagnostic.outcome = .Attempt_Limit
+@@ -300 +442,2 @@ metal_window_visible :: proc(frame: ^Metal_Window_Frame, pid: i32) -> bool {
+-metal_window_capture_matches :: proc(frame: ^Metal_Window_Frame) -> int {
++metal_window_capture_matches :: proc(frame: ^Metal_Window_Frame, diagnostic: ^Metal_Window_Diagnostic) -> int {
++	diagnostic.captures += 1
+@@ -304 +447 @@ metal_window_capture_matches :: proc(frame: ^Metal_Window_Frame) -> int {
+-	if image == nil do return 0
++	if image == nil { diagnostic.capture = .No_Image; return 0 }
+@@ -307 +450,5 @@ metal_window_capture_matches :: proc(frame: ^Metal_Window_Frame) -> int {
+-	if width == 0 || height == 0 || width > METAL_TEXTURE_LIMIT || height > METAL_TEXTURE_LIMIT do return 0
++	diagnostic.capture_size = {width, height}
++	if width == 0 || height == 0 || width > METAL_TEXTURE_LIMIT || height > METAL_TEXTURE_LIMIT {
++		diagnostic.capture = .Invalid_Size
++		return 0
++	}
+@@ -309 +456 @@ metal_window_capture_matches :: proc(frame: ^Metal_Window_Frame) -> int {
+-	if space == nil do return 0
++	if space == nil { diagnostic.capture = .No_Color_Space; return 0 }
+@@ -314 +461 @@ metal_window_capture_matches :: proc(frame: ^Metal_Window_Frame) -> int {
+-	if ctx == nil do return 0
++	if ctx == nil { diagnostic.capture = .No_Bitmap; return 0 }
+@@ -318 +465 @@ metal_window_capture_matches :: proc(frame: ^Metal_Window_Frame) -> int {
+-	if pixels == nil do return 0
++	if pixels == nil { diagnostic.capture = .No_Pixels; return 0 }
+@@ -325 +472,3 @@ metal_window_capture_matches :: proc(frame: ^Metal_Window_Frame) -> int {
+-	return metal_window_samples_match(frame.samples, actual)
++	diagnostic.capture    = .Sampled
++	diagnostic.comparison = metal_window_compare_samples(frame.samples, actual, frame.diagnose)
++	return diagnostic.comparison.passed
+@@ -329,7 +478,11 @@ metal_window_capture_matches :: proc(frame: ^Metal_Window_Frame) -> int {
+-metal_window_samples_match :: proc(expected, actual: []Metal_Window_Pixel) -> int {
+-	TOLERANCE :: 24
+-	MIN_DETAIL :: 32
+-	DETAIL_PERCENT :: 90
+-	FRAME_PERCENT :: 98
+-	if len(expected) != len(actual) || len(expected) < MIN_DETAIL do return 0
+-	background := expected[len(expected) - 1]
++metal_window_compare_samples :: proc(expected, actual: []Metal_Window_Pixel, measure_visible: bool) -> (result: Metal_Window_Comparison) {
++	TOLERANCE :: 24 // Allow channel differences from WindowServer color conversion.
++	MIN_DETAIL :: 32 // An isolated bright or dark spot cannot prove a frame.
++	DETAIL_PERCENT :: 90 // A small number of resampled glyph edges can differ.
++
++	FRAME_PERCENT :: 98 // Most of the client area must show the submitted frame.
++	MIN_CONTRAST :: 2 * TOLERANCE // Separate detail from the color matching allowance.
++	if len(expected) != len(actual) || len(expected) < MIN_DETAIL do return
++	result.total        = len(expected)
++	background         := expected[len(expected) - 1]
++	visible_background := actual[len(actual) - 1]
+@@ -337 +489,0 @@ metal_window_samples_match :: proc(expected, actual: []Metal_Window_Pixel) -> in
+-	foreground, matched_detail, matched := 0, 0, 0
+@@ -341 +493 @@ metal_window_samples_match :: proc(expected, actual: []Metal_Window_Pixel) -> in
+-		contrast, delta := 0, 0
++		contrast, delta, visible_contrast := 0, 0, 0
+@@ -345,0 +498,3 @@ metal_window_samples_match :: proc(expected, actual: []Metal_Window_Pixel) -> in
++			if measure_visible {
++				visible_contrast = max(visible_contrast, abs(int(got[channel]) - int(visible_background[channel])))
++			}
+@@ -348 +503,2 @@ metal_window_samples_match :: proc(expected, actual: []Metal_Window_Pixel) -> in
+-		if contrast > 2 * TOLERANCE { foreground += 1 }
++		if contrast > MIN_CONTRAST { result.expected_detail += 1 }
++		if visible_contrast > MIN_CONTRAST { result.visible_detail += 1 }
+@@ -350,2 +506,2 @@ metal_window_samples_match :: proc(expected, actual: []Metal_Window_Pixel) -> in
+-		matched += 1
+-		if contrast > 2 * TOLERANCE { matched_detail += 1 }
++		result.matched += 1
++		if contrast > MIN_CONTRAST { result.matched_detail += 1 }
+@@ -358,2 +514,4 @@ metal_window_samples_match :: proc(expected, actual: []Metal_Window_Pixel) -> in
+-	if matched_detail < MIN_DETAIL || matched_detail * 100 < foreground * DETAIL_PERCENT ||
+-	matched * 100 < len(expected) * FRAME_PERCENT do return 0
++	PERCENT_SCALE :: 100 // Round each required count up to the first whole sample that meets the percentage.
++	result.required_detail = max(MIN_DETAIL, (result.expected_detail * DETAIL_PERCENT + PERCENT_SCALE - 1) / PERCENT_SCALE)
++	result.required        = (result.total * FRAME_PERCENT + PERCENT_SCALE - 1) / PERCENT_SCALE
++	if result.matched_detail < result.required_detail || result.matched < result.required do return
+@@ -361,0 +520,2 @@ metal_window_samples_match :: proc(expected, actual: []Metal_Window_Pixel) -> in
++	result.contrast = .Insufficient
++
+@@ -372 +532 @@ metal_window_samples_match :: proc(expected, actual: []Metal_Window_Pixel) -> in
+-		for level := len(counts) - 1; level > low + 2 * TOLERANCE; level -= 1 {
++		for level := len(counts) - 1; level > low + MIN_CONTRAST; level -= 1 {
+@@ -374 +534,5 @@ metal_window_samples_match :: proc(expected, actual: []Metal_Window_Pixel) -> in
+-			if light >= MIN_DETAIL do return matched_detail
++			if light >= MIN_DETAIL {
++				result.contrast = .Passed
++				result.passed   = result.matched_detail
++				return
++			}
+@@ -378 +542 @@ metal_window_samples_match :: proc(expected, actual: []Metal_Window_Pixel) -> in
+-	return 0
++	return
+diff --git a/src/render/metal_window_proof_test_darwin.fm b/src/render/metal_window_proof_test_darwin.fm
+index b2d99ed8a55ebbab662f38e06dc23cda2c81c87e..f94bd0f640672b684faaea0fc70f5ef6719e92e8 100644
+--- a/src/render/metal_window_proof_test_darwin.fm
++++ b/src/render/metal_window_proof_test_darwin.fm
+@@ -50,0 +51,4 @@ metal_window_samples_require_matching_detail :: proc(t: ^testing.T) {
++	DETAIL\ _COUNT :: 64 // Twice the minimum gives room to test the percentage rule.
++	REQUIRED_COUNT :: 58 // Ninety percent of 64 rounds up to 58 samples.
++	GLYPH :: Metal_Window_Pixel {40, 100, 230, 255} // At least one channel differs from the background by more than twice the tolerance.
++	BACKGROUND :: Metal_Window_Pixel {20, 20, 20, 255}
+@@ -53 +57 @@ metal_window_samples_require_matching_detail :: proc(t: ^testing.T) {
+-		pixel = i < 64 ? {40, 100, 230, 255}: {20, 20, 20, 255}
++		pixel = i < DETAIL_COUNT ?GLYPH: BACKGROUND
+@@ -56,2 +60,20 @@ metal_window_samples_require_matching_detail :: proc(t: ^testing.T) {
+-	actual = expected
+-	testing.expect_value(t, metal_window_samples_match(expected, actual), 64)
++	actual   = expected
++	visible := metal_window_compare_samples(expected, actual, true)
++	testing.expect_value(t, visible.passed, DETAIL_COUNT)
++	testing.expect_value(t, visible.expected_detail, DETAIL_COUNT)
++	testing.expect_value(t, visible.visible_detail, DETAIL_COUNT)
++	testing.expect_value(t, visible.matched_detail, DETAIL_COUNT)
++	testing.expect_value(t, visible.required_detail, REQUIRED_COUNT)
++	testing.expect_value(t, visible.matched, METAL_WINDOW_SAMPLES)
++	testing.expect_value(t, visible.contrast, .Passed)
++
++	// Recording the visible detail must not change which captures pass.
++	for measure in [false, true] {
++		actual = expected
++
++		for &pixel in actual[REQUIRED_COUNT:DETAIL_COUNT] { pixel = BACKGROUND }
++
++		testing.expect_value(t, metal_window_compare_samples(expected, actual, measure).passed, REQUIRED_COUNT)
++		actual[REQUIRED_COUNT - 1] = BACKGROUND
++		testing.expect_value(t, metal_window_compare_samples(expected, actual, measure).passed, 0)
++	}
+@@ -60 +82 @@ metal_window_samples_require_matching_detail :: proc(t: ^testing.T) {
+-	for &pixel in actual { pixel = { 20, 20, 20, 255 } }
++	for &pixel in actual { pixel = BACKGROUND }
+@@ -62,2 +84,6 @@ metal_window_samples_require_matching_detail :: proc(t: ^testing.T) {
+-	testing.expect_value(t, metal_window_samples_match(expected, actual), 0)
+-	testing.expect_value(t, metal_window_samples_match(actual, actual), 0)
++	missing := metal_window_compare_samples(expected, actual, true)
++	testing.expect_value(t, missing.passed, 0)
++	testing.expect_value(t, missing.visible_detail, 0)
++	testing.expect_value(t, missing.matched_detail, 0)
++	testing.expect(t, missing.matched >= missing.required)
++	testing.expect_value(t, metal_window_compare_samples(actual, actual, true).passed, 0)
+@@ -66 +92 @@ metal_window_samples_require_matching_detail :: proc(t: ^testing.T) {
+-	for i in 64..<128 { actual[i] = expected[0] }
++	for i in DETAIL_COUNT..<2 * DETAIL_COUNT { actual[i] = GLYPH }
+@@ -68 +94,4 @@ metal_window_samples_require_matching_detail :: proc(t: ^testing.T) {
+-	testing.expect_value(t, metal_window_samples_match(expected, actual), 0)
++	displaced := metal_window_compare_samples(expected, actual, true)
++	testing.expect_value(t, displaced.passed, 0)
++	testing.expect_value(t, displaced.visible_detail, DETAIL_COUNT)
++	testing.expect_value(t, displaced.matched_detail, 0)
+@@ -72,2 +101,34 @@ metal_window_samples_require_matching_detail :: proc(t: ^testing.T) {
+-	actual[len(actual) - 1] = {220, 220, 220, 255}
+-	testing.expect_value(t, metal_window_samples_match(actual, actual), 0)
++	actual[len(actual) - 1] = GLYPH
++	testing.expect_value(t, metal_window_compare_samples(actual, actual, true).passed, 0)
++}
++
++@(test)
++metal_window_samples_distinguish_sparse_detail_and_low_contrast :: proc(t: ^testing.T) {
++	expected, actual: [METAL_WINDOW_SAMPLES]Metal_Window_Pixel
++	MIN_DETAIL :: 32 // Require the last sample that separates sparse output from a valid capture.
++	SPARSE_COUNT :: MIN_DETAIL - 1
++	BRIGHT :: Metal_Window_Pixel {60, 60, 60, 255} // The 60-level contrast exceeds twice the channel tolerance.
++	DIM :: Metal_Window_Pixel {40, 40, 40, 255} // Within tolerance of the expected glyph.
++	GRAY :: Metal_Window_Pixel {24, 24, 24, 255} // At the tolerance from black. Only 16 levels separate it from the dim glyph.
++
++	for &pixel in expected[:SPARSE_COUNT] { pixel = BRIGHT }
++
++	sparse := metal_window_compare_samples(expected, expected, true)
++	testing.expect_value(t, sparse.passed, 0)
++	testing.expect_value(t, sparse.matched, METAL_WINDOW_SAMPLES)
++	testing.expect_value(t, sparse.expected_detail, SPARSE_COUNT)
++	testing.expect_value(t, sparse.visible_detail, SPARSE_COUNT)
++	testing.expect_value(t, sparse.matched_detail, SPARSE_COUNT)
++	testing.expect_value(t, sparse.required_detail, MIN_DETAIL)
++	testing.expect_value(t, sparse.contrast, .Not_Checked)
++
++	expected[SPARSE_COUNT] = BRIGHT
++	testing.expect_value(t, metal_window_compare_samples(expected, expected, true).passed, MIN_DETAIL)
++
++	for &pixel, i in actual { pixel = i < MIN_DETAIL ?DIM: GRAY }
++
++	flat := metal_window_compare_samples(expected, actual, true)
++	testing.expect_value(t, flat.passed, 0)
++	testing.expect_value(t, flat.matched, METAL_WINDOW_SAMPLES)
++	testing.expect_value(t, flat.matched_detail, MIN_DETAIL)
++	testing.expect_value(t, flat.contrast, .Insufficient)
+diff --git a/src/toolbox/window_darwin.fm b/src/toolbox/window_darwin.fm
+index f313fb146289516384ccc5c03bc9838d2c22cc84..b9a176e934055275836fe9355e4a1d43c8aacd62 100644
+--- a/src/toolbox/window_darwin.fm
++++ b/src/toolbox/window_darwin.fm
+@@ -4,0 +5 @@ hex :: #import "std:encoding/base"
++json :: #import "std:encoding/json"
+@@ -67,0 +69,67 @@ window_test_read_marker :: proc(log, expected: string) -> (found: bool, why: str
++// Decode only the proof protocol. No string from the child becomes part of the CI output.
++@(private)
++window_test_diagnostic_line :: proc(record: string) -> (line: string, index: int) {
++	TAG :: "trame-metal-proof/v1"
++	ADMISSIONS :: ["admitted", "no_window", "geometry", "not_ready", "hidden", "no_number", "no_memory", "pending_replaced"]
++	OUTCOMES :: ["expired", "attempt_limit", "replaced", "gpu_error", "canceled", "already_matched", "matched"]
++	GPU_STATES :: ["unread", "not_enqueued", "enqueued", "committed", "scheduled", "completed", "error", "unknown"]
++	CAPTURE_RESULTS :: ["unchecked", "window_absent", "no_image", "invalid_size", "no_color_space", "no_bitmap", "no_pixels", "sampled"]
++	CONTRAST :: ["unchecked", "insufficient", "passed"]
++
++	if strings.has_prefix(record, "admission ") {
++		code, ok := json.parse_number_u64(record[len("admission "):])
++		if !ok || code >= len(ADMISSIONS) do return "", 0
++		return fmt.temp("{} admission={}\n", TAG, ADMISSIONS[code]), int(code)
++	}
++	if !strings.has_prefix(record, "candidate ") do return "", 0
++	rest := record[len("candidate "):]
++	values: [19]u64 // The candidate record has one decimal token for each field below.
++
++	for &value, i in values {
++		end := strings.index_byte(rest, ' ')
++		if (end < 0) != (i == len(values) - 1) do return "", 0
++		field      := end < 0 ?rest: rest[:end]
++		number, ok := json.parse_number_u64(field)
++		if !ok do return "", 0
++		value = number
++		rest  = rest[end + 1:]
++	}
++
++	outcome, gpu, capture, contrast := values[0], values[1], values[6], values[18]
++	if outcome >= len(OUTCOMES) || gpu >= len(GPU_STATES) || capture >= len(CAPTURE_RESULTS) ||
++	contrast >= len(CONTRAST) do return "", 0
++	line = fmt.temp("{} candidate={} gpu={} polls={} gpu_wait_ms={} elapsed_ms={} captures={} capture={} submitted={}x{} captured={}x{} expected_detail={} required_detail={} visible_detail={} matched_detail={} matched={} required={} samples={} contrast={}\n",
++		TAG, OUTCOMES[outcome], GPU_STATES[gpu], values[2], values[3], values[4], values[5], CAPTURE_RESULTS[capture],
++		values[7], values[8], values[9], values[10], values[11], values[12], values[13], values[14],
++		values[15], values[16], values[17], CONTRAST[contrast])
++	return line, len(ADMISSIONS) + int(outcome)
++}
++
++@(private)
++window_test_diagnostics :: proc(path: string) {
++	// Eight admission and seven candidate records fit within this bound.
++	REPORT_LIMIT :: 4 * 1024
++	bytes: [REPORT_LIMIT]u8
++	length := 0
++	if file, err := os.open(path); err == .None {
++		length, _ = os.read(file, bytes)
++		_         = os.close(file)
++	}
++	rest := string(bytes[:length])
++	seen: u32
++
++	for {
++		end := strings.index_byte(rest, '\n')
++		if end < 0 do break
++		line, index := window_test_diagnostic_line(rest[:end])
++		rest         = rest[end + 1:]
++		if line == "" do continue
++		bit := u32(1) << uint(index)
++		if seen & bit != 0 do continue
++		seen |= bit
++		_     = os.write_standard_output(line)
++	}
++
++	if seen == 0 { _ = os.write_standard_output("trame-metal-proof/v1 unavailable\n") }
++}
++
+@@ -181,4 +249,5 @@ window_test :: proc(bundle: string, screenshot: string = "", arguments: []string
+-	nonce   := hex.hex_encode(random, false, a) or { return "cannot encode the window test nonce" }
+-	log     := fmt.temp("{}/application.log", dir)
+-	png     := screenshot == "" ?"": fmt.temp("{}/window.png", dir)
+-	command := collections.Array(string) {allocator = a}
++	nonce       := hex.hex_encode(random, false, a) or { return "cannot encode the window test nonce" }
++	log         := fmt.temp("{}/application.log", dir)
++	diagnostics := fmt.temp("{}/metal-proof", dir)
++	png         := screenshot == "" ?"": fmt.temp("{}/window.png", dir)
++	command     := collections.Array(string) {allocator = a}
+@@ -187 +256,2 @@ window_test :: proc(bundle: string, screenshot: string = "", arguments: []string
+-			"--env", fmt.temp("TRAME_WINDOW_PNG={}", png), "--env", require_ready ?"TRAME_WINDOW_READY=1": "TRAME_WINDOW_READY=0", "--stderr", log}) != nil do return "cannot prepare window test"
++			"--env", fmt.temp("TRAME_WINDOW_PNG={}", png), "--env", require_ready ?"TRAME_WINDOW_READY=1": "TRAME_WINDOW_READY=0",
++			"--env", fmt.temp("TRAME_WINDOW_DIAGNOSTICS={}", diagnostics), "--stderr", log}) != nil do return "cannot prepare window test"
+@@ -193,0 +264 @@ window_test :: proc(bundle: string, screenshot: string = "", arguments: []string
++	defer window_test_diagnostics(diagnostics)
+diff --git a/src/toolbox/window_darwin_test.fm b/src/toolbox/window_darwin_test.fm
+index 546dfc49a7a01ea555bc7978f63a8a2de6b03f37..2a47e06df1b32a3cc9ab3048b90983478272f264 100644
+--- a/src/toolbox/window_darwin_test.fm
++++ b/src/toolbox/window_darwin_test.fm
+@@ -16 +16 @@ window_test_keeps_fixture_values_in_single_arguments :: proc(t: ^testing.T) {
+-	for invalid in ["HOME", "=empty", "HOME=a\x00b", "TRAME_WINDOW_READY=0", "TRAME_WINDOW_TEST=other", "OTHER=1", "--args=value", "HOME=two"] {
++	for invalid in ["HOME", "=empty", "HOME=a\x00b", "TRAME_WINDOW_READY=0", "TRAME_WINDOW_TEST=other", "TRAME_WINDOW_DIAGNOSTICS=other", "OTHER=1", "--args=value", "HOME=two"] {
+@@ -29,0 +30,19 @@ window_test_keeps_fixture_values_in_single_arguments :: proc(t: ^testing.T) {
++@(test)
++window_test_formats_only_known_proof_diagnostics :: proc(t: ^testing.T) {
++	NOT_READY :: "admission 3" // The producer uses the ordinal of Not_Ready in the admission record.
++	// All pixels agree, but a sparse frame with 26 details misses the 32-sample minimum.
++	EXPIRED :: "candidate 0 5 39 150 2000 36 7 1280 800 1280 800 26 32 26 26 10240 10036 10240 0"
++	admission, _ := window_test_diagnostic_line(NOT_READY)
++	testing.expect_value(t, admission, "trame-metal-proof/v1 admission=not_ready\n")
++	candidate, _ := window_test_diagnostic_line(EXPIRED)
++	testing.expect_value(t, candidate, "trame-metal-proof/v1 candidate=expired gpu=completed polls=39 gpu_wait_ms=150 elapsed_ms=2000 captures=36 capture=sampled submitted=1280x800 captured=1280x800 expected_detail=26 required_detail=32 visible_detail=26 matched_detail=26 matched=10240 required=10036 samples=10240 contrast=unchecked\n")
++
++	for invalid in ["admission 8", "admission 0 extra", "admission 00", "admission 0123456789abcdef0123456789abcdef",
++		"candidate 0 5 39 150 2000 36 7 1280 800 1280 800 26 32 26 26 10240 10036 10240",
++		"candidate 0 5 39 150 2000 36 7 1280 800 1280 800 26 32 26 26 10240 10036 10240 3",
++		"candidate 0 5 39 150 2000 36 7 1280 800 1280 800 26 32 26 26 10240 10036 10240 0 PATH=/private"] {
++		line, _ := window_test_diagnostic_line(invalid)
++		testing.expect_value(t, line, "")
++	}
++}
++
+@@ -37,0 +57 @@ window_test_requires_the_complete_launch_marker :: proc(t: ^testing.T) {
++

@@ -34,6 +34,9 @@ Pass the profile through Trame's explicit LaunchServices environment. The runner
 
 For the diagnostic run, compare the first launch with two launches of the same installed bundle.
 Each launch uses a new Rex server, profile and destination. Each must pass the complete check.
+Only the diagnostic branch applies the Metal probe to the pinned Trame source on the isolated Mac.
+Verify both Git trees. Keep the same packaged process, comparison thresholds, deadlines and exit requirements.
+Correlate the application stages with the last sample counts and the candidate outcome from the capture worker.
 Print the first observation of each diagnostic stage from a private file on both success and failure.
 The stage numbers give observation order. The build numbers distinguish separate UI builds.
 The stages separate launch and native window events from the Rex model, pane load, font, keyboard focus and glyph draw.
