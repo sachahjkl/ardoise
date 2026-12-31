@@ -27,9 +27,13 @@ Every terminal session you have, on this computer and on the others, in one wind
 - **Instant and smooth.** The window shows its prompt before you can look for it, and a flood of output never freezes
   it (src/md/features/budgets.md).
 
-One file for Windows and Linux, in English and in French. It installs itself and updates itself.
-On Apple Silicon macOS 13 or later, install Ardoise from its disk image. Connect to a running Rex server.
-Automatic discovery can use the official Rex bundle on macOS 15 or later. Explicit connections also work on macOS 13 and 14.
+The [stable releases](https://github.com/sachahjkl/ardoise/releases/latest) cover Windows and Linux.
+Ardoise installs and updates itself on these systems. It supports English and French.
+
+On Apple Silicon with macOS 13 or later, use the disk image from an
+[Apple Silicon development build](https://github.com/sachahjkl/ardoise/actions/workflows/darwin.yml).
+Connect to a running Rex server with `-S` or `REX_SERVER`. This also works on macOS 13 and 14.
+Automatic discovery through the official Rex app requires macOS 15 or later.
 
 ## Work across terminals
 
