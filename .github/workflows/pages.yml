@@ -9,29 +9,37 @@ on:
       - "site/**"
       - "CHANGELOG.md"
       - "tools/ardoisetool/**"
+      - "ext/trame"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
+    if: >-
+      github.ref == 'refs/heads/master' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      ready: ${{ steps.downloads.outputs.ready }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/heads/master
+          fetch-depth: 0
+          persist-credentials: false
           submodules: recursive
-      - uses: actions/configure-pages@v5
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@v6.2.0
       - run: |
           nix develop --command sh -c '
@@ -42,8 +50,23 @@ jobs:
             rm -f build/ardoisetool.o
             ./build/ardoisetool site build site _site
           '
+      - id: downloads
+        uses: ./ext/trame/.github/actions/check-site-release
       - uses: actions/upload-pages-artifact@v3
+        if: steps.downloads.outputs.ready == 'true'
         with:
           path: _site
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4

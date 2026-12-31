@@ -29,6 +29,18 @@ Linux PTY at 1 GiB/s and more; a fixed figure would hide where the limit is.
 - **Least damage**: an echoed key records one row; a frame at rest records none.
 - **Parallel start**: the trace of `--trace-start` shows the server asked before the first frame.
 
+`First_Frame` marks the first picture submitted by the main window. `First_Glyphs` marks the first submitted picture
+with terminal glyphs in any window. A build can finish while Metal still waits for a drawable. Pair the terminal
+draw callback with the same window's `Host.picture_submitted` in `after_frame`. Trame reports an accepted
+presentation for a native window and a final GPU submission for an offscreen target.
+
+Consume the glyph draw even when submission fails. A later blank picture cannot confirm it. If the native event loop
+runs a nested frame before `after_frame`, give it its own glyph draw. Restore the outer draw when the nested frame ends.
+
+The interface submits the report to a worker after both picture marks exist. At close, the shutdown worker drains
+accepted work and writes the report if no worker wrote it. If startup ended early, the report lists the marks reached.
+The report keeps the same names, order and units.
+
 ## Measured
 
 Filled by `ardoisetool bench` on the reference machine; each row says the build and the date of its run.

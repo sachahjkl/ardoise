@@ -38,8 +38,6 @@ licence, whose text follows. This file is written by the notices command of the 
   - once_cell 1.21.4: MIT OR Apache-2.0
   - potential_utf 0.1.6: Unicode-3.0
   - read-fonts 0.46.0: MIT OR Apache-2.0
-  - serde 1.0.229: MIT OR Apache-2.0
-  - serde_core 1.0.229: MIT OR Apache-2.0
   - skrifa 0.49.0: MIT OR Apache-2.0
   - smallvec 1.16.4: MIT OR Apache-2.0
   - stable_deref_trait 1.2.1: MIT OR Apache-2.0
@@ -1510,7 +1508,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 
 ================================================================================
-libc 0.2.191, serde 1.0.229, serde_core 1.0.229
+libc 0.2.191
 ================================================================================
 
 Apache License
@@ -2221,7 +2219,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-once_cell 1.21.4, serde 1.0.229, serde_core 1.0.229
+once_cell 1.21.4
 ================================================================================
 
 Permission is hereby granted, free of charge, to any

@@ -28,6 +28,21 @@ Tab_Window :: struct {
 
 tab_instance :: proc(a: Tab_Address) -> string { return fmt.temp("{}-{}-{}", a.host, a.session, a.tab) }
 
+terminal_view_windows :: proc(shared: ^host.Shared) -> ui.View_Windows {
+	windows := host.view_windows(shared)
+	if !trace_on do return windows
+	windows.open = proc(user: rawptr, ask: ui.View_Window_Ask) -> (^ui.State, ^platform.Window, rawptr) {
+		backend := host.view_windows((^host.Shared)(user))
+		state, win, handle := backend.open(user, ask)
+		if handle != nil {
+			(^host.View_Window)(handle).host.after_frame = trace_after_frame
+			win.on_frame = trace_host_paint
+		}
+		return state, win, handle
+	}
+	return windows
+}
+
 tab_windows_init :: proc(app: ^App) {
 	terminal_drop_enable(app.main.win)
 	app.tab_windows = collections.array_make(Tab_Window, 0, os.heap_allocator())

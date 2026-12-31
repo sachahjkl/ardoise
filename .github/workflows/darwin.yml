@@ -161,6 +161,8 @@ jobs:
             grep -Fx "PASS $expected FAIL 0 TOTAL $expected" "$log"
           }
           check_tests src darwin_ 7
+          # A held build and a detached view must not confirm the main window's picture.
+          check_tests src start_trace_ 3
           check_tests src_termview darwin_ 1
           check_tests src_termview an_echo_records_one_picture 1
           check_tests src_rex darwin_ 20

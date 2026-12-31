@@ -17,7 +17,8 @@ build :: proc(v: ^View, style: Style, take_focus: bool = false, zoom_key: string
 	v.style = style
 	_       = ui.zoom_zone(&v.zone, zoom_key)
 	zoom_follow(v)
-	s := ui.current_state()
+	s       := ui.current_state()
+	v.window = s != nil ?s.window: nil
 	// (the grid takes its new size once the zoom rests: a frame then, with no input to wake it)
 	if s != nil && v.zoom_ms != 0 {
 		if left := ZOOM_REST_MS - (ui.now_ms() - v.zoom_ms); left > 0 { ui.wake_within(s, int(math.ceiling(left)) + 1) }
@@ -230,9 +231,12 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		}
 	}
 
-	// The installed-window callback runs before drawing. Let it see the first frame with terminal text.
-	if !had_text && v.text_drawn {
-		if state := ui.current_state(); state != nil { ui.wake_within(state, 0) }
+	if v.text_drawn {
+		if st.glyphs_drawn != nil && v.window != nil { st.glyphs_drawn(v.window) }
+		// The installed-window callback runs before drawing. Let it see the first frame with terminal text.
+		if !had_text {
+			if state := ui.current_state(); state != nil { ui.wake_within(state, 0) }
+		}
 	}
 	find_draw(v, dc, origin.x, top)
 	link_draw(v, dc, origin.x, top)

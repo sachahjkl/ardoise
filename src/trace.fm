@@ -1,11 +1,13 @@
 #module ardoise
 
-// --trace-start: the start's steps, each with its time since the process began, on the standard error once the first
-// glyphs of a shell are drawn. The order is the budget's structural test: the server is asked before the window opens
-// (src/md/features/budgets.md). Marks are atomic stores: any thread marks its step.
+// --trace-start: the start's steps, each with its time since the process began (src/md/features/budgets.md).
+// Any thread can mark a step. Only a worker writes the report.
 
 fmt :: #import "std:format"
 time :: #import "std:temporal"
+host :: #import "trame:host"
+platform :: #import "trame:platform"
+ui :: #import "trame:ui"
 
 Trace_Step :: enum u8 {
 	Process, // main began
@@ -19,7 +21,9 @@ Trace_Step :: enum u8 {
 
 trace_on: bool
 @(private = "file") trace_ticks: [Trace_Step]Atomic(i64) // nanoseconds of time.monotonic_now, 0: not yet
-@(private = "file") trace_said: bool
+@(private = "file") trace_said: Atomic(bool)
+@(private = "file") trace_queued: bool
+@(private = "file") trace_glyph_window: ^platform.Window
 
 @(private = "file")
 TRACE_STEP_NAMES := [Trace_Step]string {
@@ -37,23 +41,57 @@ trace_mark :: proc(step: Trace_Step) {
 	_, _ = trace_ticks[step].compare_exchange(0, now, .Acq_Rel, .Relaxed)
 }
 
-// (a bench that starts the window ten times in one process: each start's trace from zero)
+// Reset only when no producer or report worker is active.
 trace_reset :: proc "contextless" () {
 	for step in Trace_Step { trace_ticks[step].store(0, .Release) }
+
+	trace_said.store(false, .Relaxed)
+	trace_queued       = false
+	trace_glyph_window = nil
 }
 
 trace_at :: proc(step: Trace_Step) -> (ms: f64, ok: bool) {
 	t     := trace_ticks[step].load(.Acquire)
 	start := trace_ticks[.Process].load(.Acquire)
 	if t == 0 || start == 0 do return
-	return f64(t - start) / 1e6, true
+	return f64(t - start) / f64(time.Millisecond), true
 }
 
-// (the interface's thread, once: the trace to the standard error, after the first glyphs)
-trace_report :: proc() {
-	if !trace_on || trace_said do return
-	if _, done := trace_at(.First_Glyphs); !done { return }
-	trace_said = true
+trace_draw_glyphs :: proc(window: ^platform.Window) {
+	if trace_ticks[.First_Glyphs].load(.Relaxed) == 0 { trace_glyph_window = window }
+}
+
+trace_host_paint :: proc(user: rawptr) {
+	// A native title change can run a frame before the outer frame reaches after_frame.
+	outer := trace_glyph_window
+	trace_glyph_window = nil
+	defer trace_glyph_window = outer
+	host.host_paint(user)
+}
+
+trace_after_frame :: proc(h: ^host.Host) {
+	if !trace_on do return
+	glyphs := trace_glyph_window == h.win
+	if glyphs { trace_glyph_window = nil }
+	if !h.picture_submitted do return
+	if h == h.shared.main && trace_ticks[.First_Frame].load(.Relaxed) == 0 {
+		trace_mark(.First_Frame)
+	}
+	if glyphs { trace_mark(.First_Glyphs) }
+}
+
+trace_queue_report :: proc() {
+	if !trace_on || trace_queued do return
+	if trace_ticks[.First_Frame].load(.Relaxed) == 0 || trace_ticks[.First_Glyphs].load(.Relaxed) == 0 do return
+	trace_queued = ui.chore_submit(trace_report, nil)
+}
+
+trace_claim_report :: proc() -> bool {
+	return trace_on && !trace_said.exchange(true, .Acq_Rel)
+}
+
+trace_report :: proc(_: rawptr) {
+	if !trace_claim_report() do return
 
 	for step in Trace_Step {
 		if ms, ok := trace_at(step); ok {

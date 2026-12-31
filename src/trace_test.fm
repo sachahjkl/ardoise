@@ -1,0 +1,159 @@
+#module ardoise
+
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "trame:font"
+#import "trame:host"
+#import "trame:platform"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+#import "termview"
+
+@(test)
+start_trace_waits_for_a_picture_with_terminal_glyphs :: proc(t: ^testing.T) {
+	Fixture :: struct {
+		shared:  host.Shared,
+		main:    host.Host,
+		screen:  termview.Screen,
+		grid:    termview.View,
+		builds:  int,
+		held:    bool,
+		cell_em: f32,
+	}
+	trace_reset()
+	trace_on = true
+	defer { trace_on = false; trace_reset() }
+	trace_mark(.Process)
+	heap    := os.heap_allocator()
+	fixture := memory.new(Fixture, heap) or_else nil
+	if !testing.expect(t, fixture != nil) do return
+	defer memory.free(fixture, heap)
+	main := &fixture.main
+	defer { if main.win != nil { host.host_close(main) } }
+
+	// Use a single row and leave one empty cell so the prompt cannot wrap.
+	prompt :: "$ "
+	grid_columns :: len(prompt) + 1
+	grid_rows :: 1
+	if !testing.expect(t, termview.screen_init(&fixture.screen, grid_columns, grid_rows)) do return
+	defer termview.screen_destroy(&fixture.screen)
+	termview.init(&fixture.grid, termview.screen_source(&fixture.screen), grid_columns, grid_rows)
+	defer termview.destroy(&fixture.grid)
+	_ = termview.refresh(&fixture.grid)
+	if !testing.expect(t, host.host_open(main, &fixture.shared, { title = "Startup trace", size = session.DEFAULT_SIZE, headless = true },
+			proc(h: ^host.Host, _: ui.Vec2) {
+				fixture        := (^Fixture)(h.user)
+				fixture.builds += 1
+				_, _ = termview.build(&fixture.grid, {
+						fonts = &h.shared.fonts, font = h.shared.font, font_size = session.BASE_FONT_SIZE,
+						cell_em = {fixture.cell_em, fixture.cell_em}, background = {0, 0, 0, 1}, glyphs_drawn = trace_draw_glyphs,
+					})
+			}, fixture)) do return
+	// Compute the advance per em before the fixture starts drawing.
+	fixture.cell_em = font.text_width(&fixture.shared.fonts, fixture.shared.font, 1, "M")
+	main.hold = proc(h: ^host.Host, _: ui.Vec2) -> int {
+		// Host needs a positive wake request to hold a picture. The test drives frames directly.
+		hold_wake_ms :: 1
+		return (^Fixture)(h.user).held ?hold_wake_ms: 0
+	}
+	main.after_frame = trace_after_frame
+
+	fixture.held = true
+	host.host_frame(main)
+	_, first  := trace_at(.First_Frame)
+	_, glyphs := trace_at(.First_Glyphs)
+	testing.expect(t, fixture.builds > 0 && !first && !glyphs, "the held build marks neither picture")
+
+	fixture.held = false
+	host.host_frame(main)
+	_, first  = trace_at(.First_Frame)
+	_, glyphs = trace_at(.First_Glyphs)
+	testing.expect(t, first && !glyphs, "the blank picture marks only First_Frame")
+
+	termview.screen_feed(&fixture.screen, transmute([]u8) prompt)
+	testing.expect(t, termview.refresh(&fixture.grid), "the grid received the prompt")
+	blank_builds := fixture.builds
+	fixture.held  = true
+	host.host_frame(main)
+	_, glyphs = trace_at(.First_Glyphs)
+	testing.expect(t, fixture.builds > blank_builds && !glyphs, "a held build with text does not mark First_Glyphs")
+
+	fixture.held = false
+	host.host_frame(main)
+	_, glyphs = trace_at(.First_Glyphs)
+	testing.expect(t, glyphs, "the picture with the prompt marks First_Glyphs")
+}
+
+@(test)
+start_trace_confirms_glyphs_on_their_own_window_and_reports_once :: proc(t: ^testing.T) {
+	Fixture :: struct { shared: host.Shared, main, detached: host.Host }
+	trace_reset()
+	trace_on = true
+	defer { trace_on = false; trace_reset() }
+	trace_mark(.Process)
+	fixture := memory.new(Fixture, os.heap_allocator()) or_else nil
+	if !testing.expect(t, fixture != nil) do return
+	defer memory.free(fixture, os.heap_allocator())
+	main, detached := &fixture.main, &fixture.detached
+	main_window, detached_window: platform.Window
+	main.win, detached.win       = &main_window, &detached_window
+	main.shared, detached.shared = &fixture.shared, &fixture.shared
+	fixture.shared.main  = main
+	detached.after_frame = trace_after_frame
+	detached.win.user, detached.win.on_frame = detached, trace_host_paint
+
+	trace_draw_glyphs(detached.win)
+	// The main window produced its first picture; the detached window's submission failed.
+	main.picture_submitted = true
+	trace_after_frame(main)
+	main.picture_submitted = false
+	trace_after_frame(detached)
+	_, first  := trace_at(.First_Frame)
+	_, glyphs := trace_at(.First_Glyphs)
+	testing.expect(t, first && !glyphs, "a different window cannot confirm the glyph draw")
+
+	detached.rest_frame = proc(h: ^host.Host) {
+		// Supply a blank submission without opening a native window.
+		h.picture_submitted = true
+		defer h.picture_submitted = false
+		h.after_frame(h)
+	}
+	detached.rest_frame(detached)
+	_, glyphs = trace_at(.First_Glyphs)
+	testing.expect(t, !glyphs, "a later blank picture cannot confirm a failed glyph draw")
+
+	trace_draw_glyphs(detached.win)
+	main.picture_submitted = true
+	trace_after_frame(main)
+	main.picture_submitted = false
+	detached.win.on_frame(detached.win.user)
+	_, glyphs = trace_at(.First_Glyphs)
+	testing.expect(t, !glyphs, "a nested blank picture cannot confirm the outer glyph draw")
+
+	detached.picture_submitted = true
+	trace_after_frame(detached)
+	detached.picture_submitted = false
+	_, glyphs = trace_at(.First_Glyphs)
+	testing.expect(t, glyphs, "the outer detached frame confirms its own glyph draw")
+
+	testing.expect(t, trace_claim_report(), "the first reporter gets the trace")
+	testing.expect(t, !trace_claim_report(), "the shutdown fallback cannot repeat the report")
+}
+
+@(test)
+start_trace_writes_reached_steps_on_close_without_glyphs :: proc(t: ^testing.T) {
+	trace_reset()
+	trace_on = true
+	defer { trace_on = false; trace_reset() }
+	trace_mark(.Process)
+	app := app_open({headless = true})
+	if !testing.expect(t, app != nil) do return
+	trace_mark(.Window)
+	host.host_frame(&app.main)
+	_, first  := trace_at(.First_Frame)
+	_, glyphs := trace_at(.First_Glyphs)
+	testing.expect(t, first && !glyphs, "the terminal never received a prompt")
+	if !testing.expect(t, app_close(app)) do return
+	testing.expect(t, !trace_claim_report(), "shutdown wrote the available marks")
+}

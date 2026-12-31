@@ -124,7 +124,6 @@ App :: struct {
 	paste_queue, paste_retired: Paste_Queue,
 	paste_preview: Paste_Preview,
 	quick_key:     platform.Key,
-	glyphs_seen:   bool, // (the start's trace: a frame drew a pane's text)
 	menu_host:     ^Host, // the host a right click opened the menu of
 	menu_tab:      u32, // the tab a right click opened the menu of
 	menu_pane:     u32, // the pane a right click opened the menu of, and where
@@ -250,7 +249,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	}
 	if app.zooms_ready { sidebar_open(&app.sidebar, "") }
 	ui.set_views(&h.state, &app.views)
-	ui.views_set_windows(&app.views, host.view_windows(h.shared))
+	ui.views_set_windows(&app.views, terminal_view_windows(h.shared))
 	tab_windows_init(app)
 	ui.keymap_known(&app.keymap, actions_known())
 	ui.keymap_use(&h.state, &app.keymap)
@@ -259,17 +258,18 @@ app_open :: proc(o: App_Options) -> ^App {
 	h.state.icon_font = ui.lucide_icons()
 	// (the program's logo, drawn by the toolkit: the About box shows it)
 	ui.set_logo(&h.state, [][]u8 {ICON_PNGS[0].png, ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png})
-	h.params      = app_params
-	h.input       = app_input
-	h.after_frame = launch_after_frame
+	h.params = app_params
+	h.input  = app_input
+	if trace_on { h.win.on_frame = trace_host_paint }
+	h.after_frame = proc(h: ^host.Host) {
+		trace_after_frame(h)
+		launch_after_frame(h)
+		#if target.OS == .Darwin { menu_publish((^App)(h.user), h.win) }
+	}
 	#if target.OS == .Darwin {
 		h.menu_command = menu_command
 		h.after_build = proc(h: ^host.Host) {
 			platform.window_test_ready(h.win, connected_frame_ready((^App)(h.user)))
-		}
-		h.after_frame = proc(h: ^host.Host) {
-			launch_after_frame(h)
-			menu_publish((^App)(h.user), h.win)
 		}
 	}
 	h.before_input = proc(h: ^host.Host) {
@@ -379,7 +379,7 @@ app_step :: proc(app: ^App) {
 		if config.user_writer_failed(&app.prefs_writer) { say(app, i18n.tr("The preferences cannot be written")) }
 	}
 	if !app.quit { terminal_frame(app) }
-	trace_report()
+	trace_queue_report()
 }
 
 connected_frame_ready :: proc(app: ^App) -> bool {
@@ -468,6 +468,7 @@ app_stop_producers :: proc(data: rawptr) {
 	paste_retired_destroy(app)
 	prefs_page.updates_stop(&app.updates)
 	app_stop_devtools_and_chores(app)
+	trace_report(nil)
 
 	for window := app.shared.hosts; window != nil; window = window.next {
 		discarded := ui.post_discard_closed(&window.state)

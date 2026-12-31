@@ -322,8 +322,9 @@ pane_stream_open_with_ticket :: proc(c: ^Conn, pv: ^Pane_View, ticket: string) {
 				pv.size_cols.store(cols, .Release)
 				pv.size_rows.store(rows, .Release)
 			}
-			pv.loaded.store(true, .Release)
+			// Publish the byte mark before the first picture can use the snapshot.
 			trace_mark(.First_Bytes)
+			pv.loaded.store(true, .Release)
 			conn_wake(pv.conn)
 		},
 		output = proc(user: rawptr, data: []u8) {

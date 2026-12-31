@@ -62,6 +62,10 @@ On a tag push, publication requires the master CI run for the same commit.
 Manual builds run their own checks. The Linux package uses Debian for its glibc baseline.
 The macOS workflow tests a signed copy from the disk image against a private Rex session before keeping the artifacts.
 
+The site takes its download version from the changelog. Packaging can still be in progress when master changes.
+Keep the current site until both public downloads and signed updates pass Trame's checks.
+After a release, rebuild from the current master so a delayed notification cannot restore an older page.
+
 ## File Index
 
 - [features/macos.md](features/macos.md): AppKit window, input routing and supported Rex endpoints
