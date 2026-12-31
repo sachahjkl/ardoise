@@ -179,9 +179,8 @@ blinks :: proc(v: ^View) -> bool {
 
 @(private)
 draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	v        := (^View)(user)
-	st       := &v.style
-	had_text := v.text_drawn
+	v  := (^View)(user)
+	st := &v.style
 	v.text_drawn = false
 	draw.rect(dc, b.rect, st.background)
 	bw, bh := b.rect.max.x - b.rect.min.x, b.rect.max.y - b.rect.min.y
@@ -231,13 +230,7 @@ draw_view :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 		}
 	}
 
-	if v.text_drawn {
-		if st.glyphs_drawn != nil && v.window != nil { st.glyphs_drawn(v.window) }
-		// The installed-window callback runs before drawing. Let it see the first frame with terminal text.
-		if !had_text {
-			if state := ui.current_state(); state != nil { ui.wake_within(state, 0) }
-		}
-	}
+	if v.text_drawn && st.glyphs_drawn != nil && v.window != nil { st.glyphs_drawn(v.window, b) }
 	find_draw(v, dc, origin.x, top)
 	link_draw(v, dc, origin.x, top)
 	images_draw(v, dc, {origin.x, origin.y + v.fine}, {.Above_Text})

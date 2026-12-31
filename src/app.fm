@@ -42,6 +42,7 @@ App :: struct {
 	main:         host.Host,
 	command_keys: platform.Keys,
 	native_menu:  bool,
+	window_proof: proc(window: ^platform.Window, ready: bool),
 	headless:     bool,
 	frame:        u64,
 	quit:         bool,
@@ -261,16 +262,15 @@ app_open :: proc(o: App_Options) -> ^App {
 	h.params = app_params
 	h.input  = app_input
 	if trace_on { h.win.on_frame = trace_host_paint }
+	if app.window_proof != nil { h.after_build = clear_window_proof }
 	h.after_frame = proc(h: ^host.Host) {
+		clear_window_proof(h)
 		trace_after_frame(h)
 		launch_after_frame(h)
 		#if target.OS == .Darwin { menu_publish((^App)(h.user), h.win) }
 	}
 	#if target.OS == .Darwin {
 		h.menu_command = menu_command
-		h.after_build = proc(h: ^host.Host) {
-			platform.window_test_ready(h.win, connected_frame_ready((^App)(h.user)))
-		}
 	}
 	h.before_input = proc(h: ^host.Host) {
 		app := (^App)(h.user)
@@ -318,10 +318,16 @@ app_startup :: proc(o: App_Options) -> ^App {
 	}
 	app, _      := memory.new(App, heap)
 	app.headless = o.headless
-	app.opened   = collections.array_make(string, 0, heap)
-	hpath       := o.hosts_path != "" ?o.hosts_path: (!o.headless ?hosts_file(context.temp_allocator): "")
-	app.hosts    = hosts_make(o.conn, hpath)
-	lpath       := o.last_session_path != "" ?o.last_session_path: (!o.headless ?last_session_path(context.temp_allocator): "")
+	#if target.OS == .Darwin {
+		// Trame's installed-window harness sets this flag when it requires a ready picture.
+		if !o.headless && os.get_env("TRAME_WINDOW_READY", context.temp_allocator) == "1" {
+			app.window_proof = platform.window_test_ready
+		}
+	}
+	app.opened = collections.array_make(string, 0, heap)
+	hpath     := o.hosts_path != "" ?o.hosts_path: (!o.headless ?hosts_file(context.temp_allocator): "")
+	app.hosts  = hosts_make(o.conn, hpath)
+	lpath     := o.last_session_path != "" ?o.last_session_path: (!o.headless ?last_session_path(context.temp_allocator): "")
 	if lpath != "" {
 		app.last_session_path, _ = strings.clone(lpath, heap)
 		last_session_load(app)
@@ -382,13 +388,19 @@ app_step :: proc(app: ^App) {
 	trace_queue_report()
 }
 
-connected_frame_ready :: proc(app: ^App) -> bool {
-	if app.conn == nil || app.conn.state.load(.Acquire) != .Ready || app.focus == 0 || app.focus_built != app.focus do return false
-	pane := focused_pane(app)
-	if pane == nil || pane.conn != app.conn || pane.connection_identity == 0 || !pane.loaded.load(.Acquire) || !pane.view.text_drawn do return false
+clear_window_proof :: proc(h: ^host.Host) {
+	app := (^App)(h.user)
+	if app.window_proof != nil { app.window_proof(h.win, false) }
+}
+
+connected_frame_ready :: proc(app: ^App, window: ^platform.Window, box: ^ui.Box) -> bool {
+	if window != app.main.win || box == nil || app.conn == nil || app.conn.state.load(.Acquire) != .Ready ||
+	app.focus == 0 || app.focus_built != app.focus do return false
 	state := &app.main.state
-	box   := ui.box_of(state, ui.focus_key_of(state))
-	return box != nil && box.custom_user == &pane.view
+	if ui.box_of(state, ui.focus_key_of(state)) != box do return false
+	pane := focused_pane(app)
+	return pane != nil && pane.conn == app.conn && pane.connection_identity != 0 && pane.loaded.load(.Acquire) &&
+	box.custom_user == &pane.view
 }
 
 app_close :: proc(app: ^App, server: ^instance.Server = nil, program: ^host.Program_Start = nil) -> bool {

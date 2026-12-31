@@ -169,7 +169,7 @@ jobs:
           check_tests src instance_ 9
           # This group also checks that the explicit endpoint takes priority over REX_SERVER.
           check_tests src connection_ 8
-          check_tests src connected_frame_ 1
+          check_tests src connected_frame_ 2
           check_tests src devtools_shutdown_ 1
           check_tests src drop_offer_ 3
           check_tests src ssh_mode_resolution_and_hosts_json_persistence 1

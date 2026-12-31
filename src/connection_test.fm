@@ -13,13 +13,17 @@ time :: #import "std:temporal"
 #import "std:testing"
 thread :: #import "std:threads"
 #import "trame:desktop"
+#import "trame:draw"
+#import "trame:font"
 #import "trame:host"
 #import "trame:instance"
+#import "trame:platform"
 #import "trame:prefs_page"
 #import "trame:setup"
 #import "trame:testkit/session"
 #import "trame:ui"
 rex :: #import "rex"
+#import "termview"
 
 @(test)
 connection_startup_endpoint_keeps_override_bytes :: proc(t: ^testing.T) {
@@ -51,7 +55,8 @@ connection_offline_discovery_keeps_the_window_usable :: proc(t: ^testing.T) {
 	session.wait_until_with(view, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return discovery_calls.load(.Acquire) == 1 && app.conn.state.load(.Acquire) == .Connecting
 		}, "the window draws while the discovery worker waits")
-	testing.expect(t, !connected_frame_ready(app))
+	state := &app.main.state
+	testing.expect(t, !connected_frame_ready(app, app.main.win, ui.box_of(state, ui.focus_key_of(state))))
 	testing.expect(t, app.model == nil && app.focus == 0)
 	discovery_release.store(1, .Release)
 	sync.futex_signal(&discovery_release)
@@ -166,6 +171,8 @@ connection_cancelled_control_never_dials :: proc(t: ^testing.T) {
 connected_frame_requires_current_focused_loaded_glyphs :: proc(t: ^testing.T) {
 	app := memory.new(App, context.allocator) or { testing.expect(t, false); return }
 	defer memory.free(app, context.allocator)
+	window, other_window: platform.Window
+	app.main.win = &window
 	conn: Conn
 	conn.panes = collections.map_make(u32, ^Pane_View, 0, context.temp_allocator)
 	defer collections.destroy(&conn.panes)
@@ -186,24 +193,91 @@ connected_frame_requires_current_focused_loaded_glyphs :: proc(t: ^testing.T) {
 	conn.state.store(.Ready, .Release)
 	conn.paste_connection.store(current, .Release)
 	pane.loaded.store(true, .Release)
-	pane.view.text_drawn = true
-	testing.expect(t, !connected_frame_ready(app), "a stale pane cannot make the proof ready")
+	testing.expect(t, !connected_frame_ready(app, &window, &box), "a stale pane cannot make the proof ready")
 	pane.connection_identity = current
-	testing.expect(t, connected_frame_ready(app))
+	testing.expect(t, connected_frame_ready(app, &window, &box))
+	testing.expect(t, !connected_frame_ready(app, &other_window, &box), "a different window cannot make the proof ready")
 	conn.state.store(.Lost, .Release)
-	testing.expect(t, !connected_frame_ready(app), "a lost connection cannot make the proof ready")
+	testing.expect(t, !connected_frame_ready(app, &window, &box), "a lost connection cannot make the proof ready")
 	conn.state.store(.Ready, .Release)
 	pane.loaded.store(false, .Release)
-	testing.expect(t, !connected_frame_ready(app))
+	testing.expect(t, !connected_frame_ready(app, &window, &box))
 	pane.loaded.store(true, .Release)
 	app.main.state.focus_key = 0
-	testing.expect(t, !connected_frame_ready(app))
+	testing.expect(t, !connected_frame_ready(app, &window, &box))
 	app.main.state.focus_key    = box_key
 	app.main.state.build_index += 1
-	testing.expect(t, !connected_frame_ready(app), "a box from an earlier build cannot make the proof ready")
-	box.last_build       = app.main.state.build_index
-	pane.view.text_drawn = false
-	testing.expect(t, !connected_frame_ready(app))
+	testing.expect(t, !connected_frame_ready(app, &window, &box), "a box from an earlier build cannot make the proof ready")
+	box.last_build = app.main.state.build_index
+	other_pane: Pane_View
+	box.custom_user = &other_pane.view
+	testing.expect(t, !connected_frame_ready(app, &window, &box), "a different pane cannot make the proof ready")
+}
+
+@(test)
+connected_frame_proves_the_first_draw_with_glyphs :: proc(t: ^testing.T) {
+	Fixture :: struct {
+		app: App,
+		ready, ready_before_submit: bool,
+	}
+	heap    := os.heap_allocator()
+	fixture := memory.new(Fixture, heap) or { testing.expect(t, false); return }
+	defer memory.free(fixture, heap)
+	app := &fixture.app
+	defer { if app.main.win != nil { host.host_close(&app.main) } }
+
+	// Use a single live connection and pane without starting a Rex worker.
+	pane_id :: u32(1)
+	connection_identity :: u64(1)
+	conn: Conn
+	conn.state.store(.Ready, .Release)
+	conn.paste_connection.store(connection_identity, .Release)
+	conn.panes = collections.map_make(u32, ^Pane_View, 0, heap)
+	defer collections.destroy(&conn.panes)
+	pane := Pane_View {id = pane_id, conn = &conn, .connection_identity}
+	pane.loaded.store(true, .Release)
+	if !testing.expect(t, collections.set(&conn.panes, pane_id, &pane) == .None) do return
+	app.conn, app.focus, app.zooms_ready = &conn, pane_id, true
+
+	prompt :: "$ "
+	// The prompt fits on one row with a spare cell to prevent wrapping.
+	columns :: len(prompt) + 1
+	rows :: 1
+	if !testing.expect(t, termview.screen_init(&pane.screen, columns, rows)) do return
+	defer termview.screen_destroy(&pane.screen)
+	termview.init(&pane.view, termview.screen_source(&pane.screen), columns, rows)
+	defer termview.destroy(&pane.view)
+	termview.screen_feed(&pane.screen, transmute([]u8) prompt)
+	if !testing.expect(t, termview.refresh(&pane.view)) do return
+
+	app.window_proof = proc(window: ^platform.Window, ready: bool) {
+		h := (^host.Host)(window.user)
+		(^Fixture)(h.user).ready = ready
+	}
+	main := &app.main
+	if !testing.expect(t, host.host_open(main, &app.shared, { title = "Installed window proof", size = session.DEFAULT_SIZE, headless = true },
+			proc(h: ^host.Host, _: ui.Vec2) { pane_build((^App)(h.user), pane_id) }, app)) do return
+	app.term_font = app.shared.font
+	app.settings.term_size = session.BASE_FONT_SIZE
+	// Compute the advance per em before drawing.
+	cell_em         := font.text_width(&app.shared.fonts, app.term_font, 1, "M")
+	app.term_cell_em = {cell_em, cell_em}
+	main.after_build = clear_window_proof
+	main.after_frame = clear_window_proof
+	main.composite = proc(h: ^host.Host, _: ^draw.Context, _: ui.Vec2) {
+		fixture := (^Fixture)(h.user)
+		fixture.ready_before_submit = fixture.ready
+	}
+
+	host.host_frame(main)
+	testing.expect(t, fixture.ready_before_submit, "the first glyph draw makes its own picture ready before submission")
+	testing.expect(t, !fixture.ready, "readiness ends with its frame")
+
+	erase_display :: "\x1b[2J"
+	termview.screen_feed(&pane.screen, transmute([]u8) erase_display)
+	if !testing.expect(t, termview.refresh(&pane.view)) do return
+	host.host_frame(main)
+	testing.expect(t, !fixture.ready_before_submit, "a blank draw does not inherit readiness")
 }
 
 @(private = "file") discovery_shutdown_phase: sync.Futex

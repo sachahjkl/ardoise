@@ -631,7 +631,9 @@ pane_build :: proc(app: ^App, id: u32) {
 	pv.view.fixed = {pv.size_cols.load(.Acquire), pv.size_rows.load(.Acquire)}
 	if pv.theme_refresh.exchange(false, .Acq_Rel) { termview.recolour(&pv.view) }
 	style := term_style(app)
-	if trace_on { style.glyphs_drawn = trace_draw_glyphs }
+	if trace_on || (app.window_proof != nil && id == app.focus && ui.current_state() == &app.main.state) {
+		style.glyphs_drawn = pane_glyphs_drawn
+	}
 	if app.settings.dim && id != app.focus { style.dim = app.theme_shown.light ?0.12: 0.32 }
 	take := id == app.focus && app.focus_built != id
 	pv.view.zone.memory = &app.zooms
@@ -642,6 +644,13 @@ pane_build :: proc(app: ^App, id: u32) {
 		app.focus_built = id
 		folder_focus_built(app, id)
 	}
+}
+
+pane_glyphs_drawn :: proc(window: ^platform.Window, box: ^ui.Box) {
+	if trace_on { trace_draw_glyphs(window) }
+	h   := (^host.Host)(window.user)
+	app := (^App)(h.user)
+	if app.window_proof != nil && connected_frame_ready(app, window, box) { app.window_proof(window, true) }
 }
 
 @(private = "file")

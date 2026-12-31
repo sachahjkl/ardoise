@@ -47,7 +47,8 @@ start_trace_waits_for_a_picture_with_terminal_glyphs :: proc(t: ^testing.T) {
 				fixture.builds += 1
 				_, _ = termview.build(&fixture.grid, {
 						fonts = &h.shared.fonts, font = h.shared.font, font_size = session.BASE_FONT_SIZE,
-						cell_em = {fixture.cell_em, fixture.cell_em}, background = {0, 0, 0, 1}, glyphs_drawn = trace_draw_glyphs,
+						cell_em = {fixture.cell_em, fixture.cell_em}, background = {0, 0, 0, 1},
+						glyphs_drawn = proc(window: ^platform.Window, _: ^ui.Box) { trace_draw_glyphs(window) },
 					})
 			}, fixture)) do return
 	// Compute the advance per em before the fixture starts drawing.

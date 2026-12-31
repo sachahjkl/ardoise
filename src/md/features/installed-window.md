@@ -2,10 +2,10 @@
 
 The macOS 26 runner opens the supplied installed Ardoise bundle through LaunchServices.
 Trame waits for the application's ready frame, confirms that WindowServer shows it, saves the PNG and checks exit status.
-Ardoise's ready callback requires a loaded pane from the active connection and a visible glyph from its last draw.
-The pane must hold keyboard focus in the main window's current build.
-The terminal view records that fact during its normal row draw. The callback never scans pane contents.
-A chooser and a terminal without focus cannot pass.
+Ardoise clears readiness for each main-window build. During the draw, the terminal can mark that same picture
+ready for Metal to submit. The draw must include a visible glyph from the loaded pane of the current connection.
+The drawn box must hold keyboard focus in the main window's current build.
+Clear readiness again after the frame. The proof never scans pane contents or needs a second picture.
 
 Trame draws the terminal rows directly with Metal. Keep the retained rows and the normal glyph atlas in this test.
 The draw callback can record a glyph even if Metal omits the retained row.
