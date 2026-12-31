@@ -27,11 +27,12 @@ Every terminal session you have, on this computer and on the others, in one wind
 - **Instant and smooth.** The window shows its prompt before you can look for it, and a flood of output never freezes
   it (src/md/features/budgets.md).
 
-The [stable releases](https://github.com/sachahjkl/ardoise/releases/latest) cover Windows and Linux.
-Ardoise installs and updates itself on these systems. It supports English and French.
+Ardoise installs and updates itself on Windows and Linux. It supports English and French.
 
-On Apple Silicon with macOS 13 or later, use the disk image from an
-[Apple Silicon development build](https://github.com/sachahjkl/ardoise/actions/workflows/darwin.yml).
+**Mac (Apple Silicon, macOS 13 or later):** Download the DMG and its `.sha256` file from the [latest release](https://github.com/sachahjkl/ardoise/releases/latest).
+In Terminal, run `shasum -a 256` followed by the DMG path. Compare the result with the hash in the `.sha256` file.
+If the checksum matches, open the DMG and drag Ardoise to Applications. To update, replace the existing app.
+The app has an ad hoc signature. Apple has not notarized it. macOS can block the first launch.
 Connect to a running Rex server with `-S` or `REX_SERVER`. This also works on macOS 13 and 14.
 Automatic discovery through the official Rex app requires macOS 15 or later.
 

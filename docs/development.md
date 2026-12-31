@@ -52,7 +52,7 @@ See [Rex transports](../src/md/features/mac-transports.md) for the address and a
 
 ### macOS smoke test
 
-The **Apple Silicon** workflow on GitHub Actions creates a development DMG for testing.
+The **Apple Silicon** workflow on GitHub Actions builds a DMG and tests the installed app.
 It copies Ardoise into a private directory on macOS 26.
 It checks the signature and the macOS 13 deployment target. It verifies the pinned official Rex DMG by SHA-256 before mounting.
 The `installed-window` command starts Rex with a private socket, a fresh profile and an empty configuration.
@@ -61,7 +61,7 @@ The status checks use an explicit address with autostart off and no `REX_SERVER`
 Rex exposes no verified private selector for implicit Darwin discovery, so this test never probes the default server.
 It creates a terminal and checks its text. It opens the copied bundle through Launch Services with DevTools disabled.
 Trame checks the focused terminal frame and a normal quit.
-The workflow artifacts include `Ardoise.dmg` and `connected.png`. Stable releases cover Windows and Linux.
+The workflow artifacts include `Ardoise.dmg` and `connected.png`. The [latest release](https://github.com/sachahjkl/ardoise/releases/latest) provides the versioned DMG and checksum.
 The workflow also runs counted tests for discovery, forwarding, refusal, transport, drag-and-drop and AppKit menus.
 
 For a status-only check, build the tool's tests with `-D ARDOISE_REX_STATUS_TEST=true`.
