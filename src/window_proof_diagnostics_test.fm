@@ -1,0 +1,22 @@
+#module ardoise
+
+#import "std:os"
+#import "std:testing"
+
+@(test)
+window_proof_records_only_first_observation_in_build_order :: proc(t: ^testing.T) {
+	diagnostics: Proof_Diagnostics
+	// Use different builds to detect a duplicate that overwrites the original observation.
+	first_build :: u64(1)
+	later_build :: first_build + 1
+	// The recorder stores but does not open or write the supplied file.
+	testing.expect(t, proof_record(&diagnostics, .Glyphs, first_build) == nil)
+	diagnostics.file = os.null_file
+	first  := proof_record(&diagnostics, .Glyphs, first_build)
+	second := proof_record(&diagnostics, .Ready_Glyphs, later_build)
+	if !testing.expect(t, first != nil && second != nil) do return
+	testing.expect(t, proof_record(&diagnostics, .Glyphs, later_build) == nil)
+	testing.expect_value(t, first.build, first_build)
+	testing.expect_value(t, second.build, later_build)
+	testing.expect_value(t, second.order, first.order + 1)
+}

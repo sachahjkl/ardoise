@@ -450,6 +450,7 @@ build_body :: proc(app: ^App, em: f32) {
 		build_empty_state(app, em)
 		return
 	}
+	#if target.OS == .Darwin { proof_note(app, .Tab_Built) }
 	if app.pane_zoomed != 0 {
 		if tab_pane(t, app.pane_zoomed) != nil {
 			pane_build(app, app.pane_zoomed)
@@ -631,7 +632,8 @@ pane_build :: proc(app: ^App, id: u32) {
 	pv.view.fixed = {pv.size_cols.load(.Acquire), pv.size_rows.load(.Acquire)}
 	if pv.theme_refresh.exchange(false, .Acq_Rel) { termview.recolour(&pv.view) }
 	style := term_style(app)
-	if trace_on || (app.window_proof != nil && id == app.focus && ui.current_state() == &app.main.state) {
+	if trace_on || ((app.window_proof != nil || app.proof_diagnostics.file != nil) &&
+		id == app.focus && ui.current_state() == &app.main.state) {
 		style.glyphs_drawn = pane_glyphs_drawn
 	}
 	if app.settings.dim && id != app.focus { style.dim = app.theme_shown.light ?0.12: 0.32 }
@@ -648,9 +650,11 @@ pane_build :: proc(app: ^App, id: u32) {
 
 pane_glyphs_drawn :: proc(window: ^platform.Window, box: ^ui.Box) {
 	if trace_on { trace_draw_glyphs(window) }
-	h   := (^host.Host)(window.user)
-	app := (^App)(h.user)
-	if app.window_proof != nil && connected_frame_ready(app, window, box) { app.window_proof(window, true) }
+	h     := (^host.Host)(window.user)
+	app   := (^App)(h.user)
+	ready := app.window_proof != nil && connected_frame_ready(app, window, box)
+	if ready { app.window_proof(window, true) }
+	#if target.OS == .Darwin { proof_glyphs(h, ready) }
 }
 
 @(private = "file")

@@ -1,0 +1,58 @@
+#module ardoise
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "trame:ui"
+
+@(private)
+Proof_Stage :: enum u8 {
+	Startup, Ready_Environment, Nonce_Present, Window_Open, Show_Requested, Show_Returned,
+	Visible, Unoccluded, Key_Window,
+	Connection_Ready, Connection_Refused, Connection_Lost, Sessions_Available, Session_Selected, Tab_Built, Pane_Loaded,
+	Window_State_Ready, Font_Ready, Rows_Refreshed, Terminal_Box, Keyboard_Focus, Glyphs, Ready_Glyphs,
+	Cached_Geometry, Submitted, Ready_Submitted, Drawable_Displayed, Drawable_Without_Timestamp,
+}
+
+@(private)
+Proof_Diagnostics :: struct {
+	file:      Maybe(os.File),
+	records:   [Proof_Stage]Proof_Record,
+	order:     int,
+	candidate: Maybe(u64),
+}
+
+@(private)
+Proof_Record :: struct {
+	file:  os.File,
+	stage: Proof_Stage,
+	order: int,
+	build: u64,
+}
+
+@(private)
+proof_write :: proc(data: rawptr) {
+	record := (^Proof_Record)(data)
+	line   := fmt.temp("installed-window stage {} build {}: {}\n", record.order, record.build, record.stage)
+	// A single append keeps each record together even when workers finish out of order.
+	_ = os.write(record.file, transmute([]u8) line)
+}
+
+@(private)
+proof_record :: proc(diagnostics: ^Proof_Diagnostics, stage: Proof_Stage, build: u64) -> ^Proof_Record {
+	file, enabled := diagnostics.file.?
+	if !enabled do return nil
+	record := &diagnostics.records[stage]
+	if record.order != 0 do return nil
+	diagnostics.order += 1
+	record^ = {file, stage, diagnostics.order, build}
+	return record
+}
+
+@(private)
+proof_note :: proc(app: ^App, stage: Proof_Stage) {
+	diagnostics := &app.proof_diagnostics
+	if record := proof_record(diagnostics, stage, app.frame); record != nil {
+		// Once admitted, the record stays immutable until the chores stop.
+		if !ui.chore_submit(proof_write, record) { record.order = 0; diagnostics.order -= 1 }
+	}
+}

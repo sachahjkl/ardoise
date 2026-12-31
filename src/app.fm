@@ -43,10 +43,11 @@ App :: struct {
 	command_keys: platform.Keys,
 	native_menu:  bool,
 	window_proof: proc(window: ^platform.Window, ready: bool),
-	headless:     bool,
-	frame:        u64,
-	quit:         bool,
-	reply_link:   ^ui.Task_Box,
+	proof_diagnostics: Proof_Diagnostics,
+	headless:   bool,
+	frame:      u64,
+	quit:       bool,
+	reply_link: ^ui.Task_Box,
 	instance_launches: [INSTANCE_POST_LIMIT]Instance_Launch,
 	launch_after:      string,
 	exe:     string,
@@ -166,6 +167,7 @@ App_Options :: struct {
 	size:         [2]int,
 	pref_args:    []string,
 	last_crash:   string,
+	proof_path:   string,
 	hosts_path:   string, // override path for saved remote computers (non-headless defaults to hosts_file())
 	last_session_path: string, // override path for last focused session (non-headless defaults to last_session_path())
 	zoom\       _path: string, // tests use a private state folder
@@ -216,6 +218,7 @@ app_open :: proc(o: App_Options) -> ^App {
 		}
 		return nil
 	}
+	#if target.OS == .Darwin { proof_note(app, .Window_Open) }
 	ui.set_app_look(&app.shared.theme, ui.App_Look {
 			form = {
 				shape = ui.Theme_Shape {.Control = 0.16, .Row = 0.32, .Card = 0.2, .Dialog = 0.3, .Menu = 0.24, .Tooltip = 0.2, .Scroll_Thumb = 1},
@@ -262,8 +265,14 @@ app_open :: proc(o: App_Options) -> ^App {
 	h.params = app_params
 	h.input  = app_input
 	if trace_on { h.win.on_frame = trace_host_paint }
-	if app.window_proof != nil { h.after_build = clear_window_proof }
+	if app.window_proof != nil || app.proof_diagnostics.file != nil {
+		h.after_build = proc(h: ^host.Host) {
+			clear_window_proof(h)
+			#if target.OS == .Darwin { proof_after_build(h) }
+		}
+	}
 	h.after_frame = proc(h: ^host.Host) {
+		#if target.OS == .Darwin { proof_after_frame(h) }
 		clear_window_proof(h)
 		trace_after_frame(h)
 		launch_after_frame(h)
@@ -274,6 +283,10 @@ app_open :: proc(o: App_Options) -> ^App {
 	}
 	h.before_input = proc(h: ^host.Host) {
 		app := (^App)(h.user)
+		// A native callback can start a nested frame before the outer after_frame hook.
+		#if target.OS == .Darwin {
+			if app.proof_diagnostics.file != nil { app.proof_diagnostics.candidate = {} }
+		}
 		host_dialogs_apply(app)
 		model_take(app)
 		last_session_note(app)
@@ -322,6 +335,9 @@ app_startup :: proc(o: App_Options) -> ^App {
 		// Trame's installed-window harness sets this flag when it requires a ready picture.
 		if !o.headless && os.get_env("TRAME_WINDOW_READY", context.temp_allocator) == "1" {
 			app.window_proof = platform.window_test_ready
+		}
+		if !o.headless && o.proof_path != "" {
+			proof_start(app, o.proof_path)
 		}
 	}
 	app.opened = collections.array_make(string, 0, heap)
@@ -497,6 +513,7 @@ app_stop_devtools_and_chores :: proc(app: ^App) {
 	devtools.stop_finish(app.devtools)
 	app.devtools = nil
 	ui.chores_stop(bound = 0)
+	if file, enabled := app.proof_diagnostics.file.?; enabled { _ = os.close(file) }
 }
 
 // Nonessential replies can be dropped if their reservation cannot be allocated.

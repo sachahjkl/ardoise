@@ -1,0 +1,96 @@
+#module ardoise
+
+#import "std:os"
+#import "std:path"
+#import "trame:host"
+#import "trame:platform"
+#import "trame:render"
+#import "trame:ui"
+
+@(private)
+proof_start :: proc(app: ^App, destination: string) {
+	if !path.is_absolute(destination) do return
+	file        := os.open(destination, { .Write, .Create, .Excl, .Append }, { .Read_User, .Write_User }) or { return }
+	diagnostics := &app.proof_diagnostics
+	diagnostics.file = file
+	proof_write(proof_record(diagnostics, .Startup, app.frame))
+	if app.window_proof != nil { proof_write(proof_record(diagnostics, .Ready_Environment, app.frame)) }
+	if os.get_env("TRAME_WINDOW_TEST", context.temp_allocator) != "" {
+		proof_write(proof_record(diagnostics, .Nonce_Present, app.frame))
+	}
+}
+
+@(private)
+proof_window_state :: proc(app: ^App) {
+	if app.proof_diagnostics.file == nil do return
+	window := app.main.win
+	if platform.is_window_visible(window) {
+		proof_note(app, .Visible)
+		if !platform.is_window_occluded(window) { proof_note(app, .Unoccluded) }
+	}
+	if window.focused { proof_note(app, .Key_Window) }
+}
+
+@(private)
+proof_after_build :: proc(h: ^host.Host) {
+	app := (^App)(h.user)
+	if app.proof_diagnostics.file == nil do return
+	app.proof_diagnostics.candidate = {}
+	proof_window_state(app)
+	if app.conn != nil {
+		switch app.conn.state.load(.Acquire) {
+		case .Connecting:
+		case .Ready: proof_note(app, .Connection_Ready)
+		case .Refused: proof_note(app, .Connection_Refused)
+		case .Lost: proof_note(app, .Connection_Lost)
+		}
+	}
+	if app.model != nil && len(app.model.sessions) > 0 { proof_note(app, .Sessions_Available) }
+	if app.session != 0 { proof_note(app, .Session_Selected) }
+	if app.zooms_ready { proof_note(app, .Window_State_Ready) }
+	if app.term_font != 0 { proof_note(app, .Font_Ready) }
+	pane := focused_pane(app)
+	if pane == nil || !pane.loaded.load(.Acquire) do return
+	proof_note(app, .Pane_Loaded)
+	if pane.view.drawn { proof_note(app, .Rows_Refreshed) }
+	if box := ui.box_of(&h.state, pane.view.box); box != nil && box.custom_user == &pane.view {
+		proof_note(app, .Terminal_Box)
+		if ui.focus_key_of(&h.state) == box.key { proof_note(app, .Keyboard_Focus) }
+	}
+}
+
+@(private)
+proof_glyphs :: proc(h: ^host.Host, ready: bool) {
+	app := (^App)(h.user)
+	if app.proof_diagnostics.file == nil || h != &app.main do return
+	proof_note(app, .Glyphs)
+	if !ready do return
+	proof_note(app, .Ready_Glyphs)
+	app.proof_diagnostics.candidate = app.frame
+	// Use cached facts here. Trame alone queries the live WindowServer capture area.
+	window   := h.win
+	renderer := &h.shared.r
+	if platform.is_window_visible(window) && !platform.is_window_occluded(window) &&
+	renderer.surface_handles == platform.native_surface_handles(window) &&
+	renderer.size == window.size && window.size.x > 0 && window.size.y > 0 {
+		proof_note(app, .Cached_Geometry)
+	}
+}
+
+@(private)
+proof_after_frame :: proc(h: ^host.Host) {
+	app         := (^App)(h.user)
+	diagnostics := &app.proof_diagnostics
+	if diagnostics.file == nil do return
+	candidate := diagnostics.candidate
+	diagnostics.candidate = {}
+	if h.picture_submitted {
+		proof_note(app, .Submitted)
+		if build, present := candidate.?; present && build == app.frame { proof_note(app, .Ready_Submitted) }
+	}
+	renderer := &h.shared.r
+	if renderer.surface_handles != platform.native_surface_handles(h.win) do return
+	_, _, displayed, without_timestamp := render.present_feedback(renderer)
+	if displayed > 0 { proof_note(app, .Drawable_Displayed) }
+	if without_timestamp > 0 { proof_note(app, .Drawable_Without_Timestamp) }
+}

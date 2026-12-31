@@ -32,6 +32,17 @@ Launch Ardoise with a fresh profile and disable update checks. Pass the live end
 Set `REX_SERVER` to a different missing socket in the fixture. The app must use the argument and bypass implicit discovery.
 Pass the profile through Trame's explicit LaunchServices environment. The runner must leave DevTools disabled.
 
+For the diagnostic run, compare the first launch with two launches of the same installed bundle.
+Each launch uses a new Rex server, profile and destination. Each must pass the complete check.
+Print the first observation of each diagnostic stage from a private file on both success and failure.
+The stage numbers give observation order. The build numbers distinguish separate UI builds.
+The stages separate launch and native window events from the Rex model, pane load, font, keyboard focus and glyph draw.
+The last stages distinguish a ready draw, consistent cached geometry and Metal accepting that picture for submission.
+Metal's presentation feedback concerns the window as a whole. It does not identify the ready picture.
+These stages do not prove that WindowServer matched the picture or that the retained rows appeared.
+The existing capture, terminal pixel check and exit status still provide that proof.
+The interface only records stages. Workers write the diagnostic file. The report contains no terminal or profile data.
+
 The tool owns the foreground Rex process from spawn through reap. Ask it to terminate, then force termination if it does not exit.
 Remove the fixture directory after closing that process. This applies when setup, capture, launch or the ready check fails.
 The installed app and its capture are the only outputs outside the fixture.

@@ -3,6 +3,8 @@
 
 fmt :: #import "std:format"
 #import "std:os"
+#import "std:path"
+#import "std:strings"
 #import "std:sys/darwin"
 time :: #import "std:temporal"
 cli :: #import "trame:cli"
@@ -53,8 +55,36 @@ installed_window_proof :: proc(fixture: ^Installed_Fixture, bundle, capture, hel
 	// If argument handling ever loses -S, the replacement endpoint is also private and cannot pass readiness.
 	environment := installed_fixture_arguments(fixture.environment, {fmt.temp("REX_SERVER=unix://{}/missing", fixture.root)})
 	if environment == nil do return "cannot allocate the application profile environment"
-	return toolbox.window_test(bundle, capture, {"-S", fixture.endpoint, "--pref", "update.auto=false"},
+	diagnostics := path.join(fixture.root, "window-stages", allocator = context.temp_allocator)
+	why := toolbox.window_test(bundle, capture,
+		{"-S", fixture.endpoint, "--pref", "update.auto=false", fmt.temp("--installed-window-diagnostics={}", diagnostics)},
 		require_ready = true, environment = environment)
+	installed_window_report(diagnostics)
+	return why
+}
+
+@(private = "file")
+installed_window_report :: proc(diagnostics: string) {
+	file := os.open(diagnostics) or {
+		fmt.eprintln("installed-window: no startup diagnostic file from the application")
+		return
+	}
+	defer _ = os.close(file)
+	// Each stage contributes at most one short line. The complete report fits under 4 KiB.
+	REPORT_LIMIT :: 4096
+	buffer: [REPORT_LIMIT]u8
+	length, failure := os.read(file, buffer)
+	if (failure != .None && failure != .EOF) || length == len(buffer) {
+		fmt.eprintln("installed-window: cannot read the bounded diagnostic report")
+		return
+	}
+	report := string(buffer[:length])
+	end    := strings.last_index_byte(report, '\n')
+	if end < 0 {
+		fmt.eprintln("installed-window: no complete diagnostic stage from the application")
+		return
+	}
+	fmt.eprint("{}", report[:end + 1])
 }
 
 @(private)
