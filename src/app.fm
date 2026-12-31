@@ -42,7 +42,7 @@ App :: struct {
 	main:         host.Host,
 	command_keys: platform.Keys,
 	native_menu:  bool,
-	window_proof: proc(window: ^platform.Window, ready: bool),
+	window_proof: proc(h: ^host.Host, ready: bool) -> (retry: bool),
 	headless:     bool,
 	frame:        u64,
 	quit:         bool,
@@ -318,12 +318,7 @@ app_startup :: proc(o: App_Options) -> ^App {
 	}
 	app, _      := memory.new(App, heap)
 	app.headless = o.headless
-	#if target.OS == .Darwin {
-		// Trame's installed-window harness sets this flag when it requires a ready picture.
-		if !o.headless && os.get_env("TRAME_WINDOW_READY", context.temp_allocator) == "1" {
-			app.window_proof = platform.window_test_ready
-		}
-	}
+	#if target.OS == .Darwin { if !o.headless { start_window_proof(app) } }
 	app.opened = collections.array_make(string, 0, heap)
 	hpath     := o.hosts_path != "" ?o.hosts_path: (!o.headless ?hosts_file(context.temp_allocator): "")
 	app.hosts  = hosts_make(o.conn, hpath)
@@ -390,7 +385,7 @@ app_step :: proc(app: ^App) {
 
 clear_window_proof :: proc(h: ^host.Host) {
 	app := (^App)(h.user)
-	if app.window_proof != nil { app.window_proof(h.win, false) }
+	if app.window_proof != nil { _ = app.window_proof(h, false) }
 }
 
 connected_frame_ready :: proc(app: ^App, window: ^platform.Window, box: ^ui.Box) -> bool {

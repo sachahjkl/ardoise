@@ -650,7 +650,9 @@ pane_glyphs_drawn :: proc(window: ^platform.Window, box: ^ui.Box) {
 	if trace_on { trace_draw_glyphs(window) }
 	h   := (^host.Host)(window.user)
 	app := (^App)(h.user)
-	if app.window_proof != nil && connected_frame_ready(app, window, box) { app.window_proof(window, true) }
+	if app.window_proof == nil || app.quit || platform.is_closed(window) || !connected_frame_ready(app, window, box) do return
+	// Owe a frame through the pacer, without carrying its ready flag through a reentrant frame.
+	if app.window_proof(h, true) { host.host_settle(h) }
 }
 
 @(private = "file")

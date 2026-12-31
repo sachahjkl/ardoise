@@ -134,10 +134,13 @@ jobs:
           hdiutil detach "$ardoise_mount"
           codesign --verify --deep --strict "$app"
 
-          nice -n 16 ./build/ardoisetool installed-window "$app" build/macos/connected.png "$helper"
-          test -s build/macos/connected.png
-          sips -g format build/macos/connected.png | grep -Eq '^[[:space:]]*format: png$'
-          ./build/ardoisetool verify-terminal-text build/macos/connected.png
+          # Compare the first launch with two new profiles after LaunchServices has opened the bundle.
+          for capture in build/macos/connected.png "$proof/second.png" "$proof/third.png"; do
+            nice -n 16 ./build/ardoisetool installed-window "$app" "$capture" "$helper"
+            test -s "$capture"
+            sips -g format "$capture" | grep -Eq '^[[:space:]]*format: png$'
+            ./build/ardoisetool verify-terminal-text "$capture"
+          done
           hdiutil detach "$rex_mount"
       - name: Check Darwin input, discovery, instance forwarding and transport
         timeout-minutes: 10

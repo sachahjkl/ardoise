@@ -5,7 +5,14 @@ Trame waits for the application's ready frame, confirms that WindowServer shows 
 Ardoise clears readiness for each main-window build. During the draw, the terminal can mark that same picture
 ready for Metal to submit. The draw must include a visible glyph from the loaded pane of the current connection.
 The drawn box must hold keyboard focus in the main window's current build.
-Clear readiness again after the frame. The proof never scans pane contents or needs a second picture.
+Clear readiness again after the frame. Each candidate must earn readiness from its own draw.
+
+Only a launch with Trame's valid test nonce and readiness flag can keep the host drawing candidates.
+A submitted command buffer can remain scheduled until Trame drops the candidate.
+While a visible main-window draw qualifies and Trame reports no match, ask the host to settle another frame.
+This keeps the normal drawable pacing. The proof never scans pane contents or waits for the GPU on the interface thread.
+Check the first launch and two later launches with fresh profiles. LaunchServices can keep the bundle registered
+between runs. Each run must prove its own visible terminal and exit normally.
 
 Trame draws the terminal rows directly with Metal. Keep the retained rows and the normal glyph atlas in this test.
 The draw callback can record a glyph even if Metal omits the retained row.

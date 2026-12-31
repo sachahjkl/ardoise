@@ -215,10 +215,10 @@ connected_frame_requires_current_focused_loaded_glyphs :: proc(t: ^testing.T) {
 }
 
 @(test)
-connected_frame_proves_the_first_draw_with_glyphs :: proc(t: ^testing.T) {
+connected_frame_retries_until_window_comparison_matches :: proc(t: ^testing.T) {
 	Fixture :: struct {
 		app: App,
-		ready, ready_before_submit: bool,
+		ready, ready_before_submit, matched: bool,
 	}
 	heap    := os.heap_allocator()
 	fixture := memory.new(Fixture, heap) or { testing.expect(t, false); return }
@@ -250,9 +250,10 @@ connected_frame_proves_the_first_draw_with_glyphs :: proc(t: ^testing.T) {
 	termview.screen_feed(&pane.screen, transmute([]u8) prompt)
 	if !testing.expect(t, termview.refresh(&pane.view)) do return
 
-	app.window_proof = proc(window: ^platform.Window, ready: bool) {
-		h := (^host.Host)(window.user)
-		(^Fixture)(h.user).ready = ready
+	app.window_proof = proc(h: ^host.Host, ready: bool) -> bool {
+		fixture      := (^Fixture)(h.user)
+		fixture.ready = ready
+		return ready && !fixture.matched
 	}
 	main := &app.main
 	if !testing.expect(t, host.host_open(main, &app.shared, { title = "Installed window proof", size = session.DEFAULT_SIZE, headless = true },
@@ -269,15 +270,33 @@ connected_frame_proves_the_first_draw_with_glyphs :: proc(t: ^testing.T) {
 		fixture.ready_before_submit = fixture.ready
 	}
 
+	// With the host at rest, only the proof can ask for another picture.
+	main.settle = 0
 	host.host_frame(main)
 	testing.expect(t, fixture.ready_before_submit, "the first glyph draw makes its own picture ready before submission")
+	testing.expect(t, !fixture.ready, "readiness ends with its frame")
+	testing.expect(t, main.settle > 0, "an unmatched ready picture owes another frame")
+
+	fixture.ready_before_submit = false
+	host.host_frame(main)
+	testing.expect(t, fixture.ready_before_submit, "the host draws another ready picture without new terminal output")
 	testing.expect(t, !fixture.ready, "readiness ends with its frame")
 
 	erase_display :: "\x1b[2J"
 	termview.screen_feed(&pane.screen, transmute([]u8) erase_display)
 	if !testing.expect(t, termview.refresh(&pane.view)) do return
+	main.settle = 0
 	host.host_frame(main)
 	testing.expect(t, !fixture.ready_before_submit, "a blank draw does not inherit readiness")
+	testing.expect(t, main.settle == 0, "a blank draw does not owe another proof frame")
+
+	termview.screen_feed(&pane.screen, transmute([]u8) prompt)
+	if !testing.expect(t, termview.refresh(&pane.view)) do return
+	fixture.matched = true
+	host.host_frame(main)
+	testing.expect(t, fixture.ready_before_submit, "the current picture still earns readiness from its own glyphs")
+	testing.expect(t, !fixture.ready, "readiness ends with its frame")
+	testing.expect(t, main.settle == 0, "a match leaves no further proof frame owed")
 }
 
 @(private = "file") discovery_shutdown_phase: sync.Futex

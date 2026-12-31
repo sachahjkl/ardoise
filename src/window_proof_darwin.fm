@@ -1,0 +1,33 @@
+#module ardoise
+
+#import "std:os"
+#import "trame:host"
+#import "trame:platform"
+#import "trame:render"
+
+start_window_proof :: proc(app: ^App) {
+	if os.get_env("TRAME_WINDOW_READY", context.temp_allocator) != "1" do return
+	nonce := os.get_env("TRAME_WINDOW_TEST", context.temp_allocator)
+	// Trame encodes its 16-byte launch nonce as lowercase hex.
+	nonce_length :: 32
+	if len(nonce) != nonce_length do return
+
+	for digit in nonce {
+		if !(digit >= '0' && digit <= '9') && !(digit >= 'a' && digit <= 'f') do return
+	}
+
+	app.window_proof = window_proof_picture
+}
+
+@(private = "file")
+window_proof_picture :: proc(h: ^host.Host, ready: bool) -> bool {
+	window := h.win
+	if !ready {
+		platform.window_test_ready(window, false)
+		return false
+	}
+	if !platform.is_window_visible(window) || platform.is_window_occluded(window) ||
+	platform.is_minimized(window) || platform.is_offscreen(window) do return false
+	platform.window_test_ready(window, true)
+	return render.metal_window_check(&h.shared.r) == 0
+}
