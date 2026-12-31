@@ -3,14 +3,16 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
-## [0.18.0] - 2026-12-31 05:00
+## [0.18.0] - 2026-12-31 07:38
 
 ### Added
 - **Secure Rex connections on macOS**: Connect over secure WebSockets or use an explicit SSH endpoint with system OpenSSH and an existing known host.
 - **Discover a running Rex server on macOS**: Finder launches find a private local Rex socket when there is no explicit server. Use Reconnect to try again.
 - **Forward launches on macOS**: A second ordinary launch raises the window for that profile. A folder argument asks the running window to open a local terminal there.
 - **Native macOS menus and unified title bar**: open settings, add a computer and manage terminal sessions from the AppKit menu. The traffic lights share the tab row by default.
-- **Ardoise on Apple Silicon**: Open the client on macOS 13 or later and view sessions on a running Rex server over a Unix socket or plain WebSocket. Use Command for application shortcuts and Control for terminal input.
+- **Ardoise on Apple Silicon.** The macOS development build requires macOS 13 or later. Stable downloads cover Windows and Linux.
+Use a Unix socket or a plain WebSocket to view sessions on a running Rex server.
+Use Command for application shortcuts and Control for terminal input.
 
 ### Changed
 - **Clearer interface text**: Shorter settings and dialogs, with more specific messages for connection and search problems.
