@@ -1,0 +1,30 @@
+#+build linux
+#module ardoisetool
+
+#import "std:sys/linux"
+#import "std:sys/posix"
+
+@(private = "file") fixture_libc :: #foreign "libc.so.6"
+
+#foreign fixture_libc {
+	@(private, link_name = "mkfifo")
+	installed_fixture_test_fifo :: proc "c" (name: cstring, mode: posix.mode_t) -> i32 ---
+}
+
+@(private)
+installed_fixture_test_bind :: proc(name: string) -> i32 {
+	address := linux.Sock_Addr_Un {sun_family = linux.Address_Family(linux.AF_UNIX)}
+	if len(name) >= len(address.sun_path) do return -1
+	copy(address.sun_path[:], transmute([]u8) name)
+	DEFAULT_PROTOCOL :: 0 // Linux selects the AF_UNIX stream protocol.
+	descriptor := i32(linux.socket_open(linux.AF_UNIX, linux.SOCK_STREAM | linux.SOCK_CLOEXEC, DEFAULT_PROTOCOL))
+	if descriptor < 0 do return -1
+
+	// Match the CI mask for bind only, so the first observation sees the kernel's mode.
+	previous_mask := linux.umask({.IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH})
+	result        := linux.socket_bind(descriptor, &address, size_of(address))
+	_ = linux.umask(previous_mask)
+	if result == 0 do return descriptor
+	_ = posix.close(descriptor)
+	return -1
+}

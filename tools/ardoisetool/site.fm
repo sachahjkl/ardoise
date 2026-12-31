@@ -2,7 +2,7 @@
 
 // The site, made when it is deployed (.github/workflows/pages.yml) so that it cannot be behind a release. The steps are
 // the toolkit's (trame:site, its `site` command: build <site> <out>, check, card); this file says what this site is: its
-// address, names and colours, and its own check of the downloads. {{version}} in the home page is the last version.
+// address, names and colours. Trame checks each release URL with the version from the changelog.
 // The site sells nothing yet: the shop (Meta.shop) comes with ardoise's Paddle product.
 
 tk_site :: #import "trame:site"
@@ -11,9 +11,9 @@ toolbox :: #import "trame:toolbox"
 VERSION_MARK :: "{{version}}"
 
 SITE_DOWNLOADS := [3]tk_site.Download {
-	{os = "windows", label = "Windows", href = "https://github.com/sachahjkl/ardoise/releases/download/v{{version}}/ardoise-{{version}}-windows-x64.zip", detail = "v{{version}} · Windows 10 / 11 · x64 · .zip"},
-	{os = "linux", label = "Linux", href = "https://github.com/sachahjkl/ardoise/releases/download/v{{version}}/ardoise-{{version}}-linux-x64.tar.gz", detail = "v{{version}} · x64 · .tar.gz"},
-	{os = "macos", label = "macOS", href = "https://github.com/sachahjkl/ardoise/releases/download/v{{version}}/ardoise-{{version}}-macos-arm64.dmg", detail = "v{{version}} · Apple Silicon · .dmg"},
+	{os = "macos", label = "Mac", href = "https://github.com/sachahjkl/ardoise/releases/download/v{{version}}/ardoise-{{version}}-macos-arm64.dmg", detail = "Apple Silicon · .dmg"},
+	{os = "linux", label = "Linux", href = "https://github.com/sachahjkl/ardoise/releases/download/v{{version}}/ardoise-{{version}}-linux-x64.tar.gz", detail = "x64 · .tar.gz"},
+	{os = "windows", label = "Windows", href = "https://github.com/sachahjkl/ardoise/releases/download/v{{version}}/ardoise-{{version}}-windows-x64.zip", detail = "x64 · .zip"},
 }
 
 SITE_LD := [3][2]string {
@@ -29,9 +29,5 @@ site_meta :: proc() -> tk_site.Meta {
 }
 
 site_command :: proc() -> toolbox.Command {
-	return tk_site.command({meta = site_meta(), pages = {version_mark = VERSION_MARK, downloads = SITE_DOWNLOADS[:]}, extra = site_downloads, images = tk_site.images_default()})
-}
-
-site_downloads :: proc(s: ^tk_site.Check) {
-	tk_site.check_downloads(s, .Windows, "-windows-x64.zip", "-linux-x64.tar.gz")
+	return tk_site.command({meta = site_meta(), pages = {version_mark = VERSION_MARK, downloads = SITE_DOWNLOADS[:]}, images = tk_site.images_default()})
 }

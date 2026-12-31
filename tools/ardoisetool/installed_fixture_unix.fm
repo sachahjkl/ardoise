@@ -1,10 +1,12 @@
 #+build linux, darwin
 #module ardoisetool
 
+#import "base:target"
 #import "std:memory"
 #import "std:os"
 #import "std:path"
 #import "std:strings"
+#import "std:sys/posix"
 time :: #import "std:temporal"
 fmt :: #import "std:format"
 rex_status :: #import "../../src/rex/status"
@@ -82,7 +84,7 @@ installed_fixture_command :: proc(fixture: ^Installed_Fixture, arguments: []stri
 }
 
 @(private)
-installed_fixture_cli :: proc(fixture: ^Installed_Fixture, arguments: ..string) -> (output: string, exit_code: int) {
+installed_fixture_cli :: proc(fixture: ^Installed_Fixture, arguments: []string, deadline: time.Monotonic_Instant = {}) -> (output: string, exit_code: int) {
 	// Rex limits each request to two seconds. Allow another two seconds for spawn, CLI setup and exit.
 	CLI_LIMIT :: 4 * time.Second
 	command := []string {fixture.helper, "--autostart=false", "--timeout", "2s", "-S", fixture.endpoint}
@@ -91,9 +93,11 @@ installed_fixture_cli :: proc(fixture: ^Installed_Fixture, arguments: ..string) 
 	output_path := path.join(fixture.root, "stdout", allocator = context.temp_allocator)
 	capture     := os.open(output_path, { .Write, .Create, .Trunc }) or { return "", -1 }
 	defer _ = os.close(capture)
-	child := installed_fixture_command(fixture, command, capture) or { return "", -1 }
+	child := installed_fixture_command(fixture, command, capture, os.null_file) or { return "", -1 }
 	defer _ = os.process_close(&child)
-	state, failure := os.process_wait(&child, CLI_LIMIT)
+	limit := CLI_LIMIT
+	if deadline != {} do limit = clamp(time.monotonic_diff(time.monotonic_now(), deadline), 0, CLI_LIMIT)
+	state, failure := os.process_wait(&child, limit)
 	if failure != .None || !state.exited do return "", -1
 	// Read from a separate descriptor so its offset is independent of the child's output offset.
 	return installed_fixture_read(output_path), state.exit_code
@@ -123,46 +127,94 @@ installed_fixture_read :: proc(name: string) -> string {
 installed_fixture_no_autostart :: proc(fixture: ^Installed_Fixture) -> bool {
 	// Refuse any pre-existing entry, including a symlink. Never call Rex on that path.
 	if _, failure := os.lstat(fixture.socket, context.temp_allocator); failure != .Not_Found do return false
-	_, code := installed_fixture_cli(fixture, "server", "status", "--json")
+	_, code := installed_fixture_cli(fixture, {"server", "status", "--json"})
 	if code <= 0 do return false
 	_, failure := os.lstat(fixture.socket, context.temp_allocator)
 	return failure == .Not_Found
 }
 
 @(private)
+installed_fixture_socket :: proc(name: cstring, expected_owner: u32) -> (ready, refused: bool, observed: string) {
+	// Linux and Darwin sys/stat.h use the same file type bits but different mode widths.
+	FILE_TYPE_MASK :: 0o170000
+	SOCKET_TYPE :: 0o140000
+	OWNER_PERMISSIONS :: 0o700
+	READY_PERMISSIONS :: 0o600
+
+	status: posix.stat_t
+	if posix.lstat(name, &status) != .OK {
+		failure := posix.errno()
+		if failure == .ENOENT do return false, false, "fixture socket is missing"
+		return false, true, fmt.temp("fixture socket lstat failed (errno {})", i32(failure))
+	}
+
+	mode: u32
+	#if target.OS == .Darwin {
+		mode = u32(transmute(u16) status.st_mode)
+	} else {
+		mode = transmute(u32) status.st_mode
+	}
+	permissions := mode & ~u32(FILE_TYPE_MASK)
+	if kind := mode & FILE_TYPE_MASK; kind != SOCKET_TYPE {
+		return false, true, fmt.temp("fixture entry is not a Unix socket (type 0o{:o}, mode 0o{:o})", kind, permissions)
+	}
+	if status.st_uid != expected_owner {
+		return false, true, fmt.temp("fixture socket has UID {}, expected {} (mode 0o{:o})", status.st_uid, expected_owner, permissions)
+	}
+	if permissions & ~u32(OWNER_PERMISSIONS) != 0 {
+		return false, true, fmt.temp("fixture socket has unsafe permissions (mode 0o{:o})", permissions)
+	}
+	if permissions != READY_PERMISSIONS {
+		return false, false, fmt.temp("fixture socket is waiting for mode 0o600 (mode 0o{:o})", permissions)
+	}
+	return true, false, ""
+}
+
+@(private)
 installed_fixture_start :: proc(fixture: ^Installed_Fixture) -> string {
 	if !installed_fixture_no_autostart(fixture) do return "the private no-autostart Rex status check failed"
-	log_name := path.join(fixture.root, "server.log", allocator = context.temp_allocator)
-	log      := os.open(log_name, { .Write, .Create, .Trunc }) or { return "cannot open the Rex server log" }
-	defer _ = os.close(log)
+	socket_name := strings.clone_to_cstring(fixture.socket, context.temp_allocator) or { return "cannot allocate the fixture socket name" }
+	owner       := u32(posix.geteuid())
 	command := []string {
 		fixture.helper, "--autostart=false", "server", "run", "--listen", fixture.endpoint,
 		"--config", fixture.configuration, "--state-dir", path.join(fixture.root, "state", allocator = context.temp_allocator),
 		"--restore=false", "--tailscale=false",
 	}
-	fixture.server = installed_fixture_command(fixture, command, log, log) or { return "cannot spawn the Rex foreground server" }
-	started       := time.monotonic_now()
+	fixture.server = installed_fixture_command(fixture, command, os.null_file, os.null_file) or { return "cannot spawn the Rex foreground server" }
+	deadline      := time.monotonic_advance(time.monotonic_now(), FIXTURE_READY_LIMIT)
+	observed      := "fixture socket was not checked"
 
-	for time.monotonic_since(started) < FIXTURE_READY_LIMIT {
+	for {
+		remaining := time.monotonic_diff(time.monotonic_now(), deadline)
+		if remaining <= 0 do break
 		// Waiting on the child also spaces the checks and detects early exit.
 		SOCKET_POLL :: 25 * time.Millisecond
-		_, failure := os.process_wait(&fixture.server, SOCKET_POLL)
-		if failure != .Timeout do break
-		info, error := os.lstat(fixture.socket, context.temp_allocator)
-		if error == .Not_Found do continue
-		owner_only := os.Permissions {.Read_User, .Write_User}
-		if error != .None || info.type != .Other || info.mode != owner_only do return "Rex did not create an owner-only fixture socket"
+		state, failure := os.process_wait(&fixture.server, min(remaining, SOCKET_POLL))
+		if failure == .None do return fmt.temp("Rex exited before fixture readiness (exit {}): {}", state.exit_code, observed)
+		if failure != .Timeout do return fmt.temp("cannot wait for the Rex foreground server ({}): {}", failure, observed)
+		ready, refused, socket_observation := installed_fixture_socket(socket_name, owner)
+		if refused do return socket_observation
+		if !ready {
+			observed = socket_observation
+			continue
+		}
 
 		// The socket can exist before Rex accepts requests.
-		output := installed_fixture_cli(fixture, "server", "status", "--json") or_continue
-		socket, identifier := rex_status.parse(output, context.temp_allocator)
-		if socket != fixture.socket || identifier != i64(fixture.server.pid) {
-			return fmt.temp("Rex status did not identify the foreground fixture: {}", output)
+		observed = "Rex status did not finish on the mode 0o600 fixture socket"
+		if time.monotonic_diff(time.monotonic_now(), deadline) <= 0 do break
+		output, code := installed_fixture_cli(fixture, {"server", "status", "--json"}, deadline)
+		if code != 0 {
+			if code > 0 do observed = fmt.temp("Rex status failed on the mode 0o600 fixture socket (exit {})", code)
+			continue
 		}
+		if time.monotonic_diff(time.monotonic_now(), deadline) <= 0 do break
+		socket, identifier := rex_status.parse(output, context.temp_allocator)
+		if socket != fixture.socket do return "Rex status did not identify the exact fixture socket"
+		if identifier != i64(fixture.server.pid) do return fmt.temp("Rex status reported PID {}, expected {}", identifier, fixture.server.pid)
 		return ""
 	}
 
-	return fmt.temp("Rex did not start the fixture server: {}", installed_fixture_read(log_name))
+	return fmt.temp("Rex fixture readiness timed out: {}", observed)
 }
 
 @(private)
@@ -170,13 +222,13 @@ installed_fixture_terminal :: proc(fixture: ^Installed_Fixture) -> string {
 	SESSION :: "ardoise-proof"
 	TEXT :: "Ardoise installed terminal fixture"
 	// Pass the private directory and shell arguments verbatim. Keep the PTY open with a shell builtin.
-	_, status := installed_fixture_cli(fixture, "new", "--cwd", fixture.home, "--shell=none", SESSION,
-		"--", "/bin/sh", "-c", `printf '%s\n' "$1"; IFS= read -r line`, SESSION, TEXT)
+	_, status := installed_fixture_cli(fixture, {"new", "--cwd", fixture.home, "--shell=none", SESSION,
+			"--", "/bin/sh", "-c", `printf '%s\n' "$1"; IFS= read -r line`, SESSION, TEXT})
 	if status != 0 do return fmt.temp("Rex could not create the fixture terminal (exit {})", status)
 	started := time.monotonic_now()
 
 	for time.monotonic_since(started) < FIXTURE_READY_LIMIT {
-		output, code := installed_fixture_cli(fixture, "capture", "-s", SESSION, "--trim")
+		output, code := installed_fixture_cli(fixture, {"capture", "-s", SESSION, "--trim"})
 		if code != 0 do return fmt.temp("Rex could not capture the fixture terminal (exit {})", code)
 		if strings.contains(output, TEXT) do return ""
 		// Wait on the owned server so the next capture does not spin and a server exit ends the proof.

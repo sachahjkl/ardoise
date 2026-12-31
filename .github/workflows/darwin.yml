@@ -178,7 +178,7 @@ jobs:
           check_tests src ssh_mode_resolution_and_hosts_json_persistence 1
           check_tests src_rex rex_status_ 6
           check_tests src_rex endpoint_websocket_ 1
-          check_tests tools_ardoisetool installed_fixture_ 4
+          check_tests tools_ardoisetool installed_fixture_ 5
 
           # This opt-in test asks AppKit to accept the real menu on the runner.
           ARDOISE_TEST_APPKIT_MENU=1 check_tests src macos_menu_ 4

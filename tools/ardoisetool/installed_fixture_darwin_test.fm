@@ -1,0 +1,31 @@
+#+build darwin
+#module ardoisetool
+
+#import "std:sys/darwin"
+#import "std:sys/posix"
+
+@(private = "file") fixture_libsystem :: #foreign "/usr/lib/libSystem.B.dylib"
+
+#foreign fixture_libsystem {
+	@(private, link_name = "mkfifo")
+	installed_fixture_test_fifo :: proc "c" (name: cstring, mode: posix.mode_t) -> i32 ---
+	@(private = "file")
+	umask :: proc "c" (mask: darwin.Mode) -> darwin.Mode ---
+}
+
+@(private)
+installed_fixture_test_bind :: proc(name: string) -> i32 {
+	address, valid := darwin.unix_socket_address(name)
+	if !valid do return -1
+	DEFAULT_PROTOCOL :: 0 // XNU selects the AF_UNIX stream protocol.
+	descriptor := darwin.socket(darwin.AF_UNIX, darwin.SOCK_STREAM, DEFAULT_PROTOCOL)
+	if descriptor < 0 do return descriptor
+
+	// Match the CI mask for bind only, so the first observation sees the kernel's mode.
+	previous_mask := umask({.IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH})
+	result        := darwin.bind(descriptor, &address, darwin.Socklen(address.sun_len))
+	_ = umask(previous_mask)
+	if result == 0 do return descriptor
+	_ = posix.close(descriptor)
+	return -1
+}

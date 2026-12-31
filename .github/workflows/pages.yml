@@ -51,7 +51,7 @@ jobs:
             ./build/ardoisetool site build site _site
           '
       - id: downloads
-        uses: sachahjkl/trame/.github/actions/check-site-release@2b51d4caaf2e3e691574e6b157fb28e31ec4e216
+        uses: ./ext/trame/.github/actions/check-site-release
       - uses: actions/upload-pages-artifact@v3
         if: steps.downloads.outputs.ready == 'true'
         with:

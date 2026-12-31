@@ -45,3 +45,8 @@ The installed app and its capture are the only outputs outside the fixture.
 
 Headless tests cover discovery refusal and retry, instance forwarding, transport refusal and cleanup separately.
 Require the exact positive test count for each filter. Formula can exit successfully when a filter selects no tests.
+
+The fixture can see the socket between Rex's bind and chmod. Within the existing startup deadline, wait if the
+socket belongs to the runner and has only owner permission bits. Refuse other file types, owners and permission
+bits immediately. Request Rex status only when the socket has mode `0600`. Use a real Unix socket in the headless
+test to check both sides of chmod without relying on process scheduling.

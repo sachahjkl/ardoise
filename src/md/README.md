@@ -66,6 +66,9 @@ The site takes its download version from the changelog. Packaging can still be i
 Keep the current site until Trame verifies all three downloads. Only Linux and Windows use signed update manifests.
 On macOS, the release DMG and its SHA-256 file must agree with the release metadata.
 The app has a local signature. Explain the first launch warning before users install it.
+Keep the download links in the HTML. A desktop hint can add a shortcut, but every file must remain reachable
+without JavaScript. Let mobile and unknown browsers choose instead of guessing their operating system.
+Keep Apple's explanation next to the first-launch warning. The signature does not establish notarization.
 After a release, rebuild from the current master so a delayed notification cannot restore an older page.
 
 ## File Index

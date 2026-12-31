@@ -5,6 +5,7 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:path"
 #import "std:strings"
+#import "std:sys/posix"
 #import "std:testing"
 time :: #import "std:temporal"
 
@@ -86,6 +87,60 @@ installed_fixture_refuses_existing_socket_path_and_invalid_start :: proc(t: ^tes
 	if !testing.expect_value(t, os.remove(fixture.socket), os.Error.None) do return
 	testing.expect_value(t, installed_fixture_start(&fixture), "the private no-autostart Rex status check failed")
 	testing.expect(t, fixture.server.pid == 0 && !os.exists(fixture.socket))
+}
+
+@(test)
+installed_fixture_requires_an_owned_unix_socket_at_mode_0600 :: proc(t: ^testing.T) {
+	a := context.temp_allocator
+	// The Darwin runner's default TMPDIR can exceed sockaddr_un's path limit.
+	root, directory_error := os.make_directory_temp("/tmp", "ardoise-*", a)
+	if !testing.expect_value(t, directory_error, os.Error.None) do return
+	defer testing.expect_value(t, os.remove_all(root), os.Error.None)
+	socket := path.join(root, "s é", allocator = a)
+	name   := strings.clone_to_cstring(socket, a) or { testing.expect(t, false, "allocate the test socket name"); return }
+	owner  := u32(posix.geteuid())
+	ready, refused, observed := installed_fixture_socket(name, owner)
+	testing.expect(t, !ready && !refused, "an absent socket must remain pending")
+	testing.expect_value(t, observed, "fixture socket is missing")
+
+	descriptor := installed_fixture_test_bind(socket)
+	if !testing.expect(t, descriptor >= 0, "bind the private Unix socket") do return
+	defer _ = posix.close(descriptor)
+
+	ready, refused, observed = installed_fixture_socket(name, owner)
+	testing.expect(t, !ready && !refused, "the owner-only bind mode must remain pending")
+	testing.expect_value(t, observed, "fixture socket is waiting for mode 0o600 (mode 0o700)")
+
+	final_mode := os.Permissions {.Read_User, .Write_User}
+	if !testing.expect_value(t, os.chmod(socket, final_mode), os.Error.None) do return
+	ready, refused, observed = installed_fixture_socket(name, owner)
+	testing.expect(t, ready && !refused, "chmod to 0600 must permit the status check")
+	testing.expect_value(t, observed, "")
+
+	// Change the expected UID so the test needs no privilege to change ownership.
+	wrong_owner := u32(0) if owner != 0 else u32(1)
+	ready, refused, observed = installed_fixture_socket(name, wrong_owner)
+	testing.expect(t, !ready && refused && strings.contains(observed, "UID"), "refuse the wrong owner")
+
+	for unsafe_mode in ([]os.Permissions { final_mode | { .Read_Group }, final_mode | { .Write_Other } }) {
+		if !testing.expect_value(t, os.chmod(socket, unsafe_mode), os.Error.None) do return
+		ready, refused, observed = installed_fixture_socket(name, owner)
+		testing.expect(t, !ready && refused && strings.contains(observed, "unsafe permissions"), "refuse group or other access")
+	}
+
+	if !testing.expect_value(t, os.chmod(socket, final_mode), os.Error.None) do return
+
+	alias      := path.join(root, "alias", allocator = a)
+	alias_name := strings.clone_to_cstring(alias, a) or { testing.expect(t, false, "allocate the test link name"); return }
+	if !testing.expect_value(t, os.symlink(socket, alias), os.Error.None) do return
+	ready, refused, observed = installed_fixture_socket(alias_name, owner)
+	testing.expect(t, !ready && refused && strings.contains(observed, "type 0o120000"), "refuse a link to a ready socket")
+
+	if !testing.expect_value(t, os.remove(alias), os.Error.None) do return
+	if !testing.expect(t, installed_fixture_test_fifo(alias_name, { .IRUSR, .IWUSR }) == 0, "create a private FIFO") do return
+	if !testing.expect_value(t, os.chmod(alias, final_mode), os.Error.None) do return
+	ready, refused, observed = installed_fixture_socket(alias_name, owner)
+	testing.expect(t, !ready && refused && strings.contains(observed, "type 0o10000"), "refuse a FIFO with the same owner and mode")
 }
 
 @(test)
