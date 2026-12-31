@@ -49,6 +49,7 @@ App :: struct {
 	reply_link:   ^ui.Task_Box,
 	instance_launches: [INSTANCE_POST_LIMIT]Instance_Launch,
 	launch_after:      string,
+	restart_server:    string, // owned; explicit Rex server passed at startup on macOS
 	exe:     string,
 	pool:    tasks.Pool,
 	install: prefs_page.Install,
@@ -160,13 +161,14 @@ App :: struct {
 }
 
 App_Options :: struct {
-	conn:         ^Conn,
-	headless:     bool,
-	headless_gpu: bool,
-	size:         [2]int,
-	pref_args:    []string,
-	last_crash:   string,
-	hosts_path:   string, // override path for saved remote computers (non-headless defaults to hosts_file())
+	conn: ^Conn,
+	restart_server: string,
+	headless:       bool,
+	headless_gpu:   bool,
+	size:       [2]int,
+	pref_args:  []string,
+	last_crash: string,
+	hosts_path: string, // override path for saved remote computers (non-headless defaults to hosts_file())
 	last_session_path: string, // override path for last focused session (non-headless defaults to last_session_path())
 	zoom\       _path: string, // tests use a private state folder
 }
@@ -332,6 +334,7 @@ app_startup :: proc(o: App_Options) -> ^App {
 	if target.OS != .Darwin || !o.headless {
 		app.exe, _ = strings.clone(process.executable_path(), heap)
 	}
+	#if target.OS == .Darwin { app.restart_server, _ = strings.clone(o.restart_server, heap) }
 	rest, problems := prefs_open(&app.prefs, o.pref_args, read_file = !o.headless)
 
 	for p in collections.to_slice(&problems) {
@@ -399,6 +402,7 @@ connected_frame_ready :: proc(app: ^App, window: ^platform.Window, box: ^ui.Box)
 }
 
 app_close :: proc(app: ^App, server: ^instance.Server = nil, program: ^host.Program_Start = nil) -> bool {
+	#if target.OS == .Darwin { if app.launch_after != "" { last_session_note(app) } }
 	app.quit = true
 	app.setup_requested = false
 	devtools.stop_begin(app.devtools, &app.main.state)
@@ -510,13 +514,22 @@ app_finish_shutdown :: proc(data: rawptr) {
 	app_free_state(app)
 	instance.serve_stop(shutdown.server)
 	if app.install.launch != "" { prefs_page.install_launch(&app.install) }
+	#if target.OS == .Darwin {
+		if shutdown.program != nil { host.program_end(shutdown.program) }
+	}
 	launch := app.launch_after
 	if launch != "" {
-		if !setup.launch(launch, nil) { fmt.eprintln("ardoise: {} does not start", launch) }
+		args := ["-S", app.restart_server]
+		if !setup.launch(launch, args[:] if app.restart_server != "" else nil) {
+			fmt.eprintln("ardoise: {} does not start", launch)
+		}
 		memory.free(launch, os.heap_allocator())
 	}
+	memory.free(app.restart_server, os.heap_allocator())
 	memory.free(app, os.heap_allocator())
-	if shutdown.program != nil { host.program_end(shutdown.program) }
+	#if target.OS != .Darwin {
+		if shutdown.program != nil { host.program_end(shutdown.program) }
+	}
 }
 
 @(private = "file")

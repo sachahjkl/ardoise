@@ -63,7 +63,14 @@ Manual builds run their own checks. The Linux package uses Debian for its glibc 
 The macOS workflow tests a signed copy from the disk image against a private Rex session before keeping the artifacts.
 
 The site takes its download version from the changelog. Packaging can still be in progress when master changes.
-Keep the current site until Trame verifies all three downloads. Only Linux and Windows use signed update manifests.
+Keep the current site until Trame verifies all three downloads. Each platform has a signed update manifest.
+
+Keep the release commit and tag local until the maintainer pushes the commit to master.
+A signed tag must identify the exact commit that passed master CI and the Apple Silicon installation tests.
+Publish all three platforms together so clients never see a stable version with a missing update manifest.
+Keep screenshots separate from the disk image. The signer needs only the tested image and its checksum.
+Refuse a changed tag or an existing draft to avoid replacing files that clients already trust.
+
 On macOS, the release DMG and its SHA-256 file must agree with the release metadata.
 The app has a local signature. Explain the first launch warning before users install it.
 Keep the download links in the HTML. A desktop hint can add a shortcut, but every file must remain reachable

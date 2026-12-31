@@ -1,10 +1,35 @@
 #module ardoise
 
+#import "base:target"
 fmt :: #import "std:format"
+#import "std:memory"
 #import "std:os"
 #import "std:strings"
 #import "std:testing"
+#import "trame:config"
+#import "trame:prefs_page"
+#import "trame:update"
 rex :: #import "rex"
+
+@(test)
+updates_use_ardoise_preferences_and_release :: proc(t: ^testing.T) {
+	heap := os.heap_allocator()
+	app  := memory.new(App, heap) or { testing.expect(t, false, "allocate the app"); return }
+	defer memory.free(app, heap)
+	_, _ = prefs_open(&app.prefs, nil, read_file = false)
+	defer config.prefs_destroy(&app.prefs)
+	testing.expect(t, config.ref_of(&app.prefs, prefs_page.UPDATE_AUTO_PREF) != config.NO_REF)
+	config.set_from_string(&app.prefs, prefs_page.UPDATE_AUTO_PREF, "false", .User)
+	updates_init(app)
+	defer prefs_page.updates_stop(&app.updates)
+	testing.expect(t, has_updater(app) && !update_installed(app))
+	testing.expect_value(t, app.updates.options.product.name, APP_NAME)
+	testing.expect_value(t, app.updates.options.version, APP_VERSION)
+	testing.expect_value(t, app.updates.folder, update.latest_release_folder("sachahjkl/ardoise", context.temp_allocator))
+	#if target.OS == .Darwin {
+		testing.expect_value(t, update.manifest_name(update.PLATFORM, "", context.temp_allocator), "update-macos-arm64.json")
+	}
+}
 
 // Every preference of ardoise's own has its line in docs/configuration.md.
 @(test)

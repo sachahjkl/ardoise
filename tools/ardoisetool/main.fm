@@ -78,7 +78,7 @@ I18N      := toolbox.I18n_Catalogues {dirs = I18N_DIRS[:], folder = "i18n"}
 commands :: proc() -> []toolbox.Command {
 	p    := project()
 	b    := toolbox.build_commands(build_options())
-	r    := release.commands({ project = p, dist = "build/dist", files = RELEASE_FILES[:], check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = ardoise_update.PRODUCT })
+	r    := release.commands({ project = p, prepare_only = true, dist = "build/dist", files = RELEASE_FILES[:], check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = ardoise_update.PRODUCT })
 	l    := toolbox.licence_commands(LICENCE_TOOL)
 	list := collections.array_make(toolbox.Command, allocator = context.temp_allocator)
 	_ = collections.append_slice(&list, []toolbox.Command {

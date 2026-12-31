@@ -24,6 +24,14 @@ If the window closes first, discard the request. Close post admission and detach
 thread. Release its logos before the renderer. The worker finishes the same installer object.
 Start an installed copy only after releasing the profile lock.
 
+On Apple Silicon, the standard updater follows the signed DMG release for Ardoise. Trame checks whether
+the running bundle can accept updates and replaces the whole bundle on its worker. Setup has no role in this path.
+After installation, the badge and Settings can request a restart. The shutdown worker releases the instance and
+closes the old profile before reopening the bundle with Launch Services. Rex retains the terminal sessions.
+Save the current session on close. Keep an explicit `-S` argument on restart so the new client reaches the same server.
+The Trame pin must provide the `macos-arm64` feed, bundle installation and Launch Services relaunch.
+Check the full update on Apple Silicon with a writable installation and a private Rex session.
+
 The native menu and the fallback button use Ardoise's action registry for labels, state and dispatch.
 Hide the fallback button only after Trame accepts the model. Publish outside the frame build.
 The main Host dispatches each command between complete builds, after earlier input and before later input.

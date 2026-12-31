@@ -148,7 +148,7 @@ run :: proc(given: []string) -> cli.Exit {
 	ctx       := context
 	ctx.logger = p.logger
 	context    = ctx
-	app       := app_open({.conn, pref_args = collections.to_slice(&prefs), last_crash = p.last_crash})
+	app       := app_open({.conn, restart_server = remote, pref_args = collections.to_slice(&prefs), last_crash = p.last_crash})
 	if app == nil {
 		host.program_end(&p)
 		if outcome == .First { instance.owner_stop(&owner) }

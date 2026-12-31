@@ -1,20 +1,65 @@
 name: Release
 
-# A version tag vX.Y.Z (ardoisetool ship makes it) builds ardoise on Linux and Windows in parallel, then publishes the
-# GitHub release: both archives, each with its SHA-256, the programs alone and their update manifests signed by the
-# secret UPDATE_SIGNING_KEY, with notes from the changelog's section of that version. The tag must be APP_VERSION's
-# (ardoisetool package checks).
+# A new signed version tag publishes the packages and the tested Apple Silicon image for one commit.
 on:
   push:
-    tags: ['v*']
-  # (by hand: the archives built and kept as artifacts, nothing published, to try the workflow on a branch)
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
-  contents: write
+  contents: read
   id-token: write
 
 jobs:
+  source:
+    name: Check release source
+    if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && github.event.created && !github.event.deleted && !github.event.forced)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    outputs:
+      version: ${{ steps.source.outputs.version }}
+      tag-sha: ${{ steps.source.outputs.tag-sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Verify the signed release tag
+        id: source
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          number='(0|[1-9][0-9]*)'
+          [[ $version =~ ^$number\.$number\.$number$ && $GITHUB_REF == "refs/tags/v$version" ]]
+          tag_sha=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | select(.type == "tag") | .sha')
+          [[ -n $tag_sha ]]
+          # The push payload can report the tag object. The workflow SHA names the commit.
+          after=$(jq -er '.after' "$GITHUB_EVENT_PATH")
+          [[ $after == "$tag_sha" || $after == "$GITHUB_SHA" ]]
+          tag=$(gh api "repos/$GH_REPO/git/tags/$tag_sha")
+          jq -e --arg name "$GITHUB_REF_NAME" --arg commit "$GITHUB_SHA" '
+            .tag == $name and .object.type == "commit" and .object.sha == $commit
+            and .verification.verified == true and .verification.reason == "valid"
+          ' <<< "$tag" > /dev/null
+          printf 'version=%s\ntag-sha=%s\n' "$version" "$tag_sha" >> "$GITHUB_OUTPUT"
+
+      - uses: ./ext/trame/.github/actions/require-branch-ci
+        if: github.event_name == 'push'
+
   check-linux:
     if: github.event_name != 'push'
     name: Check Linux x64
@@ -24,6 +69,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          ref: ${{ github.sha }}
 
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@v6.2.0
 
@@ -49,6 +95,7 @@ jobs:
   # trame build_native auto-fetches trame's prebuilt glibc 2.36 trame-native-linux-x64.tar.gz and
   # trame-vt-linux-x64.tar.gz (no Rust/Cargo or Zig install).
   release:
+    needs: source
     name: Package Linux x64 (glibc 2.36)
     runs-on: ubuntu-24.04
     container: debian:bookworm
@@ -63,25 +110,33 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          ref: ${{ github.sha }}
 
       - uses: ./ext/trame/.github/actions/setup-formula-linux
 
-      - name: Build and package
+      - name: Build
         env:
           GH_TOKEN: ${{ github.token }}
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           mkdir -p build
           formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/ardoisetool -o build/ardoisetool.o
           cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool
           rm -f build/ardoisetool.o
           ./build/ardoisetool build release
-          if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
-            ./build/ardoisetool package "${GITHUB_REF_NAME}"
-            ./build/ardoisetool notes "${GITHUB_REF_NAME}" > build/notes.md
-          else
-            ./build/ardoisetool package
-          fi
+
+      - name: Sign the Linux update
+        if: github.event_name == 'push'
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: ./build/ardoisetool package "$GITHUB_REF_NAME"
+
+      - name: Extract release notes
+        if: github.event_name == 'push'
+        run: ./build/ardoisetool notes "$GITHUB_REF_NAME" > build/notes.md
+
+      - name: Package without signing
+        if: github.event_name == 'workflow_dispatch'
+        run: ./build/ardoisetool package
 
       - uses: actions/upload-artifact@v4
         with:
@@ -89,7 +144,7 @@ jobs:
           path: build/dist/*
 
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'push'
         with:
           name: release-notes
           path: build/notes.md
@@ -97,6 +152,7 @@ jobs:
   # Windows: the archive and its signed update, built in parallel with Linux.
   # trame build_native auto-fetches trame's prebuilt trame-native-windows-x64.zip and trame-vt-windows-x64.zip.
   windows:
+    needs: source
     name: Windows x64
     runs-on: windows-2025
     timeout-minutes: 30
@@ -104,6 +160,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          ref: ${{ github.sha }}
 
       - uses: ./ext/trame/.github/actions/setup-formula
 
@@ -117,11 +174,10 @@ jobs:
             build/LICENSE-WARP.txt
           key: d3d12-windows-v2-${{ hashFiles('ext/trame/tools/trame/d3d12_runtime.fm') }}
 
-      - name: Build and package
+      - name: Build
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
           formula build --emit obj --target windows --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/ardoisetool -o build/ardoisetool.obj
@@ -135,12 +191,18 @@ jobs:
             ./build/ardoisetool.exe check
           }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ("${{ github.ref }}".StartsWith("refs/tags/")) {
-            ./build/ardoisetool.exe package ${{ github.ref_name }}
-          } else {
-            ./build/ardoisetool.exe package
-          }
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Sign the Windows update
+        if: github.event_name == 'push'
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: ./build/ardoisetool.exe package $env:GITHUB_REF_NAME
+
+      - name: Package without signing
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: ./build/ardoisetool.exe package
 
       - name: Save D3D12 runtime cache
         if: always() && steps.cache-d3d12.outputs.cache-hit != 'true'
@@ -159,43 +221,47 @@ jobs:
           path: build/dist/*
 
   publish:
-    name: Publish
-    needs: [check-linux, release, windows]
-    if: >-
-      always() && !cancelled() && startsWith(github.ref, 'refs/tags/') &&
-      needs.release.result == 'success' && needs.windows.result == 'success' &&
-      (github.event_name == 'push' || needs.check-linux.result == 'success')
+    name: Publish GitHub release
+    needs: [source, release, windows]
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: write
       actions: read
-      checks: read
     steps:
-      - uses: sachahjkl/trame/.github/actions/require-branch-ci@0b4312c064701a8ea7960d41c2d8f6e58551e73e
-        if: github.event_name == 'push'
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: ardoise-linux-x64
-          path: dist/linux
+          ref: ${{ github.sha }}
+          submodules: recursive
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
-        with:
-          name: ardoise-windows-x64
-          path: dist/windows
+      - uses: ./ext/trame/.github/actions/setup-formula-linux
 
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-notes
-          path: dist/notes
-
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+      - name: Build the release tool
         run: |
-          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
-            gh release upload "${{ github.ref_name }}" dist/linux/* dist/windows/* --clobber
-          else
-            gh release create "${{ github.ref_name }}" dist/linux/* dist/windows/* --title "ardoise ${GITHUB_REF_NAME#v}" --notes-file dist/notes/notes.md
-          fi
+          mkdir -p build
+          formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/ardoisetool -o build/ardoisetool.o
+          cc -no-pie build/ardoisetool.o -lm -ldl -lpthread -o build/ardoisetool
+
+      - id: macos
+        uses: ./ext/trame/.github/actions/prepare-macos-download
+        with:
+          name: Ardoise
+          version: ${{ needs.source.outputs.version }}
+          commit: ${{ github.sha }}
+
+      - uses: ./ext/trame/.github/actions/sign-macos-update
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        with:
+          tool: ./build/ardoisetool
+          directory: ${{ steps.macos.outputs.directory }}
+          version: ${{ needs.source.outputs.version }}
+
+      - uses: ./ext/trame/.github/actions/publish-desktop-release
+        with:
+          tool: ./build/ardoisetool
+          directory: ${{ steps.macos.outputs.directory }}
+          version: ${{ needs.source.outputs.version }}
+          tag-sha: ${{ needs.source.outputs.tag-sha }}
