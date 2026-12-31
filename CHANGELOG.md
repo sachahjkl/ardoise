@@ -3,6 +3,18 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.18.1] - 2026-12-31 18:28
+
+### Added
+- **Signed updates on macOS**: Ardoise updates the installed app and keeps Rex sessions running while Ardoise restarts.
+- **Signed updates for Apple Silicon**: Each stable release now includes a signed update manifest for the tested Mac disk image alongside the Linux and Windows updates.
+- **Download Ardoise for Mac.** The site offers a DMG and its SHA-256 checksum for Apple Silicon on macOS 13 or later.
+Apple has not notarized the app. macOS can block the first launch.
+
+### Changed
+- **Choose a download on the home page.** On a desktop, the button downloads the file for your system.
+Use the arrow to choose another file. On mobile, the button opens the full list.
+
 ## [0.18.0] - 2026-12-31 07:38
 
 ### Added
@@ -319,6 +331,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.18.1]: https://github.com/sachahjkl/ardoise/releases/tag/v0.18.1
 [0.18.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.18.0
 [0.17.1]: https://github.com/sachahjkl/ardoise/releases/tag/v0.17.1
 [0.17.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.17.0
