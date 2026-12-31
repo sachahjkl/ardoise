@@ -3,6 +3,33 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.18.0] - 2026-12-31 05:00
+
+### Added
+- **Secure Rex connections on macOS**: Connect over secure WebSockets or use an explicit SSH endpoint with system OpenSSH and an existing known host.
+- **Discover a running Rex server on macOS**: Finder launches find a private local Rex socket when there is no explicit server. Use Reconnect to try again.
+- **Forward launches on macOS**: A second ordinary launch raises the window for that profile. A folder argument asks the running window to open a local terminal there.
+- **Native macOS menus and unified title bar**: open settings, add a computer and manage terminal sessions from the AppKit menu. The traffic lights share the tab row by default.
+- **Ardoise on Apple Silicon**: Open the client on macOS 13 or later and view sessions on a running Rex server over a Unix socket or plain WebSocket. Use Command for application shortcuts and Control for terminal input.
+
+### Changed
+- **Clearer interface text**: Shorter settings and dialogs, with more specific messages for connection and search problems.
+- **Terminal drawing on Apple Silicon.** Metal now draws terminal text and backgrounds directly when the pane changes.
+- **Rysana Mono in the terminal.** The shells use Rysana Mono Variable by default and keep text aligned to the terminal grid.
+
+### Fixed
+- **Startup trace**: Report the first window picture and the first picture with terminal glyphs. Keep recorded steps when the window closes early.
+- **Native menu order**: macOS menu commands follow earlier input and respect dialogs and window closure.
+- **Terminal text on macOS.** Ardoise now shows the contents of the connected terminal when Metal draws cached rows.
+- **Setup opens on request**: On Linux and Windows, `ardoise --setup` opens Setup in the main window, including when Ardoise is already running.
+- **Hide unsupported settings on macOS.** Settings and the command palette no longer offer application menu shortcuts or automatic startup at login.
+- **File drops into terminals**: Drop Finder files into Ardoise to insert shell-quoted paths. Large drops prepare paths in the background. Later pastes wait for the drop, and a new drag no longer replaces an earlier drop.
+- **Finder startup**: Ardoise opens from Finder when macOS supplies a launch argument.
+- **Rex host validation on macOS**: The client rejects host names with an embedded NUL byte before resolving the address.
+- **Connect to Rex from a Finder launch**: Add a computer from Ardoise's empty window. On macOS, the dialog explains which
+server addresses work and rejects unsupported addresses before saving.
+- **Rex disconnect on macOS**: The client can disconnect while a Rex peer stalls a read or a write. A partial startup reply expires within the handshake deadline.
+
 ## [0.17.1] - 2026-12-23 17:32
 
 ### Fixed
@@ -290,6 +317,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.18.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.18.0
 [0.17.1]: https://github.com/sachahjkl/ardoise/releases/tag/v0.17.1
 [0.17.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.17.0
 [0.16.8]: https://github.com/sachahjkl/ardoise/releases/tag/v0.16.8
