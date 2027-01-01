@@ -348,7 +348,7 @@ build_title :: proc(app: ^App, em, side_width: f32) -> (corner: Terminal_Sidebar
 		}
 		if app.settings_open {
 			ui.next({width = ui.px(em * TOOL_EM), height = ui.px(em * TOOL_EM)})
-			if ui.button("back", icon = lucide.ARROW_LEFT, o = { tip = ui.key_tip(i18n.tr("Back to the shells"), { .Escape, {} }), icon_font = ui.lucide_icons() }).clicked { app.settings_open = false }
+			if ui.button("back", icon = lucide.ARROW_LEFT, o = { tip = ui.key_tip(i18n.tr("Back to the shells"), { .Escape, {} }), icon_font = ui.lucide_icons() }).clicked { settings_close(app) }
 		} else {
 			if app.updates.updater != nil {
 				phase := update.status(app.updates.updater).phase
@@ -758,7 +758,11 @@ focus_follow :: proc(app: ^App) {
 			s.active        = t.id
 			app.focus       = app.focus_asked
 			app.focus_built = 0
-			app.focus_asked = 0
+			if app.focus_asked_publish {
+				conn_call(app.conn, "session.focus_window", fmt.temp(
+						`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
+			}
+			app.focus_asked, app.focus_asked_publish = 0, false
 			return
 		}
 	}

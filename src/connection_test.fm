@@ -6,6 +6,7 @@ fmt :: #import "std:format"
 #import "std:memory"
 address :: #import "std:net/address"
 socket :: #import "std:net/socket"
+websocket :: #import "std:net/websocket"
 #import "std:os"
 #import "std:strings"
 #import "std:sync"
@@ -438,7 +439,7 @@ connection_queued_create_cannot_target_a_replacement_control :: proc(t: ^testing
 		conn.state.store(.Ready, .Release)
 		folder :: "/private/Rex Test"
 		if !testing.expect(t, local_folder(app, folder)) do return
-		folder_request(app, folder)
+		folder_request(app)
 		if !testing.expect(t, app.opening_folder) do return
 
 		conn.ctrl = &replacement
@@ -453,4 +454,143 @@ connection_queued_create_cannot_target_a_replacement_control :: proc(t: ^testing
 		testing.expect_value(t, conn_retries_pending(conn), 0)
 		testing.expect_value(t, app.status, "Rex could not open the requested folder. Check the local connection.")
 	}
+}
+
+@(private = "file")
+Request_Probe :: struct {
+	transport: rex.Transport,
+	websocket: rex.WS,
+	control:   rex.Control,
+	requests:  collections.Array(string),
+}
+
+@(private = "file")
+request_probe_open :: proc(probe: ^Request_Probe) {
+	heap := os.heap_allocator()
+	probe.requests = collections.array_make(string, 0, heap)
+	probe.control.pending.allocator = heap
+	probe.control.ws   = &probe.websocket
+	probe.websocket.tr = &probe.transport
+	probe.transport.write = proc(transport: ^rex.Transport, bytes: []u8) -> bool {
+		// Leave room to unmask the complete JSON request, including the method, arguments, and ID.
+		payload_capacity :: 1024
+		payload: [payload_capacity]u8
+		frame, consumed, err := websocket.websocket_decode_frame(bytes, payload)
+		if err != .None || consumed != len(bytes) || frame.opcode != .Text do return false
+		probe := (^Request_Probe)(transport)
+		text  := strings.clone(string(frame.payload), os.heap_allocator()) or { return false }
+		if collections.append(&probe.requests, text) == .None do return true
+		memory.free(text, os.heap_allocator())
+		return false
+	}
+}
+
+@(private = "file")
+request_probe_close :: proc(probe: ^Request_Probe) {
+	heap := os.heap_allocator()
+
+	for entry in probe.control.pending.entries {
+		if entry.state != .Occupied do continue
+		memory.free(entry.key, heap)
+	}
+
+	collections.destroy(&probe.control.pending)
+
+	for request in collections.to_slice(&probe.requests) { memory.free(request, heap) }
+
+	collections.destroy(&probe.requests)
+}
+
+@(private = "file")
+request_probe_reply :: proc(probe: ^Request_Probe, id, result, code: string) -> bool {
+	key, pending := collections.remove_kv(&probe.control.pending, id) or_return
+	memory.free(key, os.heap_allocator())
+	pending.done(pending.user, result, code, "")
+	return true
+}
+
+@(test)
+transferred_block_keeps_input_after_an_old_write_fails :: proc(t: ^testing.T) {
+	probe: Request_Probe
+	request_probe_open(&probe)
+	defer request_probe_close(&probe)
+	conn := conn_start(nil, defer_start = true)
+	defer { conn.ctrl = nil; conn_stop(conn) }
+	conn.ctrl = &probe.control
+	conn.state.store(.Ready, .Release)
+	peer := paste_identity_next()
+	conn.paste_connection.store(peer, .Release)
+	block :: "block:moved"
+	source :: "session:source"
+	destination :: "session:destination"
+	lane_write(conn, source, block, "already sent", peer)
+	lane_write(conn, destination, block, "new ", peer)
+	lane_write(conn, destination, block, "input", peer)
+	if !testing.expect(t, probe.requests.count == 1, "the old write is still in flight") do return
+	testing.expect(t, strings.contains(probe.requests.data[0], `"session_id":"session:source"`))
+	if !testing.expect(t, request_probe_reply(&probe, "1", "", "not_found"), "Rex refuses the old route") do return
+	if !testing.expect(t, probe.requests.count == 2, "the old failure must release the new input") do return
+	testing.expect(t, strings.contains(probe.requests.data[1], `"session_id":"session:destination"`))
+	testing.expect(t, strings.contains(probe.requests.data[1], `"block_id":"block:moved"`))
+	testing.expect(t, strings.contains(probe.requests.data[1], `"data":"new input"`))
+	testing.expect(t, request_probe_reply(&probe, "2", "{}", ""))
+
+	replacement: Request_Probe
+	request_probe_open(&replacement)
+	defer request_probe_close(&replacement)
+	lane_write(conn, destination, block, "in flight before reconnect", peer)
+	lane_write(conn, destination, block, "unsent before reconnect", peer)
+	conn.ctrl  = &replacement.control
+	next_peer := paste_identity_next()
+	conn.paste_connection.store(next_peer, .Release)
+	lane_write(conn, destination, block, "after reconnect", next_peer)
+	testing.expect_value(t, replacement.requests.count, 0)
+	if !testing.expect(t, request_probe_reply(&probe, "3", "", "closed")) do return
+	if !testing.expect(t, replacement.requests.count == 1, "the former control cannot discard the new input") do return
+	testing.expect(t, strings.contains(replacement.requests.data[0], `"data":"after reconnect"`))
+	testing.expect(t, request_probe_reply(&replacement, "1", "{}", ""))
+}
+
+@(test)
+queued_folder_does_not_override_a_later_selection :: proc(t: ^testing.T) {
+	_, app := start_ui(t)
+	probe: Request_Probe
+	request_probe_open(&probe)
+	defer request_probe_close(&probe)
+	conn  := conn_start(nil, defer_start = true)
+	local := app.hosts.local
+	original_connection := local.conn
+	conn.ctrl = &probe.control
+	conn.shown_connection = paste_identity_next()
+	conn.paste_connection.store(conn.shown_connection, .Release)
+	conn.state.store(.Connecting, .Release)
+	local.conn, app.conn = conn, conn
+	defer { local.conn, app.conn = original_connection, original_connection; conn.ctrl = nil; conn_stop(conn) }
+	current :: u32(1)
+	tab_id :: u32(2)
+	block :: u32(3)
+	layout   := Node_M {pane = block}
+	tabs     := [1]Tab_M {{id = tab_id, active = block, layout = &layout}}
+	sessions := [1]Session_M {{id = current, rex_id = "session:current", active = tab_id, tabs = tabs[:]}}
+	model    := Model {sessions = sessions[:]}
+	app.model, local.model, app.session, app.focus = &model, &model, current, block
+	defer { app.model, local.model = nil, nil }
+	folder :: target.OS == .Windows ?"C:/Rex Test": "/private/Rex Test"
+	if !testing.expect(t, local_folder(app, folder, activate = true)) do return
+	open_local_folders(app)
+	if !testing.expect(t, !app.opening_folder && probe.requests.count == 0, "the launch waits for the connection") do return
+	session_show(app, current)
+	conn.state.store(.Ready, .Release)
+	open_local_folders(app)
+	conn_out(conn, {kind = .Stop})
+	conn_send(conn)
+	if !testing.expect(t, probe.requests.count == 1, "the queued launch still creates a tab") do return
+	testing.expect(t, strings.contains(probe.requests.data[0], `"focus":false`), "Rex must not focus the queued tab")
+	response :: `{"window_id":"window:folder","block_ids":["block:folder"]}`
+	if !testing.expect(t, request_probe_reply(&probe, "1", response, "")) do return
+	_ = ui.drain_posts(&app.main.state)
+	testing.expect_value(t, app.local_folders.count, 0)
+	testing.expect_value(t, app.focus, block)
+	testing.expect(t, app.focus_asked == 0, "the late folder reply must not request focus")
+	testing.expect(t, !app.activation.ready && app.activation.block == 0, "the late folder reply must not raise the window")
 }

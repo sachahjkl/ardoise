@@ -2,6 +2,7 @@
 
 fmt :: #import "std:format"
 #import "std:collections"
+#import "std:memory"
 #import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
@@ -403,17 +404,55 @@ drag_tabs_and_undo_close :: proc(t: ^testing.T) {
 		}, "reopened shell responds")
 }
 
+@(private = "file")
+shown_shell_ready :: proc(_: ^session.Session, app: ^App) -> bool {
+	current := shown_session(app)
+	pane    := focused_pane(app)
+	return current != nil && tab_pane(shown_tab(app), app.focus) != nil &&
+	pane != nil && pane.session_rex_id == current.rex_id && pane.loaded.load(.Acquire)
+}
+
 @(test)
 transfer_keeps_the_shell_and_routes_new_input :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
 	if !ok do return
-	session.wait_until(s, app, shell_ready, "first shell")
+	session.wait_until(s, app, shown_shell_ready, "target session's visible shell")
 	target := app.session
+	// A loaded pane can outlive the selection it rendered.
+	app.session = 0
+	pending    := shell_ready(s, app) && !shown_shell_ready(s, app)
+	app.session = target
+	if !testing.expect(t, pending, "a loaded pane cannot stand in for a session with no visible tab") do return
+
 	session_new(app, "source")
-	session.wait_until(s, target, proc(s: ^session.Session, id: u32) -> bool {
+	source_block: u32
+	normal_frame := s.app_frame
+	// Deliver the model and the create reply in separate turns.
+	s.app_frame = proc(user: rawptr) { model_take((^App)(user)) }
+	session.wait_until(s, &source_block, proc(s: ^session.Session, block: ^u32) -> bool {
 			app := (^App)(s.user)
-			return app.session != id && shell_ready(s, app)
-		}, "new session")
+			if app.model == nil || app.conn.panes_due do return false
+
+			for &current in app.model.sessions {
+				if current.name != "source" || len(current.tabs) == 0 do continue
+				block^ = current.tabs[0].active
+				return block^ != 0
+			}
+
+			return false
+		}, "Rex publishes the source view before the create reply is applied")
+	s.app_frame = proc(user: rawptr) { _ = ui.drain_posts(&(^App)(user).main.state) }
+	session.wait_until(s, source_block, proc(s: ^session.Session, block: u32) -> bool {
+			return (^App)(s.user).focus_asked == block
+		}, "the create reply requests focus for the source block")
+	s.app_frame = normal_frame
+	if !testing.expect(t, app.conn.panes_due, "a create reply after the model schedules the source panes") do return
+
+	session.wait_until(s, source_block, proc(s: ^session.Session, block: u32) -> bool {
+			app     := (^App)(s.user)
+			current := shown_session(app)
+			return current != nil && current.name == "source" && app.focus == block && shown_shell_ready(s, app)
+		}, "source session's new visible shell")
 	tab   := shown_tab(app).id
 	block := app.focus
 	tab_edge_set(&app.tab_edges, app.host, shown_session(app), shown_tab(app), .Rounded, false)
@@ -429,22 +468,107 @@ transfer_keeps_the_shell_and_routes_new_input :: proc(t: ^testing.T) {
 	dest := session.wait_box(s, fmt.temp("sess_{:x}_{}", uintptr(app.host), target))
 	session.move(s, session.center(dest))
 	session.release(s, session.center(dest))
-	session.wait_until(s, target, proc(s: ^session.Session, id: u32) -> bool {
-			ss := model_session((^App)(s.user).model, id)
-			return ss != nil && len(ss.tabs) == 2
-		}, "tab appears in target session")
+	Transfer :: struct { target, tab, block: u32 }
+	moved := Transfer {target, tab, block}
+	session.wait_until(s, moved, proc(s: ^session.Session, moved: Transfer) -> bool {
+			target := model_session((^App)(s.user).model, moved.target)
+			return target != nil && len(target.tabs) == 2 && tab_pane(session_tab(target, moved.tab), moved.block) != nil
+		}, "Rex publishes the transferred tab and block in the target session")
 	session_show(app, target)
 	tab_select(app, tab)
-	session.wait_until(s, block, proc(s: ^session.Session, id: u32) -> bool {
+	session.wait_until(s, moved, proc(s: ^session.Session, moved: Transfer) -> bool {
 			app := (^App)(s.user)
-			return app.focus == id && shell_ready(s, app)
-		}, "transferred pane attached")
+			tab := shown_tab(app)
+			return app.session == moved.target && tab != nil && tab.id == moved.tab &&
+			app.focus == moved.block && shown_shell_ready(s, app)
+		}, "transferred pane attached to the target Rex session")
 	testing.expect(t, !terminal_tab_flush(app, shown_session(app), shown_tab(app)))
 	session.type_text(s, "echo $MARKER-here")
 	session.key(s, .Return)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			return pane_says(s, app, "kept-here")
 		}, "same running shell receives input after transfer")
+	test_rex_prove_private_shell(t, s, app, "kept-here")
+}
+
+@(test)
+shell_reply_before_model_respects_a_newer_selection :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok do return
+	session.wait_until(s, app, shown_shell_ready, "original session's shell")
+	original, original_block := app.session, app.focus
+	session_new(app, "late model")
+	normal_frame := s.app_frame
+	// Deliver the reply while the window still holds the original model.
+	s.app_frame = proc(user: rawptr) { _ = ui.drain_posts(&(^App)(user).main.state) }
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.focus_asked != 0
+		}, "the create reply arrives before the session model")
+	destination_block := app.focus_asked
+	s.app_frame        = normal_frame
+	testing.expect_value(t, app.session, original)
+	testing.expect_value(t, app.focus, original_block)
+	session.wait_until(s, destination_block, proc(s: ^session.Session, block: u32) -> bool {
+			app     := (^App)(s.user)
+			current := shown_session(app)
+			return current != nil && current.name == "late model" && app.focus == block && shown_shell_ready(s, app)
+		}, "the model supplies the requested shell and gives it focus")
+	test_rex_prove_private_shell(t, s, app, "reply-before-model")
+
+	current  := app.session
+	previous := model_session(app.model, original)
+	if !testing.expect(t, previous != nil) do return
+	block := tab_pane(session_tab(previous, previous.active), original_block)
+	if !testing.expect(t, block != nil) do return
+	response := fmt.temp(`{{"session_id":{},"initial_windows":[{{"block_ids":[{}]}}]}}`,
+		json_quoted(previous.rex_id), json_quoted(block.rex_id))
+	delivery := ui.task_reply_reserve(app.reply_link)
+	if !testing.expect(t, delivery != nil) do return
+	reply := memory.new(Shell_Reply, os.heap_allocator()) or { ui.task_reply_release(delivery); testing.expect(t, false); return }
+	reply^ = {.app, conn = app.conn, .delivery, selection_revision = app.selection_revision}
+	// Re-selecting the same session is still an explicit selection.
+	session_show(app, current)
+	shell_created(reply, response, "", "")
+	_ = ui.drain_posts(&app.main.state)
+	testing.expect_value(t, app.session, current)
+	testing.expect_value(t, app.focus, destination_block)
+	testing.expect_value(t, app.focus_asked, u32(0))
+	testing.expect_value(t, app.shell_session_asked, u32(0))
+}
+
+@(test)
+refused_folder_keeps_the_current_host_and_focus :: proc(t: ^testing.T) {
+	_, app := start_ui(t)
+	other: Host
+	local         := app.hosts.local
+	original_host := app.host
+	app.host       = &other
+	defer { app.host = original_host }
+	// A nonzero pane ID lets both checks detect a reset to no focus.
+	previous_focus :: u32(42)
+	app.focus = previous_focus
+
+	if !testing.expect(t, local_folder(app, "/")) do return
+	delivery := ui.task_reply_reserve(app.reply_link)
+	if !testing.expect(t, delivery != nil) do return
+	reply := memory.new(Shell_Reply, os.heap_allocator()) or { ui.task_reply_release(delivery); testing.expect(t, false); return }
+	reply^ = {.app, conn = local.conn, .delivery, folder = true, selection_revision = app.selection_revision}
+	app.opening_folder = true
+	shell_created(reply, "", "forbidden", "folder refused")
+	_ = ui.drain_posts(&app.main.state)
+	testing.expect(t, app.host == &other && app.focus == previous_focus && app.local_folders.count == 0)
+	testing.expect_value(t, app.status, "The server refused: folder refused")
+
+	if !testing.expect(t, local_folder(app, "/")) do return
+	connection: Conn
+	model: Model
+	original_connection, original_model, original_link := local.conn, local.model, app.reply_link
+	local.conn, local.model, app.reply_link = &connection, &model, nil
+	defer { local.conn, local.model, app.reply_link = original_connection, original_model, original_link }
+	connection.state.store(.Ready, .Release)
+	open_local_folders(app)
+	testing.expect(t, app.host == &other && app.focus == previous_focus && app.local_folders.count == 0)
+	testing.expect_value(t, app.status, "Ardoise could not queue the requested folder.")
 }
 
 @(test)

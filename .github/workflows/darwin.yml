@@ -18,6 +18,8 @@ jobs:
     name: Cross-compile Formula
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      artifact-id: ${{ steps.formula.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,6 +27,7 @@ jobs:
           persist-credentials: false
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@942e4fcca1f1b13e99c3338903e95fa75ddec9b1 # v6.2.0
       - uses: ./ext/trame/.github/actions/build-formula-darwin
+        id: formula
         with:
           trame: ext/trame
 
@@ -32,6 +35,9 @@ jobs:
     name: Build, install and test Ardoise
     needs: compiler
     runs-on: macos-26
+    permissions:
+      actions: read
+      contents: read
     timeout-minutes: 60
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -41,6 +47,8 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - uses: ./ext/trame/.github/actions/setup-formula-darwin
+        with:
+          artifact-id: ${{ needs.compiler.outputs.artifact-id }}
       - uses: ./ext/trame/.github/actions/build-app-darwin
         id: app
         with:
@@ -63,8 +71,53 @@ jobs:
           version: ${{ steps.app.outputs.version }}
           icon: assets/logo.png
           launch-test: --version
-      - name: Test the signed app from the DMG with a private Rex session
+      - name: Check Darwin input, discovery, instance forwarding and transport
         timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          # Keep the absolute paths within the Unix socket address limit.
+          umask 077
+          fixture="$(mktemp -d /private/tmp/ardoise.XXXXXX)"
+          trap 'rm -rf -- "$fixture"' EXIT
+          mkdir "$fixture"/{home,tmp,run,config,data,cache,state}
+          export HOME="$fixture/home" CFFIXED_USER_HOME="$fixture/home"
+          export TMPDIR="$fixture/tmp" XDG_RUNTIME_DIR="$fixture/run"
+          export XDG_CONFIG_HOME="$fixture/config" XDG_DATA_HOME="$fixture/data"
+          export XDG_CACHE_HOME="$fixture/cache" XDG_STATE_HOME="$fixture/state"
+          unset TRAME_DEVTOOLS REX_SERVER REX_BIN_DIR SSH_AUTH_SOCK FORMULA_TEST_TRAP ARDOISE_TEST_APPKIT_MENU ARDOISE_TEST_REX_HELPER ARDOISE_TEST_REX_ROOT
+          FORMULA_TEST_FILTER=darwin_ nice -n 16 ./build/ardoisetool test
+
+          check_tests() {
+            local package="$1" filter="$2" expected="$3" log="$fixture/$1-$2.log"
+            FORMULA_TEST_FILTER="$filter" nice -n 16 "./build/test_$package" 2>&1 | tee "$log"
+            grep -Fx "PASS $expected FAIL 0 TOTAL $expected" "$log"
+          }
+          check_tests src darwin_ 7
+          # A held build and a detached view must not confirm the main window's picture.
+          check_tests src start_trace_ 3
+          check_tests src_termview darwin_ 1
+          check_tests src_termview an_echo_records_one_picture 1
+          check_tests src_rex darwin_ 20
+          check_tests src instance_ 18
+          check_tests src instance_shutdown_ 10
+          check_tests src app_close_ 2
+          check_tests src prefs_writer_wakes_idle_window 1
+          check_tests src settings_exit_commits_edit_and_cancels_import 1
+          # This group also checks that the explicit endpoint takes priority over REX_SERVER.
+          check_tests src connection_ 8
+          check_tests src connected_frame_ 2
+          check_tests src devtools_shutdown_ 1
+          check_tests src drop_offer_ 3
+          check_tests src ssh_mode_resolution_and_hosts_json_persistence 1
+          check_tests src_rex rex_status_ 6
+          check_tests src_rex endpoint_websocket_ 1
+          check_tests tools_ardoisetool installed_fixture_ 5
+
+          # This opt-in test asks AppKit to accept the real menu on the runner.
+          ARDOISE_TEST_APPKIT_MENU=1 check_tests src macos_menu_ 4
+          grep -Fx 'Ardoise: AppKit accepted the menu.' "$fixture/src-macos_menu_.log"
+      - name: Test the signed app and shell navigation with the verified Rex helper
+        timeout-minutes: 15
         env:
           # Versioned destination of the macOS link on https://www.superlogical.com/rex/download.
           REX_DMG_URL: https://dl.superlogical.com/public/rex-app/stable/Rex-1.0.2-2522.dmg
@@ -77,8 +130,37 @@ jobs:
           ardoise_mount="$proof/Ardoise volume"
           rex_mount="$proof/Rex volume"
 
+          private_rex_pids() {
+            local pid command
+            while read -r pid command; do
+              # Match both owned paths. The executable name printed by ps is not part of the ownership check.
+              if [[ "$command" == *" server run --listen unix://$proof/live/"* && "$command" == *" --state-dir $proof/live/"* ]]; then
+                printf '%s\n' "$pid"
+              fi
+            done < <(ps -axww -o pid= -o command=)
+          }
+
           cleanup() {
-            local status=$? mount
+            local status=$? mount pids pid deadline log
+            pids="$(private_rex_pids)"
+            if [[ -n "$pids" ]]; then
+              echo 'A headless test left a private Rex foreground process.' >&2
+              status=1
+              # Give Rex time to hang up its PTYs before killing its owned process group.
+              while read -r pid; do kill -TERM "$pid" 2>/dev/null || true; done <<< "$pids"
+              deadline=$((SECONDS + 5))
+              while [[ -n "$(private_rex_pids)" && "$SECONDS" -lt "$deadline" ]]; do sleep 0.05; done
+              while read -r pid; do
+                if [[ -n "$pid" ]]; then kill -KILL -- "-$pid" 2>/dev/null || true; fi
+              done <<< "$(private_rex_pids)"
+              deadline=$((SECONDS + 5))
+              while [[ -n "$(private_rex_pids)" && "$SECONDS" -lt "$deadline" ]]; do sleep 0.05; done
+            fi
+            if (( status != 0 )); then
+              for log in "$proof"/live/*/server.log; do
+                if [[ -f "$log" ]]; then tail -n 35 "$log" || true; fi
+              done
+            fi
             for mount in "$ardoise_mount" "$rex_mount"; do
               if [[ -d "$mount" ]] && ! rmdir "$mount" 2>/dev/null; then
                 hdiutil detach -force "$mount" || status=1
@@ -98,12 +180,12 @@ jobs:
           # Bash reports an interrupted command as 128 plus the signal number.
           trap 'exit 130' INT
           trap 'exit 143' TERM
-          mkdir "$ardoise_mount" "$rex_mount" "$proof"/{home,tmp,run,config,data,cache,state,Applications}
+          mkdir "$ardoise_mount" "$rex_mount" "$proof"/{home,tmp,run,config,data,cache,state,Applications,live}
           export HOME="$proof/home" CFFIXED_USER_HOME="$proof/home"
           export TMPDIR="$proof/tmp" XDG_RUNTIME_DIR="$proof/run"
           export XDG_CONFIG_HOME="$proof/config" XDG_DATA_HOME="$proof/data"
           export XDG_CACHE_HOME="$proof/cache" XDG_STATE_HOME="$proof/state"
-          unset TRAME_DEVTOOLS REX_SERVER REX_BIN_DIR SSH_AUTH_SOCK FORMULA_TEST_TRAP
+          unset TRAME_DEVTOOLS REX_SERVER REX_BIN_DIR SSH_AUTH_SOCK FORMULA_TEST_TRAP ARDOISE_TEST_REX_HELPER ARDOISE_TEST_REX_ROOT
 
           rex_image="$proof/${REX_DMG_URL##*/}"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
@@ -141,48 +223,28 @@ jobs:
             sips -g format "$capture" | grep -Eq '^[[:space:]]*format: png$'
             ./build/ardoisetool verify-terminal-text "$capture"
           done
-          hdiutil detach "$rex_mount"
-      - name: Check Darwin input, discovery, instance forwarding and transport
-        timeout-minutes: 10
-        run: |
-          set -euo pipefail
-          # Keep the absolute paths within the Unix socket address limit.
-          umask 077
-          fixture="$(mktemp -d /private/tmp/ardoise.XXXXXX)"
-          trap 'rm -rf -- "$fixture"' EXIT
-          mkdir "$fixture"/{home,tmp,run,config,data,cache,state}
-          export HOME="$fixture/home" CFFIXED_USER_HOME="$fixture/home"
-          export TMPDIR="$fixture/tmp" XDG_RUNTIME_DIR="$fixture/run"
-          export XDG_CONFIG_HOME="$fixture/config" XDG_DATA_HOME="$fixture/data"
-          export XDG_CACHE_HOME="$fixture/cache" XDG_STATE_HOME="$fixture/state"
-          unset TRAME_DEVTOOLS REX_SERVER REX_BIN_DIR SSH_AUTH_SOCK FORMULA_TEST_TRAP ARDOISE_TEST_APPKIT_MENU
-          FORMULA_TEST_FILTER=darwin_ nice -n 16 ./build/ardoisetool test
-
-          check_tests() {
-            local package="$1" filter="$2" expected="$3" log="$fixture/$1-$2.log"
-            FORMULA_TEST_FILTER="$filter" nice -n 16 "./build/test_$package" 2>&1 | tee "$log"
-            grep -Fx "PASS $expected FAIL 0 TOTAL $expected" "$log"
+          # Reuse the headless test binary and the already mounted helper. Only the two live filters spawn it.
+          test "$(uname -m)" = arm64
+          xcrun lipo build/test_src -verify_arch arm64
+          check_shell_navigation() {
+            local filter="$1" witness="${2:-}" log="$proof/$1.log"
+            printf 'Darwin arm64 shell navigation: %s\n' "$filter"
+            ARDOISE_TEST_REX_HELPER="$helper" ARDOISE_TEST_REX_ROOT="$proof/live" FORMULA_TEST_FILTER="$filter" \
+              nice -n 16 ./build/test_src 2>&1 | tee "$log"
+            grep -Fx 'PASS 1 FAIL 0 TOTAL 1' "$log"
+            if [[ -n "$witness" ]]; then
+              grep -Fx "Ardoise live Rex: $filter: $witness" "$log"
+            fi
           }
-          check_tests src darwin_ 7
-          # A held build and a detached view must not confirm the main window's picture.
-          check_tests src start_trace_ 3
-          check_tests src_termview darwin_ 1
-          check_tests src_termview an_echo_records_one_picture 1
-          check_tests src_rex darwin_ 20
-          check_tests src instance_ 9
-          # This group also checks that the explicit endpoint takes priority over REX_SERVER.
-          check_tests src connection_ 8
-          check_tests src connected_frame_ 2
-          check_tests src devtools_shutdown_ 1
-          check_tests src drop_offer_ 3
-          check_tests src ssh_mode_resolution_and_hosts_json_persistence 1
-          check_tests src_rex rex_status_ 6
-          check_tests src_rex endpoint_websocket_ 1
-          check_tests tools_ardoisetool installed_fixture_ 5
-
-          # This opt-in test asks AppKit to accept the real menu on the runner.
-          ARDOISE_TEST_APPKIT_MENU=1 check_tests src macos_menu_ 4
-          grep -Fx 'Ardoise: AppKit accepted the menu.' "$fixture/src-macos_menu_.log"
+          check_shell_navigation transfer_keeps_the_shell_and_routes_new_input kept-here
+          check_shell_navigation shell_reply_before_model_respects_a_newer_selection reply-before-model
+          check_shell_navigation refused_folder_keeps_the_current_host_and_focus
+          check_shell_navigation queued_folder_does_not_override_a_later_selection
+          check_shell_navigation detached_selections_supersede_pending_shell_focus
+          check_shell_navigation transferred_block_keeps_input_after_an_old_write_fails
+          test -z "$(private_rex_pids)"
+          echo 'Ardoise: no private headless Rex remains.'
+          hdiutil detach "$rex_mount"
       - name: Keep the failed first-window layout
         if: ${{ failure() && hashFiles('build/session/darwin_first_window_*/failure_tree.txt') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

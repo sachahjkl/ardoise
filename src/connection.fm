@@ -138,6 +138,8 @@ Write_Lane :: struct {
 	block_rex\ _id: string, // owned
 	in_flight:      bool,
 	connection_identity: u64,
+	route\ _revision:    u64,
+	sent\  _revision:    u64,
 	pending: collections.Array(u8),
 }
 
@@ -760,7 +762,7 @@ retry_free :: proc(r: ^Retry) {
 }
 
 // Adds typed bytes to the pane's lane, and sends them now when no write of that pane is in flight.
-@(private = "file")
+@(private)
 lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string, paste_connection: Maybe(u64)) {
 	heap := os.heap_allocator()
 	sync.mutex_lock(&c.lanes_lock)
@@ -781,11 +783,12 @@ lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string, paste_c
 		// Rex preserves the block ID when a tab moves between sessions.
 		memory.free(l.session_rex_id, heap)
 		l.session_rex_id, _ = strings.clone(session_rex_id, heap)
+		l.route_revision   += 1
 	}
 	if l.connection_identity != identity {
 		collections.clear(&l.pending)
-		l.in_flight = false
 		l.connection_identity = identity
+		l.route_revision     += 1
 	}
 	_     = collections.append_slice(&l.pending, transmute([]u8) data)
 	send := !l.in_flight
@@ -795,8 +798,7 @@ lane_write :: proc(c: ^Conn, session_rex_id, block_rex_id, data: string, paste_c
 	if send { lane_send(l) }
 }
 
-// Sends what waits in the lane as one write. Its reply sends what came meanwhile; a failure (the connection gone)
-// drops it, as everything typed while the server is away.
+// One reply releases the lane even if the session or the control changes meanwhile.
 @(private = "file")
 lane_send :: proc(l: ^Write_Lane) {
 	c := l.conn
@@ -813,6 +815,7 @@ lane_send :: proc(l: ^Write_Lane) {
 	payload := fmt.to_string(`{{"session_id":{},"block_id":{},"args":{{"data":{}}}}}`,
 		rex.json_quote(l.session_rex_id), rex.json_quote(l.block_rex_id),
 		rex.json_quote(string(collections.to_slice(&l.pending))), allocator = heap)
+	l.sent_revision = l.route_revision
 	collections.clear(&l.pending)
 	sync.mutex_unlock(&c.lanes_lock)
 	defer memory.free(payload, heap)
@@ -820,12 +823,10 @@ lane_send :: proc(l: ^Write_Lane) {
 			l := (^Write_Lane)(user)
 			c := l.conn
 			if ec != "" {
-				// (the reader may hold the control's lock here: no call from this path)
 				sync.mutex_lock(&c.lanes_lock)
-				collections.clear(&l.pending)
-				l.in_flight = false
+				// The error belongs to the route that sent the write.
+				if l.sent_revision == l.route_revision { collections.clear(&l.pending) }
 				sync.mutex_unlock(&c.lanes_lock)
-				return
 			}
 			lane_send(l)
 		}, l)
@@ -1355,6 +1356,13 @@ model_take :: proc(app: ^App) {
 
 	for h in list { host_take(app, h) }
 
+	if app.shell_session_asked != 0 && app.conn != nil && app.conn.panes_due &&
+	model_session(app.model, app.shell_session_asked) != nil {
+		requested := app.shell_session_asked
+		app.shell_session_asked = 0
+		if app.session != requested { session_show(app, requested, user_action = false) }
+	}
+
 	for h in list {
 		c := h.conn
 		if c == nil do continue
@@ -1500,6 +1508,8 @@ host_take :: proc(app: ^App, h: ^Host) {
 	if h == app.host && (changed || h.model_serial != app.model_serial) {
 		if changed {
 			app.focus, app.focus_built, app.focus_asked = 0, 0, 0
+			app.focus_asked_publish = false
+			app.shell_session_asked = 0
 			folder_connection_changed(app)
 		}
 		app.model        = h.model
@@ -1515,6 +1525,20 @@ host_take :: proc(app: ^App, h: ^Host) {
 		event_take(app, e, c)
 		memory.free(e, heap)
 	}
+}
+
+first_visible_session :: proc(app: ^App, h: ^Host, m: ^Model) -> ^Session_M {
+	if m == nil do return nil
+	windows := collections.to_slice(&app.tab_windows)
+	first: ^Session_M
+
+	for &candidate in m.sessions {
+		if window_for(windows, h, candidate.id, 0) != nil do continue
+		if len(candidate.tabs) > 0 do return &candidate
+		if first == nil { first = &candidate }
+	}
+
+	return first
 }
 
 model_reconcile :: proc(app: ^App) {
@@ -1537,14 +1561,7 @@ model_reconcile :: proc(app: ^App) {
 				}
 			}
 		}
-		if s == nil {
-			// Prefer a session that already has tabs loaded (the bootstrapped/attached one), else the first session.
-			for &cand in m.sessions {
-				if tab_window(app, cand.id, 0) != nil do continue
-				if s == nil { s = &cand }
-				if len(cand.tabs) > 0 { s = &cand; break }
-			}
-		}
+		if s == nil { s = first_visible_session(app, app.host, m) }
 		app.session = s != nil ?s.id: 0
 		app.focus   = 0
 	}

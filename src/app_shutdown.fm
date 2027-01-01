@@ -1,0 +1,11 @@
+#module ardoise
+
+time :: #import "std:temporal"
+
+// Allow a cancelled Rex connection to unwind and leave time for profile writes.
+@(private) APP_SHUTDOWN_BOUND :: 30 * time.Second
+
+@(private)
+app_shutdown_deadline :: proc() -> time.Monotonic_Instant {
+	return time.monotonic_advance(time.monotonic_now(), APP_SHUTDOWN_BOUND)
+}

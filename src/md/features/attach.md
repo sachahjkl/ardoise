@@ -15,6 +15,12 @@ attaches to the panes of the session it shows. Rendering and key encoding are lo
   active tab are attached at once, at an estimated size, so that the first frame finds their screens filled.
 - **Every tab of the session shown is attached.** A session change marks the connection for reconciliation.
   The window applies the change before its next build. Detached windows keep their panes attached.
+- **A new session needs both the reply and the model.** Keep the requested session while the model does not know it.
+  Schedule pane reconciliation when the selection arrives after the view. Keep the requested block's focus.
+  An explicit selection supersedes an earlier shell request, even when it raises a detached window.
+  A folder launch records that order when it enters the queue, before it waits for the local connection.
+  Rex creates the requested tab without changing focus. Select the new tab only if the request still owns the
+  selection when its block arrives. A superseded folder launch does not raise the main window.
 - **Reader shutdown follows stream ownership.** A pane keeps its stream if a close worker cannot start.
   The connection's shutdown worker closes retained streams before it retires the panes.
   Once startup attaches the local connection to the host list, the app must stop that connection before it

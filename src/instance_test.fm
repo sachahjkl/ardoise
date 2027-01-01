@@ -4,10 +4,12 @@
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
+#import "std:strings"
 #import "std:sync"
 time :: #import "std:temporal"
 #import "std:testing"
 #import "trame:base"
+#import "trame:config"
 #import "trame:desktop"
 #import "trame:host"
 #import "trame:instance"
@@ -15,6 +17,7 @@ time :: #import "std:temporal"
 #import "trame:prefs_page"
 #import "trame:setup"
 #import "trame:tasks"
+#import "trame:testkit"
 #import "trame:testkit/session"
 #import "trame:ui"
 
@@ -117,7 +120,7 @@ instance_folder_without_reply_link_resolves_before_sending :: proc(t: ^testing.T
 	app.reply_link = nil
 	defer { app.reply_link = link }
 	if !testing.expect(t, local_folder(app, "/", activate = true)) do return
-	folder_request(app, "/")
+	folder_request(app)
 	testing.expect_value(t, app.local_folders.count, 0)
 	testing.expect(t, !app.opening_folder && app.activation.ready)
 	testing.expect_value(t, app.status, "Ardoise could not queue the requested folder.")
@@ -160,15 +163,25 @@ instance_shutdown_discards_accepted_replies_on_worker :: proc(t: ^testing.T) {
 	} else {
 		host.host_frame(&app.main)
 	}
+
+	// Both detached hosts must stay alive until their posts have been discarded.
+	for name in ([]string { "close-first", "close-second" }) {
+		ui.view_register(&app.views, name, proc(_: ^ui.View, _: ^App) {}, { title = name, first = .External })
+		ui.view_open(&app.views, name, app, owner = &app.main.state)
+	}
+
+	host.host_frame(&app.main)
 	Probe :: struct {
 		app:    ^App,
-		lost:   bool,
+		lost:   int,
 		done:   bool,
 		worker: bool,
+		menus_retired:  bool,
 		setup_detached: bool,
+		withdrawn:      int,
 		caller:         u64,
 	}
-	probe := Probe {.app, caller = u64(sync.current_thread_id())}
+	probe := Probe {.app, caller = u64(sync.current_thread_id()), worker = true, menus_retired = true}
 	// Only the shutdown drain runs this task; its timer cannot expire during the fixture.
 	shutdown_only := int(time.Hour / time.Millisecond)
 	testing.expect(t, tasks.add(&app.pool, proc(data: rawptr) {
@@ -178,21 +191,295 @@ instance_shutdown_discards_accepted_replies_on_worker :: proc(t: ^testing.T) {
 				install.prefs == nil && install.state == nil && install.dialog.state.load(.Acquire) == nil &&
 				install.dialog.views == nil && install.watch == 0 && install.mark_renderer == nil &&
 				!prefs_page.install_open_now(install)
+
+				for window := probe.app.shared.hosts; window != nil; window = window.next {
+					probe.menus_retired = probe.menus_retired && window.menu_command == nil
+					if window.close_phase == .Withdrawn && !host.host_visible(window) && window.win.on_frame == nil &&
+					!ui.post(&window.state, proc(_: rawptr, _: u64) {}) { probe.withdrawn += 1 }
+				}
 			}, &probe, {after_ms = shutdown_only}))
-	app_post_owned(app, proc(data: rawptr, _: u64) { (^Probe)(data).done = true }, &probe, proc(data: rawptr) {
-			probe       := (^Probe)(data)
-			probe.lost   = probe.app.main.state.window != nil
-			probe.worker = u64(sync.current_thread_id()) != probe.caller
-		})
-	blocking_before := base.blocking_count_here()
+	window_count := 0
+
+	for window := app.shared.hosts; window != nil; window = window.next {
+		window_count       += 1
+		window.menu_command = proc(_: ^host.Host, _: string) -> bool { return false }
+		link  := ui.task_link(&window.state)
+		reply := ui.task_reply_reserve(link)
+		ui.task_link_release(link)
+		if !testing.expect(t, reply != nil) do continue
+		testing.expect(t, ui.task_reply_post(reply, proc(data: rawptr, _: u64) { (^Probe)(data).done = true }, &probe,
+				proc(data: rawptr) {
+					probe       := (^Probe)(data)
+					probe.lost  += 1
+					probe.worker = probe.worker && u64(sync.current_thread_id()) != probe.caller
+				}))
+	}
+
+	testing.expect_value(t, window_count, 3)
+	// Model a compositor close request that leaves a window mapped.
+	app.main.win.closed = true
+	blocking_before    := base.blocking_count_here()
 	if !testing.expect(t, app_close(app, server)) do return
-	testing.expect(t, probe.lost && !probe.done && probe.worker)
+	testing.expect(t, probe.lost == 3 && !probe.done && probe.worker)
+	testing.expect(t, probe.menus_retired, "stop menu dispatch before the worker takes the hosts")
+	testing.expect_value(t, probe.withdrawn, window_count)
 	testing.expect(t, probe.setup_detached, "Setup detached before the worker drained the app pool")
 	testing.expect_value(t, base.blocking_count_here(), blocking_before)
 	#if target.OS == .Linux || target.OS == .Darwin {
 		again, next_owner := instance.acquire(options, nil)
 		testing.expect(t, again == .First, "shutdown released the profile")
 		instance.owner_stop(&next_owner)
+	}
+}
+
+@(test)
+app_close_guards_window_destruction :: proc(t: ^testing.T) {
+	app := app_open({headless = true})
+	if !testing.expect(t, app != nil) do return
+	Probe :: struct {
+		producers_drained:     bool,
+		destroyed_after_drain: bool,
+		destroy_guarded:       bool,
+	}
+	probe: Probe
+	shutdown_only :: int(time.Hour / time.Millisecond)
+	queued := tasks.add(&app.pool, proc(data: rawptr) { (^Probe)(data).producers_drained = true }, &probe, { after_ms = shutdown_only })
+	testing.expect(t, queued)
+	// A frame would register the UI state's own destruction hook until the state closes.
+	_ = platform.window_on_destroy(app.main.win, proc(_: ^platform.Window, data: rawptr) {
+			probe := (^Probe)(data)
+			probe.destroyed_after_drain = probe.producers_drained
+			deadline := time.monotonic_advance(time.monotonic_now(), time.Second)
+			admitted := platform.shutdown_begin(deadline)
+			if admitted { platform.shutdown_end() }
+			probe.destroy_guarded = !admitted
+		}, &probe)
+	if !testing.expect(t, app_close(app)) do return
+	testing.expect(t, probe.destroyed_after_drain, "the native window is destroyed after the worker drains the app pool")
+	testing.expect(t, probe.destroy_guarded, "the watchdog stays armed during native destruction")
+}
+
+@(test)
+app_close_admission_refusal_allows_retry :: proc(t: ^testing.T) {
+	app := app_open({headless = true})
+	if !testing.expect(t, app != nil) do return
+	window := app.main.win
+	app.setup_requested = true
+	guard_deadline     := time.monotonic_advance(time.monotonic_now(), APP_SHUTDOWN_BOUND)
+	if !testing.expect(t, platform.shutdown_begin(guard_deadline)) {
+		_ = app_close(app)
+		return
+	}
+	{
+		defer platform.shutdown_end()
+		if !testing.expect(t, !app_close(app), "refuse close before changing the app") do return
+		testing.expect(t, app.main.win == window && app.main.close_phase == .Open && app.setup_requested && !app.quit)
+	}
+
+	Probe :: struct {
+		app:      ^App,
+		deadline: time.Monotonic_Instant,
+		kept_deadline: bool,
+	}
+	probe := Probe {.app, deadline = app.shutdown_deadline}
+	testing.expect(t, probe.deadline >= guard_deadline)
+	_ = platform.window_on_destroy(window, proc(_: ^platform.Window, data: rawptr) {
+			probe := (^Probe)(data)
+			probe.kept_deadline = probe.app.shutdown_deadline == probe.deadline
+		}, &probe)
+	if !testing.expect(t, app_close(app)) do return
+	testing.expect(t, probe.kept_deadline, "retry keeps the original close deadline")
+	if testing.expect(t, platform.shutdown_begin(guard_deadline)) { platform.shutdown_end() }
+}
+
+@(test)
+instance_shutdown_saves_the_last_session_after_queued_writes :: proc(t: ^testing.T) {
+	path := fmt.temp("{}/last_session.json", testkit.temp_folder(t, "ardoise-close"))
+	app  := app_open({headless = true, last_session_path = path})
+	if !testing.expect(t, app != nil) do return
+	// Hold the old save until the pool drains so it cannot finish before the selection changes.
+	shutdown_only :: int(time.Hour / time.Millisecond)
+	app.saving_session = last_session_copy("", "older")
+	app.last_session_writing.store(true, .Release)
+	queued := tasks.add(&app.pool, last_session_background_save, app, {after_ms = shutdown_only})
+	testing.expect(t, queued)
+	session_id :: 1 // The model reserves zero for no selection.
+	sessions := [1]Session_M {{id = session_id, rex_id = "latest"}}
+	model    := Model {sessions = sessions[:]}
+	app.model, app.session = &model, session_id
+	last_session_note(app)
+	// A disconnect must not let the queued older selection take precedence.
+	app.model = nil
+	if !testing.expect(t, app_close(app)) do return
+	data, problem := os.read_entire_file(path, context.temp_allocator)
+	testing.expect_value(t, problem, os.Error.None)
+	testing.expect_value(t, string(data), "{\"host\":\"\",\"session\":\"latest\"}\n")
+}
+
+@(test)
+instance_shutdown_cancels_restart_after_preference_warning :: proc(t: ^testing.T) {
+	instance_shutdown_restart_case(t, fail_write = true)
+}
+
+@(test)
+instance_shutdown_restarts_with_final_preferences_and_server :: proc(t: ^testing.T) {
+	instance_shutdown_restart_case(t, fail_write = false)
+}
+
+@(test)
+instance_shutdown_cancels_restart_when_session_write_fails :: proc(t: ^testing.T) {
+	instance_shutdown_restart_case(t, fail_write = false, session_case = .Write_Fails)
+}
+
+@(test)
+instance_shutdown_preserves_session_when_encoding_fails :: proc(t: ^testing.T) {
+	instance_shutdown_restart_case(t, fail_write = false, session_case = .Encoding_Fails)
+}
+
+@(test)
+instance_shutdown_restarts_after_session_retry :: proc(t: ^testing.T) {
+	instance_shutdown_restart_case(t, fail_write = false, session_case = .Retry)
+}
+
+@(test)
+instance_shutdown_preserves_pending_restore :: proc(t: ^testing.T) {
+	instance_shutdown_restart_case(t, fail_write = false, session_case = .Pending_Restore)
+}
+
+@(test)
+instance_shutdown_skips_unchanged_session :: proc(t: ^testing.T) {
+	instance_shutdown_restart_case(t, fail_write = false, session_case = .Unchanged)
+}
+
+@(test)
+instance_shutdown_cancels_installed_copy_when_session_save_fails :: proc(t: ^testing.T) {
+	path := fmt.temp("{}/last_session.json", testkit.temp_folder(t, "ardoise-install-close"))
+	heap := os.heap_allocator()
+	app  := memory.new(App, heap) or { testing.expect(t, false, "allocate the app"); return }
+	defer memory.free(app, heap)
+	app.last_session_path = path
+	app.last_session      = last_session_copy("", "latest")
+	defer last_session_clear(&app.last_session)
+	defer last_session_clear(&app.saved_session)
+	app.install.allocator = heap
+	app.install.launch    = strings.clone("installed-copy", heap) or { testing.expect(t, false, "allocate the launch path"); return }
+	defer memory.free(app.install.launch, heap)
+	app.restart_requested = true
+	saved_session :: `{"host":"","session":"older"}`
+	Probe :: struct { app: ^App, ready: bool }
+	probe := Probe {.app}
+	testing.expect(t, testkit.run_worker(t, proc(data: rawptr) {
+				probe := (^Probe)(data)
+				app   := probe.app
+				path  := app.last_session_path
+				if os.write_entire_file(path, transmute([]u8) string(saved_session)) != .None do return
+				// Block Trame's sibling staging path without removing the valid destination file.
+				staging := fmt.temp("{}.{}.{}.tmp", path, os.pid(), sync.current_thread_id())
+				if os.make_directory(staging) != .None do return
+				defer _ = os.remove(staging)
+				probe.ready = true
+				app_shutdown_save(app, nil)
+			}, &probe))
+	testing.expect(t, probe.ready, "the session file and the staging blocker exist")
+	testing.expect_value(t, app.install.launch, "")
+	testing.expect(t, !app.restart_requested)
+	data, problem := os.read_entire_file(path, context.temp_allocator)
+	testing.expect_value(t, problem, os.Error.None)
+	testing.expect_value(t, string(data), saved_session)
+}
+
+@(private = "file")
+Shutdown_Session_Case :: enum { No_Path, Write_Fails, Encoding_Fails, Retry, Pending_Restore, Unchanged }
+
+@(private = "file")
+instance_shutdown_restart_case :: proc(t: ^testing.T, fail_write: bool, session_case: Shutdown_Session_Case = .No_Path) {
+	root      := testkit.temp_folder(t, "ardoise-restart")
+	path      := fmt.temp("{}/preferences", root)
+	restarted := fmt.temp("{}/restarted", root)
+	if fail_write && !testing.expect_value(t, os.make_directory(path), os.Error.None) do return
+	session_path := fmt.temp("{}/last_session.json", root)
+	// Noncanonical spacing makes an unnecessary rewrite observable.
+	saved_session :: `{ "host": "", "session": "older" }`
+	blocked_session := session_case == .Write_Fails || session_case == .Retry
+	if blocked_session {
+		if !testing.expect_value(t, os.make_directory(session_path), os.Error.None) do return
+	} else if session_case != .No_Path || fail_write {
+		if !testing.expect_value(t, os.write_entire_file(session_path, transmute([]u8) string(saved_session)), os.Error.None) do return
+	}
+	app := app_open({ headless = true, last_session_path = session_path if session_case != .No_Path || fail_write else "" })
+	if !testing.expect(t, app != nil) do return
+	invalid_utf8_byte :: u8(0xff) // UTF-8 does not use this byte.
+	invalid_session := transmute(string)([]u8 {invalid_utf8_byte})
+	session_id :: 1 // The model reserves zero for no selection.
+	sessions := [1]Session_M {{id = session_id, rex_id = "latest"}}
+	if session_case == .Encoding_Fails { sessions[0].rex_id = invalid_session }
+	if session_case == .Unchanged { sessions[0].rex_id = "older" }
+	model := Model {sessions = sessions[:]}
+	app.model, app.session = &model, session_id
+	if session_case != .Pending_Restore { app.restore_pending = false }
+	if session_case == .Retry {
+		last_session_note(app)
+		// Bound the wait for the refused attempt before restoring the destination.
+		save_bound :: 5 * time.Second
+		rested := tasks.wait_rest(&app.pool, save_bound)
+		testing.expect(t, rested, "the attempted save finishes")
+		testing.expect_value(t, app.saved_session.session, "")
+		testing.expect_value(t, os.remove(session_path), os.Error.None)
+		// The connection can lose its model before close without losing this selection.
+		app.model = nil
+	}
+	Restart_Test :: struct { app: ^App, path: string, fail_write, write_failed: bool }
+	fixture := Restart_Test {.app, .path, .fail_write}
+	testing.expect(t, testkit.run_worker(t, proc(data: rawptr) {
+				fixture := (^Restart_Test)(data)
+				app     := fixture.app
+				config.user_writer_start(&app.prefs_writer, &app.prefs, fixture.path)
+				_ = config.set_string(&app.prefs, "shutdown.test", "saved")
+				if fixture.fail_write {
+					config.user_writer_save(&app.prefs_writer, &app.prefs)
+					fixture.write_failed = !config.user_writer_verify(&app.prefs_writer)
+				}
+			}, &fixture))
+	testing.expect_value(t, fixture.write_failed, fail_write)
+	testing.expect_value(t, config.user_writer_failed(&app.prefs_writer), fail_write)
+	testing.expect(t, !config.user_writer_failed(&app.prefs_writer), "the interface already consumed the warning")
+
+	server_endpoint :: "unix:///private/tmp/ardoise-test.sock"
+	app.restart_server = strings.clone(server_endpoint, os.heap_allocator()) or_else ""
+	if app.exe == "" { app.exe = strings.clone("restart-fixture", os.heap_allocator()) or_else "" }
+	program := host.Program_Start {
+		allocator  = context.allocator,
+		executable = strings.clone(restarted, context.allocator) or_else "",
+		launch = proc(executable: string, args: []string) -> bool {
+			if platform.is_main_thread() do return false
+			arguments := strings.join(args, " ", context.temp_allocator) or_else ""
+			return os.write_entire_file(executable, transmute([]u8) arguments) == .None
+		},
+	}
+	cancel_restart := fail_write || session_case == .Write_Fails || session_case == .Encoding_Fails
+	if cancel_restart { host.restart_after_exit(&program, { "unexpected restart" }) }
+	app_restart(app)
+	testing.expect(t, app.quit && app.restart_requested)
+	if !testing.expect(t, app_close(app, program = &program)) do return
+	if cancel_restart {
+		testing.expect(t, !os.exists(restarted), "do not relaunch with stale state")
+	} else {
+		data, problem := os.read_entire_file(restarted, context.temp_allocator)
+		testing.expect_value(t, problem, os.Error.None)
+		testing.expect_value(t, string(data), "-S " + server_endpoint)
+	}
+	if !fail_write {
+		prefs := os.read_entire_file(path, context.temp_allocator) or_else nil
+		testing.expect(t, strings.contains(string(prefs), "saved"), "close saves changes that no frame published")
+	}
+	if fail_write || session_case == .Retry {
+		data, problem := os.read_entire_file(session_path, context.temp_allocator)
+		testing.expect_value(t, problem, os.Error.None)
+		testing.expect_value(t, string(data), "{\"host\":\"\",\"session\":\"latest\"}\n")
+	} else if session_case == .Encoding_Fails || session_case == .Pending_Restore || session_case == .Unchanged {
+		data, problem := os.read_entire_file(session_path, context.temp_allocator)
+		testing.expect_value(t, problem, os.Error.None)
+		testing.expect_value(t, string(data), saved_session)
 	}
 }
 

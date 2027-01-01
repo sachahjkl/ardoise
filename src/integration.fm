@@ -145,12 +145,14 @@ Folder_Launch :: struct {
 	dir, token:    string,
 	activate:      bool,
 	connect_until: f64,
+	selection_revision: u64,
 }
 
 Launch_Activation :: struct {
-	block: u32, // Zero for a reveal without a shell.
-	token: string,
-	ready: bool,
+	block:  u32, // Zero for a reveal without a shell.
+	token:  string,
+	ready:  bool,
+	folder: bool,
 }
 
 // The launch token belongs to this request, not to whichever pane happens to have focus.
@@ -168,7 +170,8 @@ local_folder :: proc(app: ^App, dir: string, token: string = "", activate := fal
 	}
 	if collections.append(&app.local_folders, Folder_Launch {
 			dir = path_copy, token = token_copy, .activate,
-			connect_until = ui.now_ms() + FOLDER_CONNECT_LIMIT_MS,
+			connect_until      = ui.now_ms() + FOLDER_CONNECT_LIMIT_MS,
+			selection_revision = app.selection_revision,
 		}) != .None {
 		memory.free(path_copy, heap)
 		memory.free(token_copy, heap)
@@ -195,7 +198,6 @@ open_local_folders :: proc(app: ^App) {
 			platform.wait_deadline_set(max(int(left), 1), folder_wake, app)
 			return
 		}
-		host_show(app, h, 0)
 		say(app, "{}", conn_why(h.conn, i18n.tr("Rex could not open the requested folder. Check the local connection.")))
 		folder_result(app, 0)
 		if app.local_folders.count > 0 {
@@ -206,8 +208,7 @@ open_local_folders :: proc(app: ^App) {
 		return
 	}
 	platform.wait_deadline_clear(app)
-	host_show(app, h, 0)
-	folder_request(app, app.local_folders.data[0].dir)
+	folder_request(app)
 }
 
 @(private = "file")
@@ -219,10 +220,9 @@ folder_result :: proc(app: ^App, block: u32) {
 	collections.ordered_remove(&app.local_folders, 0)
 	app.opening_folder = false
 	memory.free(launch.dir, heap)
-	memory.free(app.activation.token, heap)
-	app.activation = {}
-	if launch.activate && app.local_folders.count == 0 {
-		app.activation = {.block, token = launch.token, ready = block == 0}
+	if launch.activate && launch.selection_revision == app.selection_revision && app.local_folders.count == 0 {
+		memory.free(app.activation.token, heap)
+		app.activation = {.block, token = launch.token, ready = block == 0, folder = true}
 		return
 	}
 	memory.free(launch.token, heap)

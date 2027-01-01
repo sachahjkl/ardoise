@@ -8,13 +8,12 @@
 #import "base:target"
 #import "trame:cli"
 #import "std:collections"
-json :: #import "std:encoding/json"
 fmt :: #import "std:format"
 #import "std:log"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
-thread :: #import "std:threads"
+time :: #import "std:temporal"
 config :: #import "trame:config"
 crash_bar :: #import "trame:crash_bar"
 desktop :: #import "trame:desktop"
@@ -46,9 +45,10 @@ App :: struct {
 	headless:     bool,
 	frame:        u64,
 	quit:         bool,
-	reply_link:   ^ui.Task_Box,
+	shutdown_deadline: time.Monotonic_Instant,
+	reply_link:        ^ui.Task_Box,
 	instance_launches: [INSTANCE_POST_LIMIT]Instance_Launch,
-	launch_after:      string,
+	restart_requested: bool,
 	restart_server:    string, // owned; explicit Rex server passed at startup on macOS
 	exe:     string,
 	pool:    tasks.Pool,
@@ -96,12 +96,17 @@ App :: struct {
 	tab_out:    ui.Tab_Out,
 	tab_source: Tab_Address,
 	tab_return_strip_width: Maybe(f32),
-	tab_windows:   collections.Array(Tab_Window),
-	drawing_tab:   u32,
-	pane_drag:     Pane_Drag,
-	focus_asked:   u32, // a pane the server is making (a new tab, a split): it takes the keyboard when it comes
-	focus_built:   u32, // the pane the last build gave the keyboard to (another: given again)
-	pane_zoomed:   u32, // pane temporarily maximized to fill its tab (0: normal split layout)
+	tab_windows: collections.Array(Tab_Window),
+	drawing_tab: u32,
+	pane_drag:   Pane_Drag,
+	focus_asked: u32, // a pane the server is making (a new tab, a split): it takes the keyboard when it comes
+	focus_built: u32, // the pane the last build gave the keyboard to (another: given again)
+	pane_zoomed: u32, // pane temporarily maximized to fill its tab (0: normal split layout)
+
+	selection_revision:  u64, // an explicit selection supersedes a pending create reply
+	shell_session_asked: u32, // the destination of a create reply waiting for the model
+	focus_asked_publish: bool, // a new tab was created without changing Rex's active tab
+
 	colors:        Term_Colors,
 	colors_key:    u64, // the theme they were made for
 	colors_serial: u64,
@@ -148,16 +153,17 @@ App :: struct {
 	host_transport_due: bool,
 
 	// last focused host/session restored across restarts
-	last_session_path:  string, // owned; "": do not read or write disk
-	restore_host:       string, // owned; "": local host
-	restore_session:    string, // owned; Rex session_id
-	restore_pending:    bool,
-	local_folders:      collections.Array(Folder_Launch),
-	opening_folder:     bool,
-	reveal_launch:      bool,
-	activation:         Launch_Activation,
-	last_saved_host:    string, // owned
-	last_saved_session: string, // owned
+	last_session_path: string, // owned; "": do not read or write disk
+	restore_host:      string, // owned; "": local host
+	restore_session:   string, // owned; Rex session_id
+	restore_pending:   bool,
+	local_folders:     collections.Array(Folder_Launch),
+	opening_folder:    bool,
+	reveal_launch:     bool,
+	activation:        Launch_Activation,
+	last_session, saved_session, saving_session: Last_Session,
+	last_session_pending: bool,
+	last_session_writing: Atomic(bool),
 }
 
 App_Options :: struct {
@@ -180,12 +186,8 @@ Host_Save_Request :: struct {
 	write_failed: bool,
 }
 
-// Takes ownership of o.conn even if startup or the first window fails.
-app_open :: proc(o: App_Options) -> ^App {
-	heap := os.heap_allocator()
-	ctx  := context
-	ctx.allocator = heap
-	context       = ctx
+// Takes ownership of o.conn. On failure it also releases the caller's profile and program session.
+app_open :: proc(o: App_Options, owner_on_failure: ^instance.Owner = nil, program: ^host.Program_Start = nil) -> ^App {
 	Startup :: struct { options: App_Options, app: ^App }
 	startup := Startup {options = o}
 	prepare := proc(data: rawptr) {
@@ -199,23 +201,24 @@ app_open :: proc(o: App_Options) -> ^App {
 		fmt.eprintln("ardoise: cannot start the startup worker")
 		cli.exit(.Failed)
 	}
-	app := startup.app
-	if app == nil do return nil
+	return app_open_host(startup.app, o, owner_on_failure, program)
+}
+
+@(private)
+app_open_host :: proc(app: ^App, o: App_Options, owner_on_failure: ^instance.Owner = nil, program: ^host.Program_Start = nil) -> ^App {
+	heap := os.heap_allocator()
+	ctx  := context
+	ctx.allocator = heap
+	context       = ctx
+	if app == nil {
+		if !app_close_without_window(owner_on_failure, program) do app_shutdown_failed()
+		return nil
+	}
 	crash_bar.init(&app.crash_bar, o.last_crash)
 	if !o.headless { platform.set_app_id(APP_NAME) }
 	size := o.size != {}?o.size: app.settings.size
 	if !host.host_open(&app.main, &app.shared, { title = APP_TITLE, .size, integrated_title = !o.headless && !app.settings.system_title, headless = o.headless, headless_gpu = o.headless_gpu }, view_build, app) {
-		devtools.stop_begin(app.devtools)
-		crash_bar.destroy(&app.crash_bar)
-		shutdown := App_Shutdown {.app}
-		ui.views_destroy_begin(&app.views, &shutdown.storage)
-		if !app_shutdown_run(o.headless, proc(data: rawptr) {
-				app_stop_producers(data)
-				app_finish_shutdown(data)
-			}, &shutdown) {
-			fmt.eprintln("ardoise: cannot start the shutdown worker")
-			cli.exit(.Failed)
-		}
+		if !app_close(app, program = program, owner = owner_on_failure) do app_shutdown_failed()
 		return nil
 	}
 	ui.set_app_look(&app.shared.theme, ui.App_Look {
@@ -231,6 +234,7 @@ app_open :: proc(o: App_Options) -> ^App {
 		})
 	if o.headless && o.headless_gpu { render.set_depth_pass(&app.shared.r, true) }
 	h := &app.main
+	_  = prefs_page.user_writer_wake_on(&app.prefs_writer, h.win)
 	app.reply_link = ui.task_link(&h.state)
 	ui.set_post_wake(&h.state, proc(window: rawptr) { platform.wake((^platform.Window)(window)) }, h.win)
 	if o.headless { platform.set_integrated_title(h.win, !app.settings.system_title) }
@@ -307,7 +311,7 @@ app_open :: proc(o: App_Options) -> ^App {
 	return app
 }
 
-@(private = "file")
+@(private)
 app_startup :: proc(o: App_Options) -> ^App {
 	heap := os.heap_allocator()
 	ctx  := context
@@ -377,12 +381,17 @@ load_window_state :: proc(data: rawptr) {
 // One turn of the program's loop after the wait.
 app_step :: proc(app: ^App) {
 	app_updates_follow(app)
-	if !app.headless {
-		prefs_page.placement_track(&app.placement, &app.prefs, app.main.win, ui.now_ms())
-		config.user_writer_save(&app.prefs_writer, &app.prefs)
-		if config.user_writer_failed(&app.prefs_writer) { say(app, i18n.tr("The preferences cannot be written")) }
+	if !app.headless { prefs_page.placement_track(&app.placement, &app.prefs, app.main.win, ui.now_ms()) }
+	if !app.quit {
+		terminal_frame(app)
+		last_session_note(app)
 	}
-	if !app.quit { terminal_frame(app) }
+	// The frame can consume a saver wake before the loop waits again.
+	config.user_writer_save(&app.prefs_writer, &app.prefs)
+	if config.user_writer_failed(&app.prefs_writer) {
+		say(app, i18n.tr("The preferences cannot be written"))
+		host.host_settle(&app.main)
+	}
 	trace_queue_report()
 }
 
@@ -401,25 +410,38 @@ connected_frame_ready :: proc(app: ^App, window: ^platform.Window, box: ^ui.Box)
 	box.custom_user == &pane.view
 }
 
-app_close :: proc(app: ^App, server: ^instance.Server = nil, program: ^host.Program_Start = nil) -> bool {
-	#if target.OS == .Darwin { if app.launch_after != "" { last_session_note(app) } }
+app_close :: proc(app: ^App, server: ^instance.Server = nil, program: ^host.Program_Start = nil, owner: ^instance.Owner = nil) -> bool {
+	if app.shutdown_deadline == 0 { app.shutdown_deadline = app_shutdown_deadline() }
+	if !platform.shutdown_begin(app.shutdown_deadline) do return false
+	{
+		defer platform.shutdown_end()
+		if app_close_admitted(app, server, program, owner) do return true
+	}
+	// Once teardown starts, a worker failure leaves no app that callers can close again.
+	app_shutdown_failed()
+}
+
+@(private = "file")
+app_close_admitted :: proc(app: ^App, server: ^instance.Server, program: ^host.Program_Start, owner: ^instance.Owner) -> bool {
 	app.quit = true
 	app.setup_requested = false
-	devtools.stop_begin(app.devtools, &app.main.state)
+	settings_close(app)
+	devtools.stop_begin(app.devtools, app.main.win != nil ? & app.main.state: nil)
 	platform.wait_deadline_clear(app)
 	if !app.headless && app.main.win != nil { prefs_page.placement_keep(&app.placement, &app.prefs, app.main.win) }
 
-	for window := app.shared.hosts; window != nil; window = window.next { ui.post_close(&window.state) }
+	for window := app.shared.hosts; window != nil; window = window.next { window.menu_command = nil }
 
-	#if target.OS == .Darwin { if !app.headless { platform.hide_window(app.main.win) } }
+	host.hosts_withdraw(&app.shared)
+
 	ui.tab_out_destroy(&app.tab_out)
 	if app.install.prefs != nil {
 		prefs_page.install_end_begin(&app.install)
 		setup.logo_destroy(&app.shared.r, &app.install.logo)
 	}
 
-	shutdown := App_Shutdown {.app, .server, .program}
-	if !app_shutdown_run(app.headless, app_stop_producers, &shutdown) do return false
+	shutdown := App_Shutdown {.app, .server, .program, .owner}
+	if !platform.run_shutdown(app_stop_producers, &shutdown) do return false
 
 	prefs_page.changelog_destroy(&app.changelog)
 	crash_bar.destroy(&app.crash_bar)
@@ -432,13 +454,14 @@ app_close :: proc(app: ^App, server: ^instance.Server = nil, program: ^host.Prog
 
 	ui.views_destroy_begin(&app.views, &shutdown.storage)
 	collections.destroy(&app.tab_windows)
-	host.host_close(&app.main)
+	if app.main.win != nil {
+		host.host_close_begin(&app.main)
+		if !host.host_close_ready(&app.main) &&
+		!platform.run_shutdown(proc(data: rawptr) { host.host_close_wait((^host.Host)(data)) }, &app.main) do return false
+		host.host_close_finish(&app.main)
+	}
 
-	// AppKit can run a completion while the final worker closes the program logger.
-	ctx       := context
-	ctx.logger = {}
-	context    = ctx
-	return app_shutdown_run(app.headless, app_finish_shutdown, &shutdown)
+	return app_shutdown_finish(&shutdown)
 }
 
 @(private = "file")
@@ -446,30 +469,43 @@ App_Shutdown :: struct {
 	app:     ^App,
 	server:  ^instance.Server,
 	program: ^host.Program_Start,
+	owner:   ^instance.Owner,
 	storage: ui.Storage_Close,
 }
 
 @(private = "file")
-app_shutdown_run :: proc(headless: bool, work: proc(rawptr), data: rawptr) -> bool {
-	#if target.OS == .Darwin {
-		if !headless do return app_shutdown_run_darwin(work, data)
-	} else { _ = headless }
-	worker_context := context
-	worker_context.allocator = os.heap_allocator()
-	worker := thread.create_and_start_with_data(data, work, worker_context)
-	if worker == nil do return false
-	thread.join(worker)
-	thread.destroy(worker)
-	return true
+app_close_without_window :: proc(owner: ^instance.Owner, program: ^host.Program_Start) -> bool {
+	if !platform.shutdown_begin(app_shutdown_deadline()) do return false
+	defer platform.shutdown_end()
+	shutdown := App_Shutdown {.owner, .program}
+	return app_shutdown_finish(&shutdown)
+}
+
+@(private = "file")
+app_shutdown_finish :: proc(shutdown: ^App_Shutdown) -> bool {
+	// Native completions can run while the worker closes the program logger.
+	push_context (logger = Logger {}) { return platform.run_shutdown(app_finish_shutdown, shutdown) }
+}
+
+@(private = "file")
+app_shutdown_failed :: proc() -> ! {
+	fmt.eprintln("ardoise: cannot start the shutdown worker")
+	cli.exit(.Failed)
 }
 
 @(private = "file")
 app_stop_producers :: proc(data: rawptr) {
 	shutdown := (^App_Shutdown)(data)
 	app      := shutdown.app
+	if shutdown.program != nil {
+		worker_context       := context
+		worker_context.logger = shutdown.program.logger
+		context = worker_context
+	}
 	instance.serve_closing_begin(shutdown.server)
 	app_instance_wait_closed(shutdown.server)
 	tasks.stop(&app.pool)
+	last_session_capture(app)
 	hosts_free(app.hosts)
 	app.hosts, app.host, app.conn, app.model = nil, nil, nil, nil
 	paste_queue_retire(app, &app.paste_queue)
@@ -495,7 +531,7 @@ app_stop_producers :: proc(data: rawptr) {
 app_stop_devtools_and_chores :: proc(app: ^App) {
 	devtools.stop_finish(app.devtools)
 	app.devtools = nil
-	ui.chores_stop(bound = 0)
+	if !ui.chores_stop(bound = 0) { cli.exit(.Failed) }
 }
 
 // Nonessential replies can be dropped if their reservation cannot be allocated.
@@ -509,26 +545,47 @@ app_post_owned :: proc(app: ^App, done: ui.Post_Proc, data: rawptr, lost: tasks.
 app_finish_shutdown :: proc(data: rawptr) {
 	shutdown := (^App_Shutdown)(data)
 	app      := shutdown.app
+	if shutdown.program != nil {
+		worker_context       := context
+		worker_context.logger = shutdown.program.logger
+		context = worker_context
+	}
 	ui.storage_close_finish(&shutdown.storage)
-	if app.install.ending { prefs_page.install_end_finish(&app.install) }
-	app_free_state(app)
+	if app != nil {
+		if app.install.ending { prefs_page.install_end_finish(&app.install) }
+		app_shutdown_save(app, shutdown.program)
+		app_free_state(app)
+	}
 	instance.serve_stop(shutdown.server)
-	if app.install.launch != "" { prefs_page.install_launch(&app.install) }
-	#if target.OS == .Darwin {
-		if shutdown.program != nil { host.program_end(shutdown.program) }
-	}
-	launch := app.launch_after
-	if launch != "" {
-		args := ["-S", app.restart_server]
-		if !setup.launch(launch, args[:] if app.restart_server != "" else nil) {
-			fmt.eprintln("ardoise: {} does not start", launch)
+	if shutdown.owner != nil { instance.owner_stop(shutdown.owner) }
+	if app != nil && app.install.launch != "" { prefs_page.install_launch(&app.install) }
+	if shutdown.program != nil {
+		if app != nil && app.restart_requested {
+			args := ["-S", app.restart_server]
+			host.restart_after_exit(shutdown.program, args[:] if app.restart_server != "" else nil)
 		}
-		memory.free(launch, os.heap_allocator())
+		host.program_end(shutdown.program)
 	}
+	if app == nil do return
 	memory.free(app.restart_server, os.heap_allocator())
 	memory.free(app, os.heap_allocator())
-	#if target.OS != .Darwin {
-		if shutdown.program != nil { host.program_end(shutdown.program) }
+}
+
+// Both results are final before releasing the profile or allowing either launch route.
+@(private)
+app_shutdown_save :: proc(app: ^App, program: ^host.Program_Start) {
+	session\   _saved := last_session_finish(app)
+	preferences_saved := config.user_writer_stop(&app.prefs_writer, &app.prefs)
+	if !session_saved { log.error("the last session cannot be saved") }
+	if !preferences_saved { log.error("the preferences cannot be written") }
+	if session_saved && preferences_saved do return
+
+	app.restart_requested = false
+	if program != nil { program.restart = false }
+	if app.install.launch != "" {
+		allocator := app.install.allocator.procedure != nil ?app.install.allocator: context.allocator
+		memory.free(app.install.launch, allocator)
+		app.install.launch = ""
 	}
 }
 
@@ -551,8 +608,9 @@ app_free_state :: proc(app: ^App) {
 	collections.destroy(&app.local_folders)
 	memory.free(app.restore_host, heap)
 	memory.free(app.restore_session, heap)
-	memory.free(app.last_saved_host, heap)
-	memory.free(app.last_saved_session, heap)
+	last_session_clear(&app.last_session)
+	last_session_clear(&app.saved_session)
+	last_session_clear(&app.saving_session)
 	ui.line_edit_destroy(&app.rename_field)
 	ui.line_edit_destroy(&app.host_addr_field)
 	ui.line_edit_destroy(&app.host_name_field)
@@ -575,7 +633,6 @@ app_free_state :: proc(app: ^App) {
 	licence_destroy(app)
 	settings_free(&app.settings)
 	ui.keymap_destroy(&app.keymap)
-	if !app.headless { config.user_writer_stop(&app.prefs_writer, &app.prefs) }
 	prefs_page.placement_keeper_destroy(&app.placement)
 	config.prefs_destroy(&app.prefs)
 	memory.free(app.prefs_path, heap)
@@ -604,59 +661,3 @@ say :: proc(app: ^App, format: string, args: ..any) {
 }
 
 STATUS_SHOWN_MS :: 3000
-
-// Loads the last focused host and Rex session ID once at startup (before the window is shown).
-@(private = "file")
-last_session_load :: proc(app: ^App) {
-	if app.last_session_path == "" do return
-	data, err := os.read_entire_file(app.last_session_path, context.temp_allocator)
-	if err != .None || len(data) == 0 do return
-	v, jerr := json.parse(data, allocator = context.temp_allocator)
-	if jerr.kind != .None do return
-	sid := strings.trim_space(json.text(v, "session"))
-	if sid == "" do return
-	host_lbl := strings.trim_space(json.text(v, "host"))
-	heap     := os.heap_allocator()
-	app.restore_host, _       = strings.clone(host_lbl, heap)
-	app.restore_session, _    = strings.clone(sid, heap)
-	app.restore_pending       = true
-	app.last_saved_host, _    = strings.clone(host_lbl, heap)
-	app.last_saved_session, _ = strings.clone(sid, heap)
-}
-
-// Records the currently focused host and session asynchronously on the worker pool (never blocks the UI thread).
-last_session_note :: proc(app: ^App) {
-	if app == nil || app.last_session_path == "" || app.restore_pending do return
-	s := shown_session(app)
-	if s == nil || s.rex_id == "" do return
-	host_lbl := (app.host == nil || app.hosts == nil || app.host == app.hosts.local) ?"": app.host.label
-	if host_lbl == app.last_saved_host && s.rex_id == app.last_saved_session { return }
-	heap := os.heap_allocator()
-	Save_Job :: struct { path, body: string }
-	job, _     := memory.new(Save_Job, heap)
-	job.path, _ = strings.clone(app.last_session_path, heap)
-	job.body    = fmt.to_string(`{{"host":{},"session":{}}}` + "\n", json_quoted(host_lbl), json_quoted(s.rex_id), allocator = heap)
-	if !tasks.submit(&app.pool, proc(data: rawptr) {
-			j := (^Save_Job)(data)
-			h := os.heap_allocator()
-			defer {
-				memory.free(j.path, h)
-				memory.free(j.body, h)
-				memory.free(j, h)
-			}
-			if slash := strings.last_index_any(j.path, "/\\"); slash > 0 {
-				_ = os.make_directory_all(j.path[:slash])
-			}
-			_ = os.write_entire_file(j.path, transmute([]u8) j.body)
-		}, job) {
-		memory.free(job.path, heap)
-		memory.free(job.body, heap)
-		memory.free(job, heap)
-		host_settle(app)
-		return
-	}
-	memory.free(app.last_saved_host, heap)
-	memory.free(app.last_saved_session, heap)
-	app.last_saved_host, _    = strings.clone(host_lbl, heap)
-	app.last_saved_session, _ = strings.clone(s.rex_id, heap)
-}

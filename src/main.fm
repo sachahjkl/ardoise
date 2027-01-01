@@ -148,19 +148,18 @@ run :: proc(given: []string) -> cli.Exit {
 	ctx       := context
 	ctx.logger = p.logger
 	context    = ctx
-	app       := app_open({.conn, restart_server = remote, pref_args = collections.to_slice(&prefs), last_crash = p.last_crash})
+	launch_owner := outcome == .First ? & owner: nil
+	app := app_open({.conn, restart_server = remote, pref_args = collections.to_slice(&prefs), last_crash = p.last_crash},
+		owner_on_failure = launch_owner, program = &p)
 	if app == nil {
-		host.program_end(&p)
-		if outcome == .First { instance.owner_stop(&owner) }
 		fmt.eprintln("ardoise: no window could be opened")
 		return .Failed
 	}
 	if dir != "" && !local_folder(app, dir) {
-		if !app_close(app, program = &p) {
+		if !app_close(app, program = &p, owner = launch_owner) {
 			fmt.eprintln("ardoise: cannot start the shutdown worker")
 			return .Failed
 		}
-		if outcome == .First { instance.owner_stop(&owner) }
 		fmt.eprintln("ardoise: cannot queue the requested folder")
 		return .Failed
 	}

@@ -4,9 +4,8 @@
 // the start and then every day when automatic updates are enabled for an installed copy.
 // Trame verifies the signed release and replaces the executable or, on macOS, the entire app bundle.
 
+#import "base:target"
 fmt :: #import "std:format"
-#import "std:os"
-#import "std:strings"
 #import "trame:host"
 i18n :: #import "trame:i18n"
 prefs_page :: #import "trame:prefs_page"
@@ -17,11 +16,12 @@ ardoise_update :: #import "update"
 updates_init :: proc(app: ^App) {
 	prefs_page.updates_start(&app.updates, {
 			product = ardoise_update.PRODUCT, repository = "sachahjkl/ardoise", version = APP_VERSION,
-			prefs = &app.prefs, install = &app.install, state = &app.main.state, window = app.main.win,
+			prefs = &app.prefs, install = target.OS == .Darwin ? nil: &app.install, window = app.main.win,
 		})
 }
 
 // At each turn of the loop: what changed is announced.
+@(nonblocking)
 app_updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates)
 	if !changed do return
@@ -47,9 +47,9 @@ app_updates_follow :: proc(app: ^App) {
 	}
 }
 
-// Keep the original path across shutdown. On macOS, setup.launch reopens the bundle at that path.
+// The program session keeps the original executable path until shutdown.
 app_restart :: proc(app: ^App) {
-	if app.launch_after != "" || app.exe == "" do return
-	app.launch_after = strings.clone(app.exe, os.heap_allocator()) or { return }
-	app.quit         = true
+	if app.exe == "" do return
+	app.restart_requested = true
+	app.quit = true
 }

@@ -43,6 +43,9 @@ answers the programs. Ardoise draws, takes the keyboard and the pointer, and cal
   first time is asked once for its title, its processes, its status and its folder (pane_live.odin).
 - **One write in flight per pane.** Rex runs `terminal.write` calls at the same time, so two in flight can swap their
   text. What is typed while a write waits for its reply goes as one write after it.
+  A tab transfer changes the block's session without changing its ID. A reply still belongs to the route that sent
+  the write. A failure from the former route must not discard unsent bytes for the new route. Never resend bytes
+  from the failed write itself. When the control connection changes, discard bytes queued for the former control.
 - **Errors are said.** A call the person asked for and the server refused puts the server's message in the status bar.
 - **A call that makes something is never lost and never made twice.** `session.create`, `session.new_window` and
   `session.new_split` carry an `idempotency_key`. If the connection is away or drops before the reply, the call waits

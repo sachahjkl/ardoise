@@ -12,9 +12,19 @@ lucide :: #import "trame:lucide"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
 
+settings_close :: proc(app: ^App) {
+	if !app.settings_open do return
+	prefs_page.leave(&app.settings_page)
+	app.settings_open = false
+}
+
 settings_toggle :: proc(app: ^App) {
-	app.settings_open = !app.settings_open
-	if app.settings_open { prefs_page.focus_search(&app.settings_page) }
+	if app.settings_open {
+		settings_close(app)
+	} else {
+		app.settings_open = true
+		prefs_page.focus_search(&app.settings_page)
+	}
 }
 
 // Escape goes back, unless an editor of a preference has the keyboard (Escape gives it back to the list first).

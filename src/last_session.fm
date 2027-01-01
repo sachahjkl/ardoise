@@ -1,0 +1,117 @@
+#module ardoise
+
+json :: #import "std:encoding/json"
+filepath :: #import "std:path"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:text/utf8"
+#import "trame:fsx"
+#import "trame:platform"
+#import "trame:tasks"
+
+@(private)
+Last_Session :: struct {
+	host, session: string,
+	incomplete:    bool, // Copy failed; an empty selection alone would mean there is nothing to save.
+}
+
+@(private)
+last_session_copy :: proc(host, session: string) -> Last_Session {
+	heap  := os.heap_allocator()
+	label := strings.clone(host, heap) or { return Last_Session { incomplete = true } }
+	id    := strings.clone(session, heap) or { memory.free(label, heap); return Last_Session { incomplete = true } }
+	return {host = label, session = id}
+}
+
+@(private)
+last_session_clear :: proc(selection: ^Last_Session) {
+	heap := os.heap_allocator()
+	memory.free(selection.host, heap)
+	memory.free(selection.session, heap)
+	selection^ = {}
+}
+
+@(private)
+last_session_load :: proc(app: ^App) {
+	data, error := os.read_entire_file(app.last_session_path, context.temp_allocator)
+	if error != .None || len(data) == 0 do return
+	value, parse_error := json.parse(data, allocator = context.temp_allocator)
+	if parse_error.kind != .None do return
+	session := strings.trim_space(json.text(value, "session"))
+	if session == "" do return
+	label    := strings.trim_space(json.text(value, "host"))
+	restored := last_session_copy(label, session)
+	if restored.incomplete do return
+	app.restore_host, app.restore_session = restored.host, restored.session
+	app.restore_pending = true
+	app.saved_session   = last_session_copy(label, session)
+	app.last_session    = last_session_copy(label, session)
+}
+
+// Keep the latest eligible selection even if a disconnect clears the model before closing.
+@(private)
+last_session_capture :: proc(app: ^App) {
+	if app.last_session_path == "" || app.restore_pending do return
+	shown := shown_session(app)
+	if shown == nil || shown.rex_id == "" do return
+	label := ""
+	if app.host != nil && app.hosts != nil && app.host != app.hosts.local { label = app.host.label }
+	selection := &app.last_session
+	if label == selection.host && shown.rex_id == selection.session do return
+	last_session_clear(selection)
+	selection^ = last_session_copy(label, shown.rex_id)
+	app.last_session_pending = true
+}
+
+last_session_note :: proc(app: ^App) {
+	if app.last_session_path == "" || app.restore_pending do return
+	last_session_capture(app)
+	if !app.last_session_pending || app.last_session.incomplete || app.last_session_writing.load(.Acquire) do return
+	selection := last_session_copy(app.last_session.host, app.last_session.session)
+	if selection.incomplete do return
+	app.saving_session = selection
+	app.last_session_writing.store(true, .Release)
+	if !tasks.submit(&app.pool, last_session_background_save, app) {
+		last_session_clear(&app.saving_session)
+		app.last_session_writing.store(false, .Release)
+		host_settle(app)
+		return
+	}
+	app.last_session_pending = false
+}
+
+@(private)
+last_session_background_save :: proc(data: rawptr) {
+	app := (^App)(data)
+	_    = last_session_save(app, &app.saving_session)
+	last_session_clear(&app.saving_session)
+	app.last_session_writing.store(false, .Release)
+	platform.wake(app.main.win)
+}
+
+@(private)
+last_session_finish :: proc(app: ^App) -> bool {
+	if app.last_session_path == "" || app.restore_pending do return true
+	return last_session_save(app, &app.last_session)
+}
+
+// Only the active writer owns the saved selection. Shutdown takes it after joining the pool.
+@(private = "file")
+last_session_save :: proc(app: ^App, selection: ^Last_Session) -> bool {
+	if selection.incomplete do return false
+	if selection.session == "" || selection^ == app.saved_session do return true
+	label, session := selection.host, selection.session
+	// JSON quoting can repair malformed UTF-8. A repaired Rex ID cannot identify the original session.
+	if !utf8.is_valid(label) || !utf8.is_valid(session) do return false
+	host\  _text := json.quote(label, context.temp_allocator) or { return false }
+	session_text := json.quote(session, context.temp_allocator) or { return false }
+	body         := strings.concatenate({ `{"host":`, host_text, `,"session":`, session_text, "}\n" }, context.temp_allocator) or { return false }
+	path         := app.last_session_path
+	if folder := filepath.parent(path); folder != "" && folder != "." && !fsx.make_dirs(folder) do return false
+	// A directory sync can fail after a rename. This snapshot needs atomic replacement with no failure after commit.
+	if !fsx.write_atomic(path, transmute([]u8) body) do return false
+	last_session_clear(&app.saved_session)
+	app.saved_session, selection^ = selection^, {}
+	return true
+}

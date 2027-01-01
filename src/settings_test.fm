@@ -1,15 +1,152 @@
 #module ardoise
 
 #import "base:target"
+#import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
+#import "std:sync"
 #import "std:testing"
+time :: #import "std:temporal"
 #import "trame:config"
+#import "trame:host"
+#import "trame:i18n"
+#import "trame:platform"
 #import "trame:prefs_page"
+#import "trame:testkit"
+session :: #import "trame:testkit/session"
+#import "trame:testkit/update_fixture"
+#import "trame:ui"
 #import "trame:update"
 rex :: #import "rex"
+
+@(test)
+settings_exit_commits_edit_and_cancels_import :: proc(t: ^testing.T) {
+	// Trame applies at most 16 names per frame. Leave a continuation pending when Settings closes.
+	import_rows :: 256
+	profile := strings.builder_make(0, context.temp_allocator)
+	_        = fmt.write(&profile, "{}\nfixture.import.first\tvalue\n", config.USER_MAGIC)
+
+	for row in 0..<import_rows { _ = fmt.write(&profile, "fixture.import.row{}\tvalue\n", row) }
+
+	_     = fmt.write(&profile, "fixture.import.last\tvalue\n")
+	heap := os.heap_allocator()
+	path := fmt.to_string("{}/import.txt", testkit.temp_folder(t, "ardoise-settings-exit"), allocator = heap)
+	defer memory.free(path, heap)
+	if !testing.expect_value(t, os.write_entire_file(path, profile.buffer[:profile.length]), os.Error.None) do return
+	s, app := start_ui(t)
+	settings_toggle(app)
+
+	// Allow for offscreen frames and the worker that reads the import on a busy runner.
+	settings_wait_bound :: 10 * time.Second
+	name :: prefs_page.EMOJI_FONT_PREF
+	prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), name)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return collections.has(&app.settings_page.fields, prefs_page.EMOJI_FONT_PREF)
+		}, "the free preference field builds", settings_wait_bound)
+	prefs_page.import_from(&app.settings_page, path)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return collections.has(&app.prefs.pending, "fixture.import.first")
+		}, "the first import batch applies", settings_wait_bound)
+	if !testing.expect(t, app.settings_page.import_ticket != nil && !collections.has(&app.prefs.pending, "fixture.import.last"),
+		"the import has rows left") do return
+
+	field := collections.get(&app.settings_page.fields, name) or_else nil
+	if !testing.expect(t, field != nil) do return
+	value :: "fixture-emoji.ttf"
+	ui.line_edit_set(&field.text, value)
+	field.dirty = true
+	testing.expect_value(t, config.string_of(&app.prefs, name), "")
+	session.click(s, "back")
+	testing.expect(t, !app.settings_open, "the settings page is hidden")
+	testing.expect(t, app.settings_page.import_ticket == nil, "leaving settings cancels the import")
+	testing.expect_value(t, config.string_of(&app.prefs, name), value)
+	session.frame(s)
+	testing.expect(t, !collections.has(&app.prefs.pending, "fixture.import.last"), "the queued continuation applies no rows")
+}
+
+@(test)
+prefs_writer_wakes_idle_window :: proc(t: ^testing.T) {
+	path := fmt.temp("{}/prefs", testkit.temp_folder(t, "ardoise-writer-wake"))
+	if !testing.expect_value(t, os.make_directory(path), os.Error.None) do return
+	Fixture :: struct { path: string, app: ^App }
+	fixture := Fixture {.path}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture := (^Fixture)(data)
+			app     := app_startup({headless = true})
+			if app == nil do return
+			app.prefs_path, _ = strings.clone(fixture.path, os.heap_allocator())
+			config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
+			fixture.app = app
+		}, &fixture) do return
+	if !testing.expect(t, fixture.app != nil) do return
+	app := app_open_host(fixture.app, {headless = true})
+	if !testing.expect(t, app != nil) do return
+	defer {
+		_ = os.remove(app.prefs_path)
+		testing.expect(t, app_close(app))
+	}
+	// Warm the offscreen renderer before measuring the wait for the local saver.
+	app_step(app)
+	key :: "test.writer_wake"
+	config.register(&app.prefs, []config.Def {{name = key, kind = .String}})
+	// Exceed Trame's 512-byte inline journal batch so the first offer requests a retry.
+	payload_bytes :: 4096
+	win        := app.main.win
+	writer     := &app.prefs_writer
+	payload, _ := strings.repeat("x", payload_bytes, context.temp_allocator)
+	if !testing.expect_value(t, config.set_string(&app.prefs, key, payload), config.Set_Error.None) do return
+	version := app.prefs.user_version
+	testing.expect(t, writer.wake_bound.load(.Acquire), "the opened main window is bound to the saver")
+	{
+		// Drain other events before the saver can make the refused batch ready.
+		sync.mutex_lock(&writer.file.saver.mutex)
+		defer sync.mutex_unlock(&writer.file.saver.mutex)
+		app_step(app)
+		_ = platform.poll_events(win, false)
+		_ = platform.take_paint_request(win)
+		_ = platform.take_wake(win)
+	}
+	if !testing.expect(t, writer.version != version, "the initial offer was refused") do return
+
+	warning := i18n.tr("The preferences cannot be written")
+	expired: bool
+	wake_bound_ms :: 10000 // Allow for saver work and offscreen frames on a busy runner.
+	platform.wait_deadline_set(wake_bound_ms, proc(user: rawptr) { (^bool)(user)^ = true }, &expired)
+	defer platform.wait_deadline_clear(&expired)
+
+	for !expired && (writer.version != version || app.status != warning) {
+		platform.wait_event(win)
+		if expired do break
+		_ = platform.poll_events(win, false)
+		_ = platform.take_paint_request(win)
+		_ = platform.take_wake(win)
+
+		retrying := writer.version != version
+		if retrying { sync.mutex_lock(&writer.file.saver.mutex) }
+		app_step(app)
+		if retrying { sync.mutex_unlock(&writer.file.saver.mutex) }
+	}
+
+	if !testing.expect(t, !expired, "ordinary wakes deliver the retry and failure before the deadline") do return
+	testing.expect_value(t, writer.version, version)
+	testing.expect_value(t, app.status, warning)
+	memory.free(app.status, os.heap_allocator())
+	app.status = ""
+	app_step(app)
+	testing.expect_value(t, app.status, "")
+	// Model an error reported just before the frame consumes the native wake.
+	before_input := app.main.before_input
+	app.main.before_input = proc(h: ^host.Host) {
+		app := (^App)(h.user)
+		app.prefs_writer.failed.store(true, .Release)
+		platform.wake(h.win)
+	}
+	app_step(app)
+	app.main.before_input = before_input
+	testing.expect_value(t, app.status, warning)
+}
 
 @(test)
 updates_use_ardoise_preferences_and_release :: proc(t: ^testing.T) {
@@ -20,14 +157,31 @@ updates_use_ardoise_preferences_and_release :: proc(t: ^testing.T) {
 	defer config.prefs_destroy(&app.prefs)
 	testing.expect(t, config.ref_of(&app.prefs, prefs_page.UPDATE_AUTO_PREF) != config.NO_REF)
 	config.set_from_string(&app.prefs, prefs_page.UPDATE_AUTO_PREF, "false", .User)
+	#if target.OS != .Darwin { app.install.options = setup_options() }
+	pool := ui.chores()
+	if !testing.expect(t, pool != nil) do return
+	defer testing.expect(t, ui.chores_stop())
+	// Keep the worker from inspecting the executable before we observe policy publication.
+	sync.mutex_lock(&pool.lock)
 	updates_init(app)
+	updater := app.updates.updater
+	queued  := update_fixture.expect_start_queued(t, pool, updater)
+	sync.mutex_unlock(&pool.lock)
 	defer prefs_page.updates_stop(&app.updates)
+	if !queued do return
+	update_fixture.expect_started(t, pool, updater)
+	testing.expect(t, app.updates.mode_set && app.updates.mode == .Off)
 	testing.expect(t, has_updater(app) && !update_installed(app))
 	testing.expect_value(t, app.updates.options.product.name, APP_NAME)
 	testing.expect_value(t, app.updates.options.version, APP_VERSION)
 	testing.expect_value(t, app.updates.folder, update.latest_release_folder("sachahjkl/ardoise", context.temp_allocator))
 	#if target.OS == .Darwin {
+		testing.expect(t, app.updates.options.install == nil, "bundle updates do not use Setup")
 		testing.expect_value(t, update.manifest_name(update.PLATFORM, "", context.temp_allocator), "update-macos-arm64.json")
+	} else {
+		manifest_name := app.install.options.identity.manifest_name
+		testing.expect(t, manifest_name != "", "Setup supplies an installation manifest name")
+		testing.expect_value(t, app.updates.location.identity.manifest_name, manifest_name)
 	}
 }
 

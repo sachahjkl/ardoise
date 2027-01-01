@@ -34,11 +34,37 @@ code has its shape. The plan is [ROADMAP.md](../../ROADMAP.md); the developer's 
 The startup worker must obtain Trame's chores pool before preparing DevTools, starting a writer, or opening a window.
 If the pool is unavailable, the startup worker releases the launch connection and the app opens no window.
 This keeps lazy pool creation off the interface thread. Headless startup does not prepare DevTools.
+Bind the profile writer to the main window after it opens. The saver wakes the normal application turn when a refused
+batch can be retried or a write fails. Check the writer after the frame, which can consume a wake before returning.
+The window stays the wake target until the writer joins.
+When Settings gives way to the shells or the app quits, end the import and commit pending fields before hiding the page.
+Escape already does that in Trame. Moving within Settings or saving the profile does not end an import.
+Ordinary offscreen runs keep preferences in memory. The wake test prepares a writer on a worker against a private
+profile before it opens the offscreen window.
 DevTools is optional. A nil server or a refused asynchronous submission does not prevent the window from opening.
 The interface submits that server once with the window. Until Trame reports Ready, the server cannot serve a frame.
 After the last build, the interface detaches it with the live main state. The shutdown worker owns the server from
 then on and finishes it before stopping chores. A failed window open detaches the unsubmitted server without a state.
 The shutdown worker stops the connection producers and finishes DevTools before stopping chores in this case too.
+
+After the last build, retire menu dispatch and capture the main window's placement. Withdraw all hosts together.
+Trame closes posts and detaches frame callbacks before it takes any window off the screen, even after a native close request.
+Keep the hosts and render surfaces alive while the first worker stops their producers and releases queued replies.
+Keep the last eligible selection when the current model has no session. A pending restore and a profile without a
+session path do not publish a selection. Allow one session write at a time while the window is open.
+After joining the app pool, capture the final selection before releasing the model. Retry it if it differs from
+the last selection saved successfully. Serialize the whole record before replacing the file atomically.
+The interface retires detached windows before the main window. The shutdown worker waits for outstanding font
+borrows when necessary. The interface finishes the host before handing detached storage to the final worker.
+The interface pumps native completions without building frames while the workers run.
+Arm Trame's watchdog before changing window or worker state. Keep it armed through native destruction and the
+last worker's return, even after partial startup. Every worker inherits the same absolute deadline.
+The first close attempt starts the 30-second budget. If admission is refused, leave the app intact so the caller
+can retry with the same deadline. Expiry after admission exits with status 124.
+Keep the profile lock through the final writes. Release it and close the program session before a requested restart.
+Finish both saves independently. If either final save fails, report it and cancel every pending launch, including
+launching an installed copy. A successful session retry permits the launch. A preference warning consumed by the
+interface does not clear the final result.
 
 ## State machines
 

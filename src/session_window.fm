@@ -195,10 +195,15 @@ session_window_tabs :: proc(app: ^App, w: ^Tab_Window, s: ^Session_M) {
 		drop_mark(r)
 	}
 	if res.changed {
-		t := tabs[selected]
-		w.selected, app.drawing_tab = t.id, t.id
-		app.focus, app.focus_built, app.pane_zoomed = t.active, 0, 0
-		conn_call(app.conn, "session.focus_window", fmt.temp(
-				`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
+		session_window_select_tab(app, w, s, tabs[selected])
 	}
+}
+
+@(private)
+session_window_select_tab :: proc(app: ^App, w: ^Tab_Window, s: ^Session_M, t: ^Tab_M) {
+	explicit_selection(app)
+	w.selected, app.drawing_tab = t.id, t.id
+	app.focus, app.focus_built, app.pane_zoomed = t.active, 0, 0
+	conn_call(app.conn, "session.focus_window", fmt.temp(
+			`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
 }

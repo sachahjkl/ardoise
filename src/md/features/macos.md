@@ -8,10 +8,8 @@ instance service. The second process exits after forwarding its request. If the 
 process reports the failure and exits. Explicit `-S` launches keep separate windows. Acknowledge a request only after
 the window's post queue admits it. Reserve Rex replies before sending the request so a full ring cannot lose the
 result. On close, the interface closes post admission before any worker is joined.
-The shutdown worker stops the direct producers and discards queued replies while it owns the closed UI state.
-AppKit still handles native completions. Each shutdown worker has 30 seconds from admission. This gives
-an in-flight Rex connection or handshake time to unwind and leaves time for profile writes. If the bound
-expires, the process exits with status 124 without freeing data that the worker can still use.
+AppKit still handles native completions during the [shared shutdown](../README.md#threads).
+The shared budget gives a cancelled Rex connection or handshake time to unwind and leaves time for profile writes.
 If the worker cannot start, report the failure and exit with the remaining state intact.
 Close detached windows before the main window so the renderer lives through their teardown.
 Keep the profile lock until the windows and their profile writers close.
@@ -28,6 +26,7 @@ On Apple Silicon, the standard updater follows the signed DMG release for Ardois
 the running bundle can accept updates and replaces the whole bundle on its worker. Setup has no role in this path.
 After installation, the badge and Settings can request a restart. The shutdown worker releases the instance and
 closes the old profile before reopening the bundle with Launch Services. Rex retains the terminal sessions.
+Cancel the restart if the final preference save fails.
 Save the current session on close. Keep an explicit `-S` argument on restart so the new client reaches the same server.
 The Trame pin must provide the `macos-arm64` feed, bundle installation and Launch Services relaunch.
 Check the full update on Apple Silicon with a writable installation and a private Rex session.

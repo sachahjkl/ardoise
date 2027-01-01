@@ -1,5 +1,6 @@
 #module ardoise
 
+#import "std:collections"
 fmt :: #import "std:format"
 #import "std:strings"
 #import "std:os"
@@ -9,6 +10,50 @@ fmt :: #import "std:format"
 ui :: #import "trame:ui"
 session :: #import "trame:testkit/session"
 termview :: #import "termview"
+
+@(test)
+detached_selections_supersede_pending_shell_focus :: proc(t: ^testing.T) {
+	app := memory.new(App, context.allocator) or { testing.expect(t, false); return }
+	defer memory.free(app, context.allocator)
+	host\  _id :: "host:test"
+	session_id :: u32(1)
+	tab\   _id :: u32(2)
+	requested_block :: u32(3)
+	tabs     := [1]Tab_M {{id = tab_id}}
+	sessions := [1]Session_M {{id = session_id, tabs = tabs[:]}}
+	model    := Model {sessions = sessions[:]}
+	h        := Host {id = host_id, model = &model}
+	app.host, app.model, app.session = &h, &model, session_id
+	app.tab_windows = collections.array_make(Tab_Window, 1, context.allocator)
+	defer collections.destroy(&app.tab_windows)
+	if !testing.expect(t, collections.append(&app.tab_windows, {
+				address = {host = rex_id_u32(host_id), session = session_id},
+			}) == .None) do return
+	window := &app.tab_windows.data[0]
+
+	app.focus_asked = requested_block
+	host_show(app, &h, session_id, user_action = false)
+	testing.expect(t, app.focus_asked == requested_block, "restoring a detached window is not a user selection")
+	previous := app.selection_revision
+	host_show(app, &h, session_id)
+	testing.expect(t, app.selection_revision == previous + 1, "raising a detached session supersedes the pending request")
+	testing.expect_value(t, app.focus_asked, u32(0))
+
+	app.focus_asked    = requested_block
+	window.address.tab = tab_id
+	previous = app.selection_revision
+	tab_select(app, tab_id)
+	testing.expect(t, app.selection_revision == previous + 1, "raising a detached tab supersedes the pending request")
+	testing.expect_value(t, app.focus_asked, u32(0))
+
+	app.focus_asked    = requested_block
+	window.address.tab = 0
+	previous = app.selection_revision
+	session_window_select_tab(app, window, &sessions[0], &tabs[0])
+	testing.expect_value(t, window.selected, tab_id)
+	testing.expect(t, app.selection_revision == previous + 1, "selecting a tab in a detached session supersedes the pending request")
+	testing.expect_value(t, app.focus_asked, u32(0))
+}
 
 wait_sidebar_window :: proc(s: ^session.Session, app: ^App) -> ^session.Session {
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {

@@ -46,6 +46,13 @@ The installed app and its capture are the only outputs outside the fixture.
 Headless tests cover discovery refusal and retry, instance forwarding, transport refusal and cleanup separately.
 Require the exact positive test count for each filter. Formula can exit successfully when a filter selects no tests.
 
+Run the headless transfer and selection tests before unmounting the same verified Rex bundle.
+Enable live Rex on Darwin only with an explicit helper. Give each test a new short socket, profile and empty Lua
+configuration. Use the actual control and terminal streams for both message orders and for the transferred shell.
+Require a terminal witness from the private shell as well as a positive test count. A missing helper, refused
+connection or skipped live path cannot pass. On a trap or interrupted run, stop the owned foreground helpers
+before detaching the image. Keep the signed app proof independent of the headless tests.
+
 The fixture can see the socket between Rex's bind and chmod. Within the existing startup deadline, wait if the
 socket belongs to the runner and has only owner permission bits. Refuse other file types, owners and permission
 bits immediately. Request Rex status only when the socket has mode `0600`. Use a real Unix socket in the headless

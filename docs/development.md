@@ -63,6 +63,8 @@ It creates a terminal and checks its text. It opens the copied bundle through La
 Trame checks the focused terminal frame and a normal quit.
 The workflow artifacts include `Ardoise.dmg` and `connected.png`. The [latest release](https://github.com/sachahjkl/ardoise/releases/latest) provides the versioned DMG and checksum.
 The workflow also runs counted tests for discovery, forwarding, refusal, transport, drag-and-drop and AppKit menus.
+The `instance_shutdown_` tests check withdrawal while the workers still borrow the hosts.
+The `app_close_` tests check the watchdog and retry after refused shutdown admission.
 
 For a status-only check, build the tool's tests with `-D ARDOISE_REX_STATUS_TEST=true`.
 Set `ARDOISE_TEST_REX_HELPER` to the absolute path of a verified Rex CLI.
