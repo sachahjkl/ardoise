@@ -754,13 +754,16 @@ focus_follow :: proc(app: ^App) {
 	for &s in m.sessions {
 		for &t in s.tabs {
 			if tab_pane(&t, app.focus_asked) == nil do continue
-			app.session     = s.id
-			s.active        = t.id
-			app.focus       = app.focus_asked
-			app.focus_built = 0
-			if app.focus_asked_publish {
+			if app.focus_asked_publish && s.active != t.id {
+				// An older view can still arrive before Rex confirms the new active tab.
+				if app.session != s.id { session_show(app, s.id, user_action = false) }
 				conn_call(app.conn, "session.focus_window", fmt.temp(
 						`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
+			} else {
+				app.session     = s.id
+				s.active        = t.id
+				app.focus       = app.focus_asked
+				app.focus_built = 0
 			}
 			app.focus_asked, app.focus_asked_publish = 0, false
 			return

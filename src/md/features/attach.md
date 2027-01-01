@@ -19,8 +19,10 @@ attaches to the panes of the session it shows. Rendering and key encoding are lo
   Schedule pane reconciliation when the selection arrives after the view. Keep the requested block's focus.
   An explicit selection supersedes an earlier shell request, even when it raises a detached window.
   A folder launch records that order when it enters the queue, before it waits for the local connection.
-  Rex creates the requested tab without changing focus. Select the new tab only if the request still owns the
-  selection when its block arrives. A superseded folder launch does not raise the main window.
+  Rex creates the requested tab without changing focus. Request its selection only if the create request still owns
+  the selection when its block arrives. Wait for Rex's view to report the new tab as active before showing it.
+  An earlier view still names the previous tab. Showing the new tab before confirmation lets that view reverse the
+  pane history. A superseded folder launch does not raise the main window.
 - **Reader shutdown follows stream ownership.** A pane keeps its stream if a close worker cannot start.
   The connection's shutdown worker closes retained streams before it retires the panes.
   Once startup attaches the local connection to the host list, the app must stop that connection before it

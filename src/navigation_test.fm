@@ -364,30 +364,36 @@ duplicate_split_in_reported_folder :: proc(t: ^testing.T) {
 drag_tabs_and_undo_close :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
 	if !ok do return
-	session.wait_until(s, app, shell_ready, "first shell")
+	session.wait_until(s, app, shown_shell_ready, "first shell")
 	first := shown_tab(app).id
 	session.key(s, .T, {.Ctrl, .Alt})
 	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
 			app := (^App)(s.user)
-			return shown_tab(app) != nil && shown_tab(app).id != id && shell_ready(s, app)
+			return shown_shell_ready(s, app) && shown_tab(app).id != id
 		}, "duplicate shell")
 	second := shown_tab(app).id
 	block  := app.focus
 	session.key(s, .Return, {.Ctrl, .Alt})
 	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
-			return shown_tab((^App)(s.user)).id == id
+			app := (^App)(s.user)
+			return shown_shell_ready(s, app) && shown_tab(app).id == id
 		}, "previous tab")
 	// Shell titles can change the drop target between the press and release.
 	name_test_tabs(s, app)
-	a     := session.wait_box(s, fmt.temp("tab{}", first))
-	b     := session.wait_box(s, fmt.temp("tab{}", second))
-	dest  := session.center(b)
-	dest.x = b.rect.max.x - 6
+	a    := session.wait_box(s, fmt.temp("tab{}", first))
+	b    := session.wait_box(s, fmt.temp("tab{}", second))
+	dest := session.center(b)
+	// Land inside the trailing half of the label to choose the gap after the second tab.
+	trailing_label_inset :: 6
+	dest.x = b.rect.max.x - trailing_label_inset
 	session.drag(s, session.center(a), dest)
-	session.wait_until(s, second, proc(s: ^session.Session, id: u32) -> bool {
-			ss := shown_session((^App)(s.user))
-			return len(ss.tabs) == 2 && ss.tabs[0].id == id
-		}, "drag moves the first tab to the end")
+	Order :: struct { first, second: u32 }
+	session.wait_until(s, Order { first, second }, proc(s: ^session.Session, order: Order) -> bool {
+			app     := (^App)(s.user)
+			current := shown_session(app)
+			return current != nil && len(current.tabs) == 2 && current.tabs[0].id == order.second &&
+			shown_shell_ready(s, app) && shown_tab(app).id == order.first
+		}, "drag moves the active tab to the end and keeps it selected")
 	session.click(s, fmt.temp("tab{}", second), .Middle)
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return len(shown_session(app).tabs) == 1
@@ -395,13 +401,76 @@ drag_tabs_and_undo_close :: proc(t: ^testing.T) {
 	session.key(s, .T, {.Ctrl, .Alt, .Shift})
 	session.wait_until(s, block, proc(s: ^session.Session, id: u32) -> bool {
 			app := (^App)(s.user)
-			return app.focus == id && shell_ready(s, app)
+			return app.focus == id && shown_shell_ready(s, app)
 		}, "undo reattaches to the same Rex block")
 	session.type_text(s, "echo reop''ened")
 	session.key(s, .Return)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			return pane_says(s, app, "reopened")
 		}, "reopened shell responds")
+}
+
+@(test)
+previous_pane_after_duplicate_model_before_reply :: proc(t: ^testing.T) {
+	test_previous_pane_after_duplicate(t, model_first = true)
+}
+
+@(test)
+previous_pane_after_duplicate_reply_before_model :: proc(t: ^testing.T) {
+	test_previous_pane_after_duplicate(t, model_first = false)
+}
+
+@(private = "file")
+test_previous_pane_after_duplicate :: proc(t: ^testing.T, model_first: bool) {
+	s, app, ok := start_live(t)
+	if !ok do return
+	session.wait_until(s, app, shown_shell_ready, "original tab's shell")
+	original     := app.current_pane
+	first        := shown_tab(app).id
+	normal_frame := s.app_frame
+	normal_input := app.main.before_input
+	defer {
+		s.app_frame = normal_frame
+		app.main.before_input = normal_input
+	}
+
+	action_run(app, .Duplicate_Tab)
+
+	// Take the real Rex view and the real create reply separately, in a controlled order.
+	for take_view in ([2]bool { model_first, !model_first }) {
+		if take_view {
+			s.app_frame = proc(user: rawptr) { model_take((^App)(user)) }
+			session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+					return len(shown_session(app).tabs) == 2
+				}, "Rex publishes the duplicate tab")
+		} else {
+			s.app_frame = proc(user: rawptr) { _ = ui.drain_posts(&(^App)(user).main.state) }
+			session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+					return app.focus_asked != 0
+				}, "Rex replies to the duplicate request")
+		}
+	}
+
+	duplicate := app.focus_asked
+	if !testing.expect(t, shown_tab(app).id == first && duplicate != original.block, "Rex creates the duplicate without selecting it") do return
+	// Build with the create view still in place while the focus request goes to Rex.
+	s.app_frame = normal_frame
+	app.main.before_input = nil
+	session.frame(s)
+	if !testing.expect(t, shown_tab(app).id == first && app.current_pane == original, "the create view cannot change pane history") do return
+	app.main.before_input = normal_input
+	session.wait_until(s, duplicate, proc(s: ^session.Session, block: u32) -> bool {
+			app := (^App)(s.user)
+			return app.current_pane.block == block && app.focus == block && shown_shell_ready(s, app)
+		}, "Rex confirms the duplicate tab's focus")
+	if !testing.expect_value(t, app.previous_pane, original) do return
+
+	session.key(s, .Return, {.Ctrl, .Alt})
+	session.wait_until(s, original, proc(s: ^session.Session, pane: Pane_Address) -> bool {
+			app := (^App)(s.user)
+			return app.current_pane == pane && app.focus == pane.block && shown_shell_ready(s, app)
+		}, "Ctrl+Alt+Enter returns to the original shell")
+	test_rex_prove_private_shell(t, s, app, model_first ?"model-before-reply": "reply-before-model")
 }
 
 @(private = "file")

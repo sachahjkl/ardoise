@@ -223,7 +223,7 @@ jobs:
             sips -g format "$capture" | grep -Eq '^[[:space:]]*format: png$'
             ./build/ardoisetool verify-terminal-text "$capture"
           done
-          # Reuse the headless test binary and the already mounted helper. Only the two live filters spawn it.
+          # A PTY witness proves that each live test used the mounted helper and reached the selected shell.
           test "$(uname -m)" = arm64
           xcrun lipo build/test_src -verify_arch arm64
           check_shell_navigation() {
@@ -238,6 +238,8 @@ jobs:
           }
           check_shell_navigation transfer_keeps_the_shell_and_routes_new_input kept-here
           check_shell_navigation shell_reply_before_model_respects_a_newer_selection reply-before-model
+          check_shell_navigation previous_pane_after_duplicate_model_before_reply model-before-reply
+          check_shell_navigation previous_pane_after_duplicate_reply_before_model reply-before-model
           check_shell_navigation refused_folder_keeps_the_current_host_and_focus
           check_shell_navigation queued_folder_does_not_override_a_later_selection
           check_shell_navigation detached_selections_supersede_pending_shell_focus
