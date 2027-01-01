@@ -36,7 +36,7 @@ shots :: proc(t: ^testing.T) {
 		session.type_text(s, "clear; " + DEMO_LEFT)
 		session.key(s, .Return)
 		session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "日本語") }, "the demo")
-		session.key(s, .D, {.Ctrl, .Shift})
+		test_shortcut(s, .D, {.Ctrl, .Shift})
 		session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 				t := shown_tab(app)
 				return t != nil && len(t.panes) == 2 && shell_ready(s, app)
@@ -45,7 +45,7 @@ shots :: proc(t: ^testing.T) {
 		session.key(s, .Return)
 		session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "build:") }, "the build's lines")
 		first := shown_tab(app).id
-		session.key(s, .T, {.Ctrl, .Shift})
+		test_shortcut(s, .T, {.Ctrl, .Shift})
 		session.wait_until(s, first, new_tab_shell_ready, "the second shell has the keyboard")
 		testing.expect_value(t, len(shown_session(app).tabs), 2)
 		// Rex assigns random names. Keep the same workspace across themes.
@@ -62,11 +62,11 @@ shots :: proc(t: ^testing.T) {
 				ss := shown_session(app)
 				return ss != nil && ss.name == "ardoise" && len(ss.tabs) == 2 && ss.tabs[0].title == "Build" && ss.tabs[1].title == "Tests"
 			}, "workspace names")
-		session.key(s, .Tab, {.Ctrl})
+		test_shortcut(s, .Tab, {.Ctrl})
 		session.frames(s, 4)
 		save(s, light ?"main-light.png": "main.png")
 		if !light {
-			session.key(s, .K, {.Ctrl, .Shift})
+			test_shortcut(s, .K, {.Ctrl, .Shift})
 			session.frames(s, 3)
 			save(s, "sessions.png")
 			session.key(s, .Escape)

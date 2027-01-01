@@ -112,6 +112,8 @@ jobs:
           check_tests src_rex rex_status_ 6
           check_tests src_rex endpoint_websocket_ 1
           check_tests tools_ardoisetool installed_fixture_ 5
+          check_tests tools_ardoisetool installed_terminal_witness_requires_the_exact_home 1
+          check_tests src shell_layout_preserves_default_and_private_paths 1
 
           # This opt-in test asks AppKit to accept the real menu on the runner.
           ARDOISE_TEST_APPKIT_MENU=1 check_tests src macos_menu_ 4
@@ -244,6 +246,7 @@ jobs:
           check_shell_navigation late_duplicate_confirmation_keeps_the_reclicked_tab late-duplicate-confirmation
           check_shell_navigation late_duplicate_confirmation_keeps_main_and_detached_tabs late-duplicate-confirmation
           check_shell_navigation reattached_session_keeps_the_detached_shell_with_rex reattached-shell
+          check_shell_navigation first_launch_in_a_folder_has_one_local_shell folder-shell
           check_shell_navigation latest_duplicate_wins_when_create_replies_arrive_in_reverse
           check_shell_navigation latest_folder_wins_when_create_replies_arrive_in_reverse
           check_shell_navigation focus_refusal_leaves_an_unrelated_selection_intact

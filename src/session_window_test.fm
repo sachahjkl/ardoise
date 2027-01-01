@@ -189,10 +189,10 @@ sidebar_session_keeps_tabs_and_splits :: proc(t: ^testing.T) {
 	session.wait_until(s, app, shell_ready, "first shell")
 	id, first  := app.session, shown_tab(app).id
 	first_pane := focused_pane(app)
-	session.key(s, .T, {.Ctrl, .Alt})
+	test_shortcut(s, .T, {.Ctrl, .Alt})
 	session.wait_until(s, first, new_tab_shell_ready, "second shell")
 	second, before := shown_tab(app).id, focused_pane(app)
-	session.key(s, .D, {.Ctrl, .Shift})
+	test_shortcut(s, .D, {.Ctrl, .Shift})
 	session.wait_until(s, before, proc(s: ^session.Session, before: ^Pane_View) -> bool {
 			app := (^App)(s.user)
 			return focused_pane(app) != before && shell_ready(s, app) && len(shown_tab(app).panes) == 2

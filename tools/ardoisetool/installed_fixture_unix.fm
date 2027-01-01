@@ -218,18 +218,30 @@ installed_fixture_start :: proc(fixture: ^Installed_Fixture) -> string {
 }
 
 @(private)
+installed_terminal_command :: proc(session, text, home, mismatch: string) -> [7]string {
+	// With sh -c, the session is $0. The success text, expected HOME and mismatch text are $1 to $3.
+	// Keep both results available in the PTY until Rex captures them.
+	script :: `if test "$HOME" = "$2"; then printf '%s\n' "$1"; else printf '%s\n' "$3"; fi; IFS= read -r line || :`
+	return {"/bin/sh", "-c", script, session, text, home, mismatch}
+}
+
+@(private)
 installed_fixture_terminal :: proc(fixture: ^Installed_Fixture) -> string {
 	SESSION :: "ardoise-proof"
 	TEXT :: "Ardoise installed terminal fixture"
-	// Pass the private directory and shell arguments verbatim. Keep the PTY open with a shell builtin.
-	_, status := installed_fixture_cli(fixture, {"new", "--cwd", fixture.home, "--shell=none", SESSION,
-			"--", "/bin/sh", "-c", `printf '%s\n' "$1"; IFS= read -r line`, SESSION, TEXT})
+	HOME_MISMATCH :: "Ardoise installed terminal home mismatch"
+	command   := installed_terminal_command(SESSION, TEXT, fixture.home, HOME_MISMATCH)
+	prefix    := []string {"new", "--cwd", fixture.home, "--shell=none", "--env", fmt.temp("HOME={}", fixture.home), SESSION, "--"}
+	arguments := installed_fixture_arguments(prefix, command)
+	if arguments == nil do return "cannot allocate the fixture terminal arguments"
+	_, status := installed_fixture_cli(fixture, arguments)
 	if status != 0 do return fmt.temp("Rex could not create the fixture terminal (exit {})", status)
 	started := time.monotonic_now()
 
 	for time.monotonic_since(started) < FIXTURE_READY_LIMIT {
 		output, code := installed_fixture_cli(fixture, {"capture", "-s", SESSION, "--trim"})
 		if code != 0 do return fmt.temp("Rex could not capture the fixture terminal (exit {})", code)
+		if strings.contains(output, HOME_MISMATCH) do return "the fixture terminal did not start with the exact private HOME"
 		if strings.contains(output, TEXT) do return ""
 		// Wait on the owned server so the next capture does not spin and a server exit ends the proof.
 		CAPTURE_POLL :: 50 * time.Millisecond

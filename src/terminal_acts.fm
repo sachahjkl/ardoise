@@ -102,7 +102,7 @@ folder_request :: proc(app: ^App) {
 	launch      := app.local_folders.data[0]
 	local       := app.hosts.local
 	destination := app.host == local ?shown_session(app): first_visible_session(app, local, local.model)
-	shell_create(app, local.conn, destination, shell_layout(launch.dir), identity = model_connection(local.model), folder_revision = launch.selection_revision)
+	shell_create(app, local.conn, destination, shell_layout(local.conn, launch.dir), identity = model_connection(local.model), folder_revision = launch.selection_revision)
 }
 
 @(private = "file")
@@ -111,8 +111,7 @@ shell_create :: proc(app: ^App, connection: ^Conn, destination: ^Session_M, layo
 	method, payload: string
 	if destination == nil {
 		method  = "session.create"
-		label  := name != "" ?fmt.temp(`"label":{},`, json_quoted(name)): ""
-		payload = fmt.temp(`{{{}"initial_windows":[{{"layout":{}}}]}}`, label, layout)
+		payload = shell_session_payload(name, layout)
 	} else {
 		method = "session.new_window"
 		// Rex's active tab is shared. Only a reply that still owns focus can change it.
@@ -208,7 +207,7 @@ shell_reply_free :: proc(data: rawptr) {
 }
 
 session_new :: proc(app: ^App, name: string) {
-	shell_create(app, app.conn, nil, shell_layout(""), name = name)
+	shell_create(app, app.conn, nil, shell_layout(app.conn, ""), name = name)
 }
 
 explicit_selection :: proc(app: ^App) {
@@ -249,21 +248,35 @@ session_kill :: proc(app: ^App) {
 
 tab_new :: proc(app: ^App) {
 	if shown_session(app) == nil { session_new(app, ""); return }
-	tab_create(app, shell_layout(""))
+	tab_create(app, shell_layout(app.conn, ""))
 }
 
-shell_layout :: proc(dir: string) -> string {
-	if dir == "" { return `{"block":{"flavor":"com.superlogical.terminal.shell"}}` }
-	return fmt.temp(`{{"block":{{"flavor":"com.superlogical.terminal.shell","options":{{"cwd":{}}}}}}}`, json_quoted(dir))
+shell_session_payload :: proc(name, layout: string) -> string {
+	label := name != "" ?fmt.temp(`"label":{},`, json_quoted(name)): ""
+	return fmt.temp(`{{{}"initial_windows":[{{"layout":{}}}]}}`, label, layout)
 }
 
-duplicate_layout :: proc(t: ^Tab_M, n: ^Node_M) -> string {
+shell_block_layout :: proc(options: string) -> string {
+	fields := options == "" ?"": fmt.temp(`,"options":{}`, options)
+	return fmt.temp(`{{"block":{{"flavor":"com.superlogical.terminal.shell"{}}}}}`, fields)
+}
+
+shell_layout :: proc(connection: ^Conn, directory: string) -> string {
+	if connection != nil && connection.build_shell_layout != nil {
+		// The first configured endpoint stays owned by the connection across reconnects.
+		return connection.build_shell_layout(connection.endpoints[0], directory)
+	}
+	options := directory == "" ?"": fmt.temp(`{{"cwd":{}}}`, json_quoted(directory))
+	return shell_block_layout(options)
+}
+
+duplicate_layout :: proc(connection: ^Conn, t: ^Tab_M, n: ^Node_M) -> string {
 	if n.a == nil {
 		p := tab_pane(t, n.pane)
 		if p == nil do return ""
-		return shell_layout(p.pwd != "" ?p.pwd: p.dir)
+		return shell_layout(connection, p.pwd != "" ?p.pwd: p.dir)
 	}
-	a, b := duplicate_layout(t, n.a), duplicate_layout(t, n.b)
+	a, b := duplicate_layout(connection, t, n.a), duplicate_layout(connection, t, n.b)
 	if a == "" || b == "" do return ""
 	dir := n.axis == .Right ?"horizontal": "vertical"
 	return fmt.temp(`{{"split":{{"direction":{},"ratio":{:.4f},"before":{},"after":{}}}}}`, json_quoted(dir), n.ratio, a, b)
@@ -271,7 +284,7 @@ duplicate_layout :: proc(t: ^Tab_M, n: ^Node_M) -> string {
 
 duplicate_tab :: proc(app: ^App, t: ^Tab_M) {
 	if t == nil || t.layout == nil do return
-	if layout := duplicate_layout(t, t.layout); layout != "" { tab_create(app, layout) }
+	if layout := duplicate_layout(app.conn, t, t.layout); layout != "" { tab_create(app, layout) }
 }
 
 tab_create :: proc(app: ^App, layout: string) {
@@ -401,8 +414,8 @@ pane_split :: proc(app: ^App, axis: string) {
 	if s == nil || pv == nil do return
 	dir := axis == "down" ?"vertical": "horizontal"
 	payload := fmt.temp(
-		`{{"session_id":{},"anchor_id":{},"direction":{},"side":"after","focus":false,"layout":{{"block":{{"flavor":"com.superlogical.terminal.shell"}}}}}}`,
-		json_quoted(s.rex_id), json_quoted(pv.rex_id), json_quoted(dir),
+		`{{"session_id":{},"anchor_id":{},"direction":{},"side":"after","focus":false,"layout":{}}}`,
+		json_quoted(s.rex_id), json_quoted(pv.rex_id), json_quoted(dir), shell_layout(app.conn, ""),
 	)
 	_ = shell_request(app, app.conn, "session.new_split", payload, model_connection(app.model))
 }

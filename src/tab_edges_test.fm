@@ -13,7 +13,7 @@ terminal_tab_edges_follow_the_group_and_detached_tabs :: proc(t: ^testing.T) {
 	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	first := shown_tab(app).id
-	session.key(s, .T, {.Ctrl, .Alt})
+	test_shortcut(s, .T, {.Ctrl, .Alt})
 	session.wait_until(s, first, new_tab_shell_ready, "second shell")
 	second := shown_tab(app).id
 	name_test_tabs(s, app)

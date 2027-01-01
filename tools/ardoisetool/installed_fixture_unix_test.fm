@@ -75,6 +75,28 @@ installed_fixture_keeps_profile_paths_and_drops_inherited_variables :: proc(t: ^
 }
 
 @(test)
+installed_terminal_witness_requires_the_exact_home :: proc(t: ^testing.T) {
+	SHELL_EXIT_LIMIT :: 2 * time.Second // Allow process startup and exit after the shell reads EOF.
+	fixture: Installed_Fixture
+	defer testing.expect(t, installed_fixture_close(&fixture))
+	if !testing.expect_value(t, installed_fixture_create(&fixture, "", "/bin/sh"), "") do return
+	output := path.join(fixture.root, "terminal witness", allocator = context.temp_allocator)
+
+	for expected, index in ([2]string { fixture.home, fmt.temp("{}/.", fixture.home) }) {
+		capture, open_error := os.open(output, {.Write, .Create, .Trunc})
+		if !testing.expect_value(t, open_error, os.Error.None) do return
+		defer _ = os.close(capture)
+		command := installed_terminal_command("witness", "home ok", expected, "home mismatch")
+		child, start_error := installed_fixture_command(&fixture, command, capture)
+		if !testing.expect_value(t, start_error, os.Error.None) do return
+		defer _ = os.process_close(&child)
+		state, wait_error := os.process_wait(&child, SHELL_EXIT_LIMIT)
+		if !testing.expect(t, wait_error == .None && state.success) do return
+		testing.expect_value(t, installed_fixture_read(output), index == 0 ?"home ok\n": "home mismatch\n")
+	}
+}
+
+@(test)
 installed_fixture_refuses_existing_socket_path_and_invalid_start :: proc(t: ^testing.T) {
 	fixture: Installed_Fixture
 	defer testing.expect(t, installed_fixture_close(&fixture))
@@ -172,7 +194,9 @@ installed_fixture_abort_reaps_owned_child_and_removes_profile :: proc(t: ^testin
 		a      := context.temp_allocator
 		helper := os.get_env("ARDOISE_TEST_REX_HELPER", a)
 		if !testing.expect(t, path.is_absolute(helper) && os.is_file(helper), "pass an absolute Rex helper as ARDOISE_TEST_REX_HELPER") do return
-		parent := os.canonical_path("/tmp", a) or { testing.expect(t, false, "resolve the short temporary directory"); return }
+		parent := os.get_env("ARDOISE_TEST_REX_ROOT", a)
+		if parent == "" { parent = "/tmp" }
+		parent = os.canonical_path(parent, a) or { testing.expect(t, false, "resolve the short temporary directory"); return }
 		fixture: Installed_Fixture
 		defer testing.expect(t, installed_fixture_close(&fixture))
 		if !testing.expect_value(t, installed_fixture_create(&fixture, parent, helper), "") do return

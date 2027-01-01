@@ -1,8 +1,27 @@
 #+build darwin
 #module ardoise
 
+#import "std:collections"
 #import "std:testing"
 #import "trame:platform"
+session :: #import "trame:testkit/session"
+#import "trame:ui"
+
+test_shortcut :: proc(s: ^session.Session, key: platform.Key, mods: platform.Modifiers) {
+	for event in command_shortcut_events(key, mods) { session.event(s, event) }
+
+	// Match session.key so the input and its result each get a build.
+	SHORTCUT_FRAMES :: 2
+	session.frames(s, SHORTCUT_FRAMES)
+}
+
+@(private = "file")
+command_shortcut_events :: proc(key: platform.Key, mods: platform.Modifiers) -> [2]platform.Event {
+	return {
+		{kind = .Key_Press, .key, .mods, super = true},
+		{kind = .Key_Release, .key, .mods, super = true},
+	}
+}
 
 @(test)
 darwin_command_and_control_have_distinct_routes :: proc(t: ^testing.T) {
@@ -11,6 +30,53 @@ darwin_command_and_control_have_distinct_routes :: proc(t: ^testing.T) {
 	testing.expect(t, interface_key(&keys, {kind = .Key_Release, key = .K}))
 	testing.expect(t, !interface_key(&keys, {kind = .Key_Press, key = .K, mods = {.Ctrl}}))
 	testing.expect(t, !interface_key(&keys, {kind = .Key_Release, key = .K}))
+	test_darwin_previous_pane_shortcut(t)
+}
+
+@(private = "file")
+test_darwin_previous_pane_shortcut :: proc(t: ^testing.T) {
+	chord := ACTIONS[.Last_Pane].keys[0]
+	testing.expect(t, chord.key == .Return && chord.mods == {.Ctrl, .Alt})
+
+	view, app := start_ui(t)
+	session.frame(view)
+	// Host selects the window's state before calling the input filter, outside a build.
+	if !testing.expect(t, !ui.building() && ui.views() == ui.state_views(&app.main.state)) do return
+	if !testing.expect(t, app.main.input != nil) do return
+
+	// Supply a focused terminal without starting a Rex connection or building with the test pane.
+	connection := Conn {panes = collections.map_make(u32, ^Pane_View, 1, context.temp_allocator)}
+	identity   := paste_identity_next()
+	connection.paste_connection.store(identity, .Release)
+	pane := Pane_View {id = 1, conn = &connection, connection_identity = identity}
+	output: string
+	pane.view.source.data  = &output
+	pane.view.source.write = proc(data: rawptr, text: string) { (^string)(data)^ = text }
+	_ = collections.set(&connection.panes, pane.id, &pane)
+	previous_connection, previous_focus := app.conn, app.focus
+	app.conn, app.focus = &connection, pane.id
+	defer app.conn, app.focus = previous_connection, previous_focus
+
+	command := command_shortcut_events(chord.key, chord.mods)
+	kept    := app.main.input(&app.main, command)
+	if !testing.expect_value(t, len(kept), len(command)) do return
+	testing.expect(t, kept[0].kind == .Key_Press && kept[1].kind == .Key_Release)
+
+	for event in kept {
+		testing.expect(t, event.key == .Return && event.mods == {.Ctrl, .Alt} && event.super && !event.physical_ctrl)
+	}
+
+	testing.expect_value(t, output, "")
+
+	// Without Command, the same key and modifiers must go to the focused terminal.
+	for &event in command {
+		event.super         = false
+		event.physical_ctrl = true
+	}
+
+	testing.expect_value(t, len(app.main.input(&app.main, command)), 0)
+	// The fallback encoder sends an Escape prefix for Option, then a carriage return.
+	testing.expect_value(t, output, "\x1b\r")
 }
 
 @(test)

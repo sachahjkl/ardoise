@@ -33,7 +33,9 @@ Use a socket name with a space and non-ASCII text. Before creating the only sess
 to identify that exact socket and the foreground child. The Linux opt-in proof stops after this check without opening a session.
 Rex exposes an explicit server selector but no verified way to redirect the Darwin CLI's implicit local selection
 into the fixture. The proof never asks the real helper for its default server, even with an isolated profile.
-Use a plain shell that prints a marker and waits for input. Confirm that Rex can capture the marker before launching Ardoise.
+Pass the private HOME to Rex as a terminal environment option. Use a plain shell that prints the marker only
+if its HOME equals the private path exactly. Keep the terminal open for capture before launching Ardoise.
+The witness reads HOME and leaves the process environment intact.
 
 Launch Ardoise with a fresh profile and disable update checks. Pass the live endpoint with `-S`.
 Set `REX_SERVER` to a different missing socket in the fixture. The app must use the argument and bypass implicit discovery.
@@ -49,6 +51,11 @@ Require the exact positive test count for each filter. Formula can exit successf
 Run the headless transfer and selection tests before unmounting the same verified Rex bundle.
 Enable live Rex on Darwin only with an explicit helper. Give each test a new short socket, profile and empty Lua
 configuration. Use the actual control and terminal streams for both message orders and for the transferred shell.
+Set the terminal command and environment when creating each shell. Rex can use the account's default shell and
+its login files even when its server starts with a private HOME and SHELL. Use `/bin/sh -i` directly with login
+disabled and remove shell startup variables in the block environment.
+Use one layout builder for every shell creation. Each connection can supply a builder before its worker starts.
+Only the fixture maps its private endpoint to its HOME. The default builder keeps Rex's shell and directory options.
 Require a terminal witness from the private shell as well as a positive test count. A missing helper, refused
 connection or skipped live path cannot pass. On a trap or interrupted run, stop the owned foreground helpers
 before detaching the image. Keep the signed app proof independent of the headless tests.

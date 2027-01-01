@@ -50,10 +50,11 @@ Out_Node :: struct {
 
 Conn :: struct {
 	endpoints: []string, // where the host's server is, tried in order (owned; {""}: the local default)
-	at:        Atomic(int), // the endpoint that answered last
-	label:     string, // the host's name, shown (owned)
-	local:     bool,
-	discover:  proc(cancelled: ^Atomic(bool), allocator: Allocator) -> string,
+	build_shell_layout: proc(endpoint, directory: string) -> string,
+	at:       Atomic(int), // the endpoint that answered last
+	label:    string, // the host's name, shown (owned)
+	local:    bool,
+	discover: proc(cancelled: ^Atomic(bool), allocator: Allocator) -> string,
 	start_deferred: bool,
 	discovery_idle: Atomic(bool),
 	ssh_transport:  Atomic(rex.Ssh_Transport),
@@ -147,7 +148,8 @@ Write_Lane :: struct {
 // A connection to a host's server. `endpoints`: where it is, tried in order (nil: the local default server).
 conn_start :: proc(endpoints: []string, label: string = "", local: bool = true,
 	ssh_transport: rex.Ssh_Transport = rex.DEFAULT_SSH_TRANSPORT, folder_requested: bool = false,
-	discover: proc(cancelled: ^Atomic(bool), allocator: Allocator) -> string = nil, defer_start := false) -> ^Conn {
+	discover: proc(cancelled: ^Atomic(bool), allocator: Allocator) -> string = nil, defer_start := false,
+	build_shell_layout: proc(endpoint, directory: string) -> string = nil) -> ^Conn {
 	heap := os.heap_allocator()
 	c, _ := memory.new(Conn, heap)
 	c.references.store(1, .Relaxed)
@@ -158,8 +160,9 @@ conn_start :: proc(endpoints: []string, label: string = "", local: bool = true,
 	c.label, _ = strings.clone(label, heap)
 	c.local    = local
 	c.discover = discover
-	c.start_deferred = defer_start
-	c.asked_session  = folder_requested
+	c.build_shell_layout = build_shell_layout
+	c.start_deferred     = defer_start
+	c.asked_session      = folder_requested
 	c.ssh_transport.store(ssh_transport, .Release)
 	c.events        = collections.array_make(string, 0, heap)
 	c.panes         = collections.map_make(u32, ^Pane_View, 8, heap)
@@ -1117,7 +1120,7 @@ conn_bootstrap :: proc(c: ^Conn, ctrl: ^rex.Control) {
 	#if target.OS != .Darwin { for pv in collections.to_slice(&kept) { pane_stream_revive(c, pv) } }
 
 	if ask {
-		rex.control_call(ctrl, "session.create", `{"initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`, proc(user: rawptr, res, ec, _em: string) {
+		rex.control_call(ctrl, "session.create", shell_session_payload("", shell_layout(c, "")), proc(user: rawptr, res, ec, _em: string) {
 				if ec != "" do return
 				c      := (^Conn)(user)
 				v, err := json.parse(res, allocator = context.temp_allocator)

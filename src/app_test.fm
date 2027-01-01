@@ -63,7 +63,7 @@ start_live :: proc(t: ^testing.T, size: [2]int = { 1000, 640 }, prefs: []string 
 		test_rex_stop(tr)
 		return nil, nil, false
 	}
-	conn := conn_start([]string {tr.sock}, folder_requested = folder != "")
+	conn := test_rex_connection(tr, folder_requested = folder != "")
 	app   = app_open({.conn, headless = true, headless_gpu = HEADLESS_GPU_TEST, .size, pref_args = test_prefs(prefs)})
 	if !testing.expect(t, app != nil, "ardoise opens", loc = loc) {
 		test_rex_stop(tr)
@@ -175,7 +175,7 @@ the_debug_key_opens_the_debug_window_over_a_shell :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
 	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
-	session.key(s, .D, {.Ctrl, .Alt, .Shift})
+	test_shortcut(s, .D, {.Ctrl, .Alt, .Shift})
 	session.frames(s, 3)
 	testing.expect(t, debug.shown(&app.main.state), "Ctrl+Alt+Shift+D opens the debug window")
 }
@@ -186,7 +186,7 @@ a_split_makes_a_second_pane_that_takes_the_keyboard :: proc(t: ^testing.T) {
 	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	first := app.focus
-	session.key(s, .D, {.Ctrl, .Shift})
+	test_shortcut(s, .D, {.Ctrl, .Shift})
 	Split_Wait :: struct { app: ^App, first: u32 }
 	session.wait_until(s, Split_Wait { app, first }, proc(s: ^session.Session, w: Split_Wait) -> bool {
 			t := shown_tab(w.app)
@@ -230,12 +230,16 @@ the_foreground_program_is_the_panes :: proc(t: ^testing.T) {
 @(test)
 first_launch_in_a_folder_has_one_local_shell :: proc(t: ^testing.T) {
 	dir        := testkit.temp_folder(t, "cold folder")
+	expected   := os.canonical_path(dir, context.temp_allocator) or { testing.expect(t, false, "resolve the requested folder"); return }
 	s, app, ok := start_live(t, folder = dir)
 	if !ok do return
 	session.wait_until(s, app, shell_ready, "the first local shell")
-	session.type_text(s, "pwd")
+	session.type_text(s, fmt.temp(`pwd; test "$(pwd -P)" = {} && printf '%s\n' ardoise-exact-''folder`, shell_quote_paths({expected})))
 	session.key(s, .Return)
-	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "cold folder") }, "the requested folder")
+	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
+			return pane_says(s, app, "cold folder") && pane_says(s, app, "ardoise-exact-folder")
+		}, "the exact requested folder")
+	test_rex_prove_private_shell(t, s, app, "folder-shell")
 	testing.expect_value(t, len(app.model.sessions), 1)
 	testing.expect_value(t, len(shown_session(app).tabs), 1)
 }
@@ -246,10 +250,10 @@ tabs_open_and_switch :: proc(t: ^testing.T) {
 	if !ok do return
 	session.wait_until(s, app, shown_shell_ready, "the first shell")
 	first := shown_tab(app).id
-	session.key(s, .T, {.Ctrl, .Shift})
+	test_shortcut(s, .T, {.Ctrl, .Shift})
 	session.wait_until(s, first, new_tab_shell_ready, "the second shell has the keyboard")
 	testing.expect_value(t, len(shown_session(app).tabs), 2)
-	session.key(s, .Tab, {.Ctrl})
+	test_shortcut(s, .Tab, {.Ctrl})
 	testing.expect(t, shown_shell_ready(s, app) && shown_tab(app).id == first, "the first tab again")
 }
 
@@ -262,7 +266,7 @@ the_interface_never_waits :: proc(t: ^testing.T) {
 	session.type_text(s, "echo x''y")
 	session.key(s, .Return)
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "xy") }, "the echo")
-	session.key(s, .D, {.Ctrl, .Shift})
+	test_shortcut(s, .D, {.Ctrl, .Shift})
 	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { t := shown_tab(app); return t != nil && len(t.panes) == 2 }, "two panes")
 	session.frames(s, 5)
 	testing.expect_value(t, base.blocking_count_here() - before, 0)
@@ -280,7 +284,7 @@ a_host_of_the_list_shows_its_sessions :: proc(t: ^testing.T) {
 	if !testing.expect(t, far != nil && far.has, "the loopback Rex fixture is ready") do return
 	// (a session on the far server, made there by its own socket)
 	if c, why := rex.control_connect(far.sock, "setup", "0", {}, autostart = false); testing.expect(t, why == "", why) {
-		_, ec, em := rex.control_call_wait(c, "session.create", `{"label":"far-session","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`, allocator = context.temp_allocator)
+		_, ec, em := rex.control_call_wait(c, "session.create", test_rex_session_payload(far, "far-session"), allocator = context.temp_allocator)
 		testing.expectf(t, ec == "", "session.create: {}", em)
 		rex.control_destroy(c)
 	}
@@ -364,14 +368,14 @@ tabs_have_a_menu_and_close_on_a_middle_click :: proc(t: ^testing.T) {
 
 	one :: proc(s: ^session.Session, app: ^App) -> bool { ss_ := shown_session(app); return ss_ != nil && len(ss_.tabs) == 1 }
 	first := shown_tab(app).id
-	session.key(s, .T, {.Ctrl, .Shift})
+	test_shortcut(s, .T, {.Ctrl, .Shift})
 	session.wait_until_with(s, app, two, "a second tab")
 	session.click(s, fmt.temp("tab{}", first), .Right)
 	session.wait_box(s, "mi_5_Close the other tabs")
 	session.click(s, "mi_5_Close the other tabs")
 	session.wait_until_with(s, app, one, "the other tab closed")
 	testing.expect_value(t, shown_session(app).tabs[0].id, first)
-	session.key(s, .T, {.Ctrl, .Shift})
+	test_shortcut(s, .T, {.Ctrl, .Shift})
 	session.wait_until_with(s, app, two, "a second tab again")
 	second: u32
 
@@ -420,9 +424,9 @@ a_session_asked_offline_is_made_once :: proc(t: ^testing.T) {
 	tr := test_rex_start(t)
 	defer test_rex_stop(tr)
 	if tr == nil || !tr.has do return
-	c := conn_start([]string {tr.sock}, "far", local = false)
+	c := test_rex_connection(tr, "far", local = false)
 	defer conn_stop(c)
-	conn_call_safe(c, "session.create", `{"label":"asked-offline","initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`)
+	conn_call_safe(c, "session.create", test_rex_session_payload(tr, "asked-offline"))
 	probe, why := rex.control_connect(tr.sock, "probe", "0", {}, autostart = false)
 	if !testing.expect(t, why == "", why) do return
 	defer rex.control_destroy(probe)
@@ -470,7 +474,7 @@ tab_and_session_switching_renders_non_black_content :: proc(t: ^testing.T) {
 
 	// Open Tab B, write output, render several frames
 	tabA_id := shown_tab(app).id
-	session.key(s, .T, {.Ctrl, .Shift})
+	test_shortcut(s, .T, {.Ctrl, .Shift})
 	session.wait_until(s, tabA_id, new_tab_shell_ready, "tab B ready")
 	testing.expect_value(t, len(shown_session(app).tabs), 2)
 	tabB_id := shown_tab(app).id
@@ -494,10 +498,10 @@ tab_and_session_switching_renders_non_black_content :: proc(t: ^testing.T) {
 	testing.expect(t, pane_says(s, app, "TAB_A_VISIBLE_MARKER_XYZ"), "Tab A cells preserved")
 
 	// Switch Tab A -> Tab B -> Tab A via Ctrl+Tab
-	session.key(s, .Tab, {.Ctrl})
+	test_shortcut(s, .Tab, {.Ctrl})
 	testing.expect_value(t, shown_tab(app).id, tabB_id)
 	testing.expect(t, pane_says(s, app, "TAB_B_VISIBLE_MARKER"), "Tab B cells preserved")
-	session.key(s, .Tab, {.Ctrl})
+	test_shortcut(s, .Tab, {.Ctrl})
 	session.frames(s, 4)
 	testing.expect_value(t, shown_tab(app).id, tabA_id)
 	imgA3 := session.capture(s)
@@ -709,21 +713,21 @@ split_panes_keep_independent_zooms :: proc(t: ^testing.T) {
 			return shell_ready(s, app) && app.focus_built == app.focus
 		}, "first pane has focus")
 	first := app.focus
-	session.key(s, .Equal, {.Ctrl})
+	test_shortcut(s, .Equal, {.Ctrl})
 	session.frames(s, 2)
 	zoom := focused_pane(app).view.zoom
 	testing.expect(t, zoom > 1, "Ctrl+= enlarges the first pane")
-	session.key(s, .D, {.Ctrl, .Shift})
+	test_shortcut(s, .D, {.Ctrl, .Shift})
 	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
 			app := (^App)(s.user)
 			return app.focus != id && shell_ready(s, app)
 		}, "new split has focus")
 	session.frames(s, 2)
 	testing.expect_value(t, focused_pane(app).view.zoom, f32(1))
-	session.key(s, .Minus, {.Ctrl})
+	test_shortcut(s, .Minus, {.Ctrl})
 	session.frames(s, 2)
 	testing.expect(t, focused_pane(app).view.zoom < 1, "Ctrl+- shrinks the second pane")
-	session.key(s, .N0, {.Ctrl})
+	test_shortcut(s, .N0, {.Ctrl})
 	session.frames(s, 2)
 	testing.expect_value(t, focused_pane(app).view.zoom, f32(1))
 	testing.expect_value(t, pane_view_of(app, first).view.zoom, zoom)
@@ -738,7 +742,7 @@ pane_zoom_survives_reopen_and_reset :: proc(t: ^testing.T) {
 	defer memory.free(path, os.heap_allocator())
 
 	for expected, i in ([3]f32 { 1, 1.5, 1 }) {
-		conn := conn_start([]string {tr.sock})
+		conn := test_rex_connection(tr)
 		app  := app_open({.conn, headless = true, size = {900, 600}, pref_args = test_prefs(nil), zoom_path = path})
 		if !testing.expect(t, app != nil, "window opens") do return
 		defer app_close(app)
@@ -767,7 +771,7 @@ last_focused_session_restores_across_restarts :: proc(t: ^testing.T) {
 	dir   := testkit.temp_folder(t, "ardoise-last-session")
 	lfile := fmt.temp("{}/last_session.json", dir)
 
-	conn1 := conn_start([]string {tr.sock})
+	conn1 := test_rex_connection(tr)
 	app1  := app_open({conn = conn1, headless = true, size = {900, 600}, pref_args = test_prefs(nil), last_session_path = lfile})
 	if !testing.expect(t, app1 != nil, "first ardoise opens") do return
 	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app1)
@@ -807,7 +811,7 @@ last_focused_session_restores_across_restarts :: proc(t: ^testing.T) {
 	}
 
 	// Reopen a fresh Ardoise instance against the same Rex server and state file: it must focus second_rex_id.
-	conn2 := conn_start([]string {tr.sock})
+	conn2 := test_rex_connection(tr)
 	app2  := app_open({conn = conn2, headless = true, size = {900, 600}, pref_args = test_prefs(nil), last_session_path = lfile})
 	if !testing.expect(t, app2 != nil, "second ardoise opens") do return
 	testing.cleanup(t, proc(p: rawptr) { app_close((^App)(p)) }, app2)

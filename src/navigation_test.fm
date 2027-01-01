@@ -31,7 +31,7 @@ first_tab_follows_the_terminal_edge :: proc(t: ^testing.T) {
 		testing.expect(t, search.max.x <= edge && search.min.y >= strip.min.y && search.max.y <= strip.max.y)
 	}
 
-	session.key(s, .B, {.Ctrl, .Shift})
+	test_shortcut(s, .B, {.Ctrl, .Shift})
 	session.frames(s, 2)
 	testing.expect(t, session.find(s, "sidebar_rule") == nil)
 	testing.expect_value(t, session.get(s, "tabs_0").rect.min.x, session.get(s, "page").rect.min.x)
@@ -116,7 +116,7 @@ drag_terminal_to_window_and_back :: proc(t: ^testing.T) {
 	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	first := shown_tab(app).id
-	session.key(s, .T, {.Ctrl, .Alt})
+	test_shortcut(s, .T, {.Ctrl, .Alt})
 	session.wait_until(s, first, new_tab_shell_ready, "second shell")
 	second := shown_tab(app).id
 	pane   := focused_pane(app)
@@ -218,7 +218,7 @@ return_detached_tab_at_end_of_narrow_strip :: proc(t: ^testing.T) {
 			return shown_session((^App)(s.user)).name == label
 		}, "session label in the title bar")
 	first := shown_tab(app).id
-	session.key(s, .T, {.Ctrl, .Alt})
+	test_shortcut(s, .T, {.Ctrl, .Alt})
 	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
 			tab := shown_tab((^App)(s.user))
 			return tab != nil && tab.id != id
@@ -337,13 +337,13 @@ duplicate_split_in_reported_folder :: proc(t: ^testing.T) {
 			return p != nil && p.pwd == "/"
 		}, "shell reports its folder")
 	first := app.focus
-	session.key(s, .D, {.Ctrl, .Shift})
+	test_shortcut(s, .D, {.Ctrl, .Shift})
 	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
 			app := (^App)(s.user)
 			return app.focus != id && shell_ready(s, app) && len(shown_tab(app).panes) == 2
 		}, "second shell")
 	tab := shown_tab(app).id
-	session.key(s, .T, {.Ctrl, .Alt})
+	test_shortcut(s, .T, {.Ctrl, .Alt})
 	session.wait_until(s, tab, proc(s: ^session.Session, id: u32) -> bool {
 			app  := (^App)(s.user)
 			next := shown_tab(app)
@@ -364,11 +364,11 @@ drag_tabs_and_undo_close :: proc(t: ^testing.T) {
 	if !ok do return
 	session.wait_until(s, app, shown_shell_ready, "first shell")
 	first := shown_tab(app).id
-	session.key(s, .T, {.Ctrl, .Alt})
+	test_shortcut(s, .T, {.Ctrl, .Alt})
 	session.wait_until(s, first, new_tab_shell_ready, "duplicate shell")
 	second := shown_tab(app).id
 	block  := app.focus
-	session.key(s, .Return, {.Ctrl, .Alt})
+	test_shortcut(s, .Return, {.Ctrl, .Alt})
 	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
 			app := (^App)(s.user)
 			return shown_shell_ready(s, app) && shown_tab(app).id == id
@@ -393,7 +393,7 @@ drag_tabs_and_undo_close :: proc(t: ^testing.T) {
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return len(shown_session(app).tabs) == 1
 		}, "close hides the second tab")
-	session.key(s, .T, {.Ctrl, .Alt, .Shift})
+	test_shortcut(s, .T, {.Ctrl, .Alt, .Shift})
 	session.wait_until(s, block, proc(s: ^session.Session, id: u32) -> bool {
 			app := (^App)(s.user)
 			return app.focus == id && shown_shell_ready(s, app)
@@ -564,11 +564,11 @@ test_previous_pane_after_duplicate :: proc(t: ^testing.T, model_first: bool) {
 		}, "Rex confirms the duplicate tab's focus")
 	if !testing.expect_value(t, app.previous_pane, original) do return
 
-	session.key(s, .Return, {.Ctrl, .Alt})
+	test_shortcut(s, .Return, {.Ctrl, .Alt})
 	session.wait_until(s, original, proc(s: ^session.Session, pane: Pane_Address) -> bool {
 			app := (^App)(s.user)
 			return app.current_pane == pane && app.focus == pane.block && shown_shell_ready(s, app)
-		}, "Ctrl+Alt+Enter returns to the original shell")
+		}, "the previous-pane shortcut returns to the original shell")
 	test_rex_prove_private_shell(t, s, app, model_first ?"model-before-reply": "reply-before-model")
 }
 
@@ -737,13 +737,13 @@ resize_reset_and_move_running_pane :: proc(t: ^testing.T) {
 	if !ok do return
 	session.wait_until(s, app, shell_ready, "first shell")
 	first := app.focus
-	session.key(s, .D, {.Ctrl, .Shift})
+	test_shortcut(s, .D, {.Ctrl, .Shift})
 	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
 			app := (^App)(s.user)
 			return app.focus != id && shell_ready(s, app) && len(shown_tab(app).panes) == 2
 		}, "second shell")
 	second := app.focus
-	session.key(s, .Right, {.Ctrl, .Shift, .Alt})
+	test_shortcut(s, .Right, {.Ctrl, .Shift, .Alt})
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return shown_tab(app).layout.ratio > 0.51
 		}, "divider moves right")
@@ -781,7 +781,7 @@ preview_search_and_notification_reach_an_inactive_tab :: proc(t: ^testing.T) {
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
 			return pane_says(s, app, "UNIQUEMARKER")
 		}, "first tab has output")
-	session.key(s, .T, {.Ctrl, .Shift})
+	test_shortcut(s, .T, {.Ctrl, .Shift})
 	session.wait_until(s, tab, new_tab_shell_ready, "another tab is active")
 	second := app.focus
 	// A shell title can shrink to the home shortcut and leave the pointer over New Tab.
@@ -792,7 +792,7 @@ preview_search_and_notification_reach_an_inactive_tab :: proc(t: ^testing.T) {
 			return strings.contains(app.review.preview.text, "UNIQUEMARKER")
 		}, "hover reads the inactive shell", 6 * time.Second)
 	testing.expect_value(t, app.focus, second)
-	session.key(s, .R, {.Ctrl, .Shift})
+	test_shortcut(s, .R, {.Ctrl, .Shift})
 	session.frames(s, 2)
 	session.type_text(s, "uniquemarker")
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {

@@ -2,6 +2,7 @@
 
 #import "base:target"
 #import "std:collections"
+json :: #import "std:encoding/json"
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
@@ -131,7 +132,7 @@ test_rex_start :: proc(t: ^testing.T, tcp_port: int = 0, name: string = "ardoise
 			defer rex.control_destroy(control)
 			// Navigation starts from a workspace that already has a shell on Darwin.
 			if initial_shell {
-				payload := `{"initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`
+				payload := test_rex_session_payload(tr, "")
 				_, code, message := rex.control_call_wait(control, "session.create", payload, allocator = a)
 				if code != "" do return fmt.temp("cannot create the private Rex shell ({}): {}", code, message)
 			}
@@ -189,13 +190,74 @@ test_rex_stop :: proc(tr: ^Test_Rex) {
 	memory.free(tr, heap)
 }
 
+test_rex_home :: proc(endpoint: string) -> string {
+	return fmt.temp("{}/home", strings.trim_suffix(endpoint, "/rex.sock"))
+}
+
+test_rex_shell_layout :: proc(endpoint, directory: string) -> string {
+	home := test_rex_home(endpoint)
+	return shell_block_layout(fmt.temp(
+			`{{"shell":"none","login":false,"command":["/bin/sh","-i"],"env":{{"HOME":{},"ENV":null,"BASH_ENV":null}},"cwd":{}}}`,
+			json_quoted(home), json_quoted(directory == "" ?home: directory),
+		))
+}
+
+test_rex_session_payload :: proc(fixture: ^Test_Rex, name: string) -> string {
+	return shell_session_payload(name, test_rex_shell_layout(fixture.sock, ""))
+}
+
+test_rex_connection :: proc(fixture: ^Test_Rex, label: string = "", local := true, folder_requested := false) -> ^Conn {
+	return conn_start({fixture.sock}, label, local, folder_requested = folder_requested, build_shell_layout = test_rex_shell_layout)
+}
+
+@(test)
+shell_layout_preserves_default_and_private_paths :: proc(t: ^testing.T) {
+	endpoint :: "/tmp/Rex d'été/rex.sock"
+	home :: "/tmp/Rex d'été/home"
+	directory :: "/tmp/Dossier d'été"
+	base :: `{"block":{"flavor":"com.superlogical.terminal.shell"}}`
+	with_directory :: `{"block":{"flavor":"com.superlogical.terminal.shell","options":{"cwd":"/tmp/Dossier d'été"}}}`
+	normal: Conn
+	testing.expect_value(t, shell_layout(nil, ""), base)
+	testing.expect_value(t, shell_layout(nil, directory), with_directory)
+	testing.expect_value(t, shell_layout(&normal, ""), base)
+	testing.expect_value(t, shell_layout(&normal, directory), with_directory)
+
+	connection := conn_start({endpoint}, defer_start = true, build_shell_layout = test_rex_shell_layout)
+	defer conn_stop(connection)
+
+	for requested in ([]string { "", directory }) {
+		layout, failure := json.parse(shell_layout(connection, requested), allocator = context.temp_allocator)
+		if !testing.expect(t, failure.kind == .None, "the private shell layout is valid JSON") do return
+		block := json_field(layout, "block")
+		testing.expect_value(t, json_text(block, "flavor"), "com.superlogical.terminal.shell")
+		options := json_field(block, "options")
+		testing.expect_value(t, json_text(options, "cwd"), requested == "" ?home: requested)
+		testing.expect_value(t, json_text(options, "shell"), "none")
+		login, is_bool := json.as_bool(json_field(options, "login"))
+		testing.expect(t, is_bool && !login, "disable login files explicitly")
+		command, is_array := json.as_array(json_field(options, "command"))
+		if !testing.expect(t, is_array && len(command) == 2, "start one explicit interactive shell") do return
+		program, _ := json.as_string(command[0])
+		flag, _    := json.as_string(command[1])
+		testing.expect_value(t, program, "/bin/sh")
+		testing.expect_value(t, flag, "-i")
+		environment := json_field(options, "env")
+		testing.expect_value(t, json_text(environment, "HOME"), home)
+		testing.expect(t, strings.contains(shell_layout(connection, requested), `"ENV":null,"BASH_ENV":null`))
+	}
+
+	testing.expect_value(t, test_rex_session_payload(&Test_Rex {sock = endpoint}, "Session d'été"),
+		shell_session_payload("Session d'été", shell_layout(connection, "")))
+}
+
 // Confirm the shell, not just its loaded snapshot or the echoed input. Also check the PTY's effective HOME.
 test_rex_prove_private_shell :: proc(t: ^testing.T, s: ^session.Session, app: ^App, proof: string) {
 	if os.get_env("ARDOISE_TEST_REX_HELPER", context.temp_allocator) == "" do return
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.focus != 0 && app.focus_built == app.focus
 		}, "the private shell has keyboard focus")
-	home := fmt.temp("{}/home", strings.trim_suffix(app.conn.endpoints[0], "/rex.sock"))
+	home := test_rex_home(app.conn.endpoints[0])
 	session.type_text(s, fmt.temp(`test "$HOME" = {} && printf '%s\n' ardoise-rex-''private-shell`, shell_quote_paths({home})))
 	session.key(s, .Return)
 	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {

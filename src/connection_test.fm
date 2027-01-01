@@ -768,14 +768,28 @@ test_stale_pane_reply :: proc(t: ^testing.T, undo, replace_control: bool) {
 @(test)
 unanswered_focus_releases_only_the_latest_choice :: proc(t: ^testing.T) {
 	s, app := start_ui(t)
-	Probe :: struct { requests: Request_Probe, write: proc(^rex.Transport, []u8) -> bool, waiting_for_reply: Atomic(bool) }
+	Probe :: struct {
+		requests: Request_Probe,
+		write:    proc(^rex.Transport, []u8) -> bool,
+		waiting_for_reply: Atomic(bool),
+		input_during_wait: bool,
+	}
 	probe: Probe
 	request_probe_open(&probe.requests)
 	defer request_probe_close(&probe.requests)
 	probe.write = probe.requests.transport.write
 	probe.requests.transport.write = proc(transport: ^rex.Transport, bytes: []u8) -> bool {
 		probe := (^Probe)(transport)
-		if !probe.write(transport, bytes) || probe.requests.requests.count != 1 do return false
+		if !probe.write(transport, bytes) do return false
+		if probe.requests.requests.count == 2 {
+			// The first focus request is the first RPC on this control.
+			first_focus_request :: "1"
+			control := &probe.requests.control
+			sync.mutex_lock(&control.lock)
+			probe.input_during_wait = collections.has(&control.pending, first_focus_request)
+			sync.mutex_unlock(&control.lock)
+		}
+		if probe.requests.requests.count != 1 do return false
 		// Withhold the first reply. Refuse later writes after recording them so they can retire promptly.
 		probe.waiting_for_reply.store(true, .Release)
 		return true
@@ -783,35 +797,45 @@ unanswered_focus_releases_only_the_latest_choice :: proc(t: ^testing.T) {
 	conn  := conn_start(nil, defer_start = true)
 	local := app.hosts.local
 	original_connection := local.conn
+	identity := paste_identity_next()
 	conn.ctrl = &probe.requests.control
-	conn.paste_connection.store(paste_identity_next(), .Release)
+	conn.paste_connection.store(identity, .Release)
 	conn.state.store(.Ready, .Release)
 	local.conn, app.conn = conn, conn
 	defer { local.conn, app.conn = original_connection, original_connection; conn.ctrl = nil; conn_stop(conn) }
 	current :: u32(1)
 	tabs     := [3]Tab_M {{id = 2, rex_id = "window:first"}, {id = 3, rex_id = "window:skipped"}, {id = 4, rex_id = "window:latest"}}
-	sessions := [1]Session_M {{id = current, rex_id = "session:focus", tabs = tabs[:]}}
-	model    := Model {sessions = sessions[:], connection = conn.paste_connection.load(.Acquire)}
-	app.model, local.model, app.session = &model, &model, current
-	defer { app.model, local.model = nil, nil }
+	sessions := [1]Session_M {{id = current, rex_id = "session:focus", active = tabs[0].id, rex_active = tabs[0].id, tabs = tabs[:]}}
+	model    := memory.new(Model, os.heap_allocator()) or { testing.expect(t, false, "allocate the Rex model"); return }
+	// Let the host adopt the model with its control generation before sending a focus request.
+	conn.serial += 1
+	model^       = {sessions = sessions[:], serial = conn.serial, connection = identity}
+	conn.model, app.session = model, current
+	defer { model_free(local.model); app.model, local.model = nil, nil }
+	session.wait_until(s, model, proc(s: ^session.Session, model: ^Model) -> bool {
+			return (^App)(s.user).model == model
+		}, "the host adopts the model for the probe control")
 
 	for &tab in tabs { request_focus(app, local, &sessions[0], &tab) }
 
-	pending, found := collections.get(&conn.focus_pending, Focus_Key {current, model.connection})
+	pending, found := collections.get(&conn.focus_pending, Focus_Key {current, identity})
 	testing.expect(t, found && pending.address.tab == tabs[2].id && conn.focus_pending.count == 1)
 	session.wait_until(s, &probe.waiting_for_reply, proc(_: ^session.Session, waiting: ^Atomic(bool)) -> bool {
 			return waiting.load(.Acquire)
 		}, "the peer has the first focus request")
-	conn_input(conn, sessions[0].rex_id, "block:typing", "kept typing", conn.paste_connection.load(.Acquire))
+	conn_input(conn, sessions[0].rex_id, "block:typing", "kept typing", identity)
 	conn_out(conn, {kind = .Stop})
 	conn_send(conn)
+	requests := &probe.requests.requests
+	testing.expect(t, requests.count >= 1 && strings.contains(requests.data[0], `"window_id":"window:first"`),
+		"the probe received the first focus request")
+	testing.expect(t, requests.count == 2 && strings.contains(requests.data[1], `"data":"kept typing"`) && probe.input_during_wait,
+		"the probe received the terminal write while the first focus request was pending")
 	session.wait_until(s, conn, proc(_: ^session.Session, conn: ^Conn) -> bool {
 			return conn.focus_pending.count == 0
 		}, "the Rex reply deadline releases the last choice in the lane")
-	if !testing.expect_value(t, probe.requests.requests.count, 3) do return
-	testing.expect(t, strings.contains(probe.requests.requests.data[0], "window:first"))
-	testing.expect(t, strings.contains(probe.requests.requests.data[1], "kept typing"))
-	testing.expect(t, strings.contains(probe.requests.requests.data[2], "window:latest"))
+	testing.expectf(t, requests.count == 3 && strings.contains(requests.data[2], `"window_id":"window:latest"`),
+		"only the latest queued focus request reaches the probe after the deadline (received {} requests)", requests.count)
 
 	link := app.reply_link
 	app.reply_link = nil

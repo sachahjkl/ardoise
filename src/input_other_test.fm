@@ -1,0 +1,9 @@
+#+build !darwin
+#module ardoise
+
+#import "trame:platform"
+session :: #import "trame:testkit/session"
+
+test_shortcut :: proc(s: ^session.Session, key: platform.Key, mods: platform.Modifiers) {
+	session.key(s, key, mods)
+}

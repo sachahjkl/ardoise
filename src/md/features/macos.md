@@ -48,6 +48,10 @@ Trame sets Ctrl for both Command and Control and marks Command with `Event.super
 belongs to the application or its native menus. Physical Control belongs to the terminal. The native Edit menu
 uses the same Command path as keyboard events. Text fields retain Trame's normal editing behavior.
 
+Headless shortcut tests inject a Command press and release through the window's input queue. A plain test key
+with Ctrl represents physical Control on macOS and reaches the focused terminal. Keep shell keys on that path.
+Return to the previous pane uses Command-Option-Return. Control-Option-Return stays with the terminal.
+
 Ardoise uses the same Rex control and data protocols as on Linux and Windows. The client does not start Rex or
 create a shell on a plain Finder launch. Rex still decides which requests the connected user can perform.
 
