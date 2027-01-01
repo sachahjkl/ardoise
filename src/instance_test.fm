@@ -297,6 +297,7 @@ instance_shutdown_saves_the_last_session_after_queued_writes :: proc(t: ^testing
 	path := fmt.temp("{}/last_session.json", testkit.temp_folder(t, "ardoise-close"))
 	app  := app_open({headless = true, last_session_path = path})
 	if !testing.expect(t, app != nil) do return
+	app.licence.trial = {ready = true, status = {state = .Expired}}
 	// Hold the old save until the pool drains so it cannot finish before the selection changes.
 	shutdown_only :: int(time.Hour / time.Millisecond)
 	app.saving_session = last_session_copy("", "older")
@@ -486,6 +487,10 @@ instance_shutdown_restart_case :: proc(t: ^testing.T, fail_write: bool, session_
 @(test)
 instance_window_close_requests_quit :: proc(t: ^testing.T) {
 	s, app := start_ui(t)
+	testing.expect(t, app.licence.options.store.memory)
+	testing.expect_value(t, app.licence.options.trial.program, APP_FOLDER)
+	testing.expect_value(t, app.licence.options.trial.days, 7)
+	app.licence.trial = {ready = true, status = {state = .Expired}}
 	setup_request(app)
 	testing.expect_value(t, app.setup_requested, desktop.supported())
 	platform.request_close(app.main.win)

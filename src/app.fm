@@ -56,15 +56,16 @@ App :: struct {
 	setup_requested: bool,
 	opened: collections.Array(string), // headless: what a launch would have started (owned)
 
-	prefs:         config.Prefs,
-	prefs_writer:  config.User_Writer,
-	prefs_path:    string,
-	settings:      Settings,
-	standard:      prefs_page.Standard_Watch,
-	themes_file:   prefs_page.Themes_File,
-	theme_shown:   ui.Theme_Shown,
-	placement:     prefs_page.Placement_Keeper,
-	licence:       prefs_page.Licence,
+	prefs:        config.Prefs,
+	prefs_writer: config.User_Writer,
+	prefs_path:   string,
+	settings:     Settings,
+	standard:     prefs_page.Standard_Watch,
+	themes_file:  prefs_page.Themes_File,
+	theme_shown:  ui.Theme_Shown,
+	placement:    prefs_page.Placement_Keeper,
+	licence:      prefs_page.Licence,
+	persistent_licence: bool,
 	updates:       prefs_page.Updates,
 	update_phase:  update.Phase,
 	changelog:     prefs_page.Changelog,
@@ -326,6 +327,7 @@ app_startup :: proc(o: App_Options) -> ^App {
 	}
 	app, _      := memory.new(App, heap)
 	app.headless = o.headless
+	app.persistent_licence = !o.headless && !#config(TEST, false) && os.get_env("TRAME_WINDOW_TEST", context.temp_allocator) == ""
 	#if target.OS == .Darwin { if !o.headless { start_window_proof(app) } }
 	app.opened = collections.array_make(string, 0, heap)
 	hpath     := o.hosts_path != "" ?o.hosts_path: (!o.headless ?hosts_file(context.temp_allocator): "")

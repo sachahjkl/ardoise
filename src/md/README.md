@@ -78,6 +78,9 @@ interface does not clear the final result.
 
 ## Subtleties
 
+The Licence page shows the seven-day trial. Expiry leaves session saves and window closure unchanged.
+Tests, screenshots and temporary profiles keep the licence in memory so they cannot start the installed copy's trial.
+
 - The window and Rex must run the same libghostty-vt for snapshots: Rex's terminal stream says its format.
 - The window never parses on its interface thread, and never holds the pane's lock while it draws.
 - The main window asks Host to apply the selected tab's title after the build. A detached tab or session keeps its
