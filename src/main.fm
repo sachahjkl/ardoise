@@ -16,7 +16,7 @@ process :: #import "trame:process"
 setup :: #import "trame:setup"
 rex :: #import "rex"
 
-APP_VERSION :: "0.18.2"
+APP_VERSION :: "0.18.3"
 APP_NAME :: "ardoise"
 APP_TITLE :: "Ardoise"
 APP_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
