@@ -232,6 +232,9 @@ fr Aucune commande enregistrée dans ce volet
 en Copied command
 fr Commande copiée
 
+en The server refused: {}
+fr Le serveur a refusé : {}
+
 en Search all terminals
 fr Rechercher dans tous les terminaux
 
@@ -597,9 +600,6 @@ fr Chargement de l’aperçu…
 
 en Preview unavailable
 fr Aperçu indisponible
-
-en The server refused: {}
-fr Le serveur a refusé : {}
 
 en Rex did not return a shell for the requested folder.
 fr Rex n’a fourni aucun shell pour le dossier demandé.
