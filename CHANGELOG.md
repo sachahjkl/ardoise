@@ -3,6 +3,31 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.18.2] - 2027-01-01 12:38
+
+### Added
+- **Seven-day trial.** The Licence page shows the trial status. All features remain available after the trial ends.
+
+### Changed
+- **Mac installation.** Finder shows Ardoise beside the Applications folder. The background shows where to drag the app.
+
+### Fixed
+- **Single-line fields.** Text stays visible as you type. On Windows, the caret and selection stay aligned with the text while fonts load.
+- **Keep focus after reattaching a session**: The main window keeps the selected detached tab. Late split and reopen replies respect newer choices.
+- **Keep each window’s terminal selection**: A detached tab no longer changes the main window’s active tab. When shells open close together, the last request keeps the keyboard.
+- **Keep the selected terminal**: A delayed tab confirmation no longer takes the keyboard from a later selection.
+- **Return to the previous pane**: Opening a new tab no longer reverses the pane history while Rex confirms selection.
+- **Keep the last edit when leaving Settings.** The current edit is validated before Settings closes.
+An import stops at the last applied row.
+- **Keep the selected terminal and its input.** A delayed folder launch respects later selections, including in detached windows. After a tab transfer, a refused write to the old session no longer drops new input.
+- **New sessions open their shells.** The terminal attaches when Rex sends the session view before the creation reply. A later selection keeps its focus. A refused folder request leaves the current session open.
+- **Keep closing responsive.** The main window and detached windows leave the screen before Ardoise waits for
+disconnect and saves the selected session. Ardoise processes native completions while it waits.
+One 30-second limit also covers native window destruction. If Ardoise cannot save the session or
+preferences, it reports the failure and cancels the restart, including a launch of the installed copy. A failed
+session save leaves the previous session file intact.
+Ardoise retries preferences that were not yet queued and reports write errors even when the window is idle.
+
 ## [0.18.1] - 2026-12-31 18:28
 
 ### Added
@@ -331,6 +356,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.18.2]: https://github.com/sachahjkl/ardoise/releases/tag/v0.18.2
 [0.18.1]: https://github.com/sachahjkl/ardoise/releases/tag/v0.18.1
 [0.18.0]: https://github.com/sachahjkl/ardoise/releases/tag/v0.18.0
 [0.17.1]: https://github.com/sachahjkl/ardoise/releases/tag/v0.17.1
