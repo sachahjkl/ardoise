@@ -171,12 +171,13 @@ local_folder :: proc(app: ^App, dir: string, token: string = "", activate := fal
 	if collections.append(&app.local_folders, Folder_Launch {
 			dir = path_copy, token = token_copy, .activate,
 			connect_until      = ui.now_ms() + FOLDER_CONNECT_LIMIT_MS,
-			selection_revision = app.selection_revision,
+			selection_revision = app.selection_revision + 1,
 		}) != .None {
 		memory.free(path_copy, heap)
 		memory.free(token_copy, heap)
 		return false
 	}
+	explicit_selection(app)
 	app.restore_pending = false
 	if activate {
 		memory.free(app.activation.token, heap)

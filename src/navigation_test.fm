@@ -5,6 +5,7 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
+#import "std:sync"
 time :: #import "std:temporal"
 #import "std:testing"
 session :: #import "trame:testkit/session"
@@ -116,10 +117,7 @@ drag_terminal_to_window_and_back :: proc(t: ^testing.T) {
 	session.wait_until(s, app, shell_ready, "first shell")
 	first := shown_tab(app).id
 	session.key(s, .T, {.Ctrl, .Alt})
-	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
-			app := (^App)(s.user)
-			return shown_tab(app) != nil && shown_tab(app).id != id && shell_ready(s, app)
-		}, "second shell")
+	session.wait_until(s, first, new_tab_shell_ready, "second shell")
 	second := shown_tab(app).id
 	pane   := focused_pane(app)
 	name_test_tabs(s, app)
@@ -367,10 +365,7 @@ drag_tabs_and_undo_close :: proc(t: ^testing.T) {
 	session.wait_until(s, app, shown_shell_ready, "first shell")
 	first := shown_tab(app).id
 	session.key(s, .T, {.Ctrl, .Alt})
-	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
-			app := (^App)(s.user)
-			return shown_shell_ready(s, app) && shown_tab(app).id != id
-		}, "duplicate shell")
+	session.wait_until(s, first, new_tab_shell_ready, "duplicate shell")
 	second := shown_tab(app).id
 	block  := app.focus
 	session.key(s, .Return, {.Ctrl, .Alt})
@@ -418,6 +413,110 @@ previous_pane_after_duplicate_model_before_reply :: proc(t: ^testing.T) {
 @(test)
 previous_pane_after_duplicate_reply_before_model :: proc(t: ^testing.T) {
 	test_previous_pane_after_duplicate(t, model_first = false)
+}
+
+@(test)
+late_duplicate_confirmation_keeps_the_explicit_tab :: proc(t: ^testing.T) {
+	test_late_duplicate_confirmation(t, reselect_by_pointer = false)
+}
+
+@(test)
+late_duplicate_confirmation_keeps_the_reclicked_tab :: proc(t: ^testing.T) {
+	test_late_duplicate_confirmation(t, reselect_by_pointer = true)
+}
+
+@(test)
+late_duplicate_confirmation_keeps_main_and_detached_tabs :: proc(t: ^testing.T) {
+	test_late_duplicate_confirmation(t, reselect_by_pointer = false, detach_third = true)
+}
+
+@(private = "file")
+test_late_duplicate_confirmation :: proc(t: ^testing.T, reselect_by_pointer: bool, detach_third := false) {
+	s, app, ok := start_live(t)
+	if !ok do return
+	session.wait_until(s, app, shown_shell_ready, "original tab's shell")
+	detached_block: u32
+	expected_tabs := 2
+	if detach_third {
+		first := shown_tab(app).id
+		action_run(app, .New_Tab)
+		session.wait_until(s, first, new_tab_shell_ready, "shell for the detached tab")
+		detached_block = app.focus
+		address       := Tab_Address {rex_id_u32(app.host.id), app.session, shown_tab(app).id}
+		window_open(app, app.host, {.address})
+		session.wait_until(s, first, proc(s: ^session.Session, tab: u32) -> bool {
+				app := (^App)(s.user)
+				return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil &&
+				shown_shell_ready(s, app) && shown_tab(app).id == tab
+			}, "the main window shows the original tab")
+		expected_tabs += 1
+	}
+	first        := shown_tab(app).id
+	original     := app.current_pane
+	normal_frame := s.app_frame
+	normal_input := app.main.before_input
+	defer {
+		s.app_frame = normal_frame
+		app.main.before_input = normal_input
+	}
+
+	action_run(app, .Duplicate_Tab)
+	s.app_frame = proc(user: rawptr) { model_take((^App)(user)) }
+	session.wait_until(s, expected_tabs, proc(s: ^session.Session, count: int) -> bool {
+			return len(shown_session((^App)(s.user)).tabs) == count
+		}, "Rex creates the duplicate")
+	duplicate  := shown_session(app).tabs[expected_tabs - 1].id
+	s.app_frame = proc(user: rawptr) { _ = ui.drain_posts(&(^App)(user).main.state) }
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.focus_asked != 0
+		}, "the create reply asks for focus")
+	s.app_frame = normal_frame
+	app.main.before_input = nil
+	session.frame(s)
+
+	// Hold the actual confirmation while the user selects the original tab again.
+	Held_View :: struct { duplicate: u32, model: ^Model }
+	held       := Held_View {.duplicate}
+	s.app_frame = proc(_: rawptr) {}
+	session.wait_until(s, &held, proc(s: ^session.Session, held: ^Held_View) -> bool {
+			app        := (^App)(s.user)
+			connection := app.conn
+			if !sync.mutex_try_lock(&connection.lock) do return false
+			defer sync.mutex_unlock(&connection.lock)
+			current := model_session(connection.model, app.session)
+			if current == nil || current.active != held.duplicate do return false
+			held.model = model_from_rex(collections.to_slice(&connection.sessions), &connection.views, &connection.live, connection.label)
+			if held.model != nil { held.model.connection = connection.model.connection }
+			return held.model != nil
+		}, "Rex confirms the duplicate without delivering the view")
+	defer model_free(held.model)
+
+	s.app_frame = normal_frame
+	revision   := app.selection_revision
+	if detach_third {
+		tab_select(app, first)
+	} else if reselect_by_pointer {
+		session.click_at(s, tab_pointer(s, first))
+	} else { session.key(s, .N1, { .Alt }) }
+	if !testing.expect(t, shown_tab(app).id == first && app.selection_revision > revision, "the original tab is selected again at once") do return
+	if detach_third {
+		if !testing.expect(t, show_block(app, app.host, shown_session(app), detached_block), "select the detached shell") do return
+		testing.expect_value(t, app.tab_windows.data[0].focus, detached_block)
+	}
+	model_free(app.model)
+	app.model, app.host.model = held.model, held.model
+	held.model = nil
+	model_reconcile(app)
+	if !testing.expect(t, shown_tab(app).id == first && app.focus == original.block,
+		"the older Rex view cannot replace the explicit selection") do return
+	app.main.before_input = normal_input
+	session.wait_until(s, first, proc(s: ^session.Session, tab: u32) -> bool {
+			app := (^App)(s.user)
+			return shown_shell_ready(s, app) && shown_session(app).rex_active == tab &&
+			shown_tab(app).id == tab && app.focus_confirmation.change.address.tab == 0
+		}, "Rex confirms the explicit selection")
+	if detach_third { testing.expect_value(t, app.tab_windows.data[0].focus, detached_block) }
+	test_rex_prove_private_shell(t, s, app, "late-duplicate-confirmation")
 }
 
 @(private = "file")
@@ -471,14 +570,6 @@ test_previous_pane_after_duplicate :: proc(t: ^testing.T, model_first: bool) {
 			return app.current_pane == pane && app.focus == pane.block && shown_shell_ready(s, app)
 		}, "Ctrl+Alt+Enter returns to the original shell")
 	test_rex_prove_private_shell(t, s, app, model_first ?"model-before-reply": "reply-before-model")
-}
-
-@(private = "file")
-shown_shell_ready :: proc(_: ^session.Session, app: ^App) -> bool {
-	current := shown_session(app)
-	pane    := focused_pane(app)
-	return current != nil && tab_pane(shown_tab(app), app.focus) != nil &&
-	pane != nil && pane.session_rex_id == current.rex_id && pane.loaded.load(.Acquire)
 }
 
 @(test)
@@ -691,10 +782,7 @@ preview_search_and_notification_reach_an_inactive_tab :: proc(t: ^testing.T) {
 			return pane_says(s, app, "UNIQUEMARKER")
 		}, "first tab has output")
 	session.key(s, .T, {.Ctrl, .Shift})
-	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
-			app := (^App)(s.user)
-			return app.focus != id && shell_ready(s, app)
-		}, "another tab is active")
+	session.wait_until(s, tab, new_tab_shell_ready, "another tab is active")
 	second := app.focus
 	// A shell title can shrink to the home shortcut and leave the pointer over New Tab.
 	name_test_tabs(s, app)

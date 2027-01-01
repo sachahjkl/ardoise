@@ -19,7 +19,9 @@ window_for :: proc(windows: []Tab_Window, h: ^Host, session, tab: u32) -> ^Tab_W
 HOST_RETURN :: u64(1)
 
 window_open :: proc(app: ^App, h: ^Host, w: Tab_Window) {
-	_ = collections.append(&app.tab_windows, w)
+	if collections.append(&app.tab_windows, w) != .None do return
+	forget_focus(app, w.address)
+	if h == app.host && w.address.session == app.session && w.address.tab == 0 { clear_shell_focus(app) }
 	app.sidebar.dirty = true
 	key := tab_instance(w.address)
 	ui.view_open(&app.views, TAB_VIEW, app, key, &app.main.state)
@@ -99,7 +101,9 @@ session_window_follow :: proc(app: ^App, i: int, h: ^Host, s: ^Session_M, open: 
 		if s == nil do return
 		if t := session_tab(s, selected); t != nil {
 			s.active = selected
-			if tab_pane(t, focus) != nil { t.active = focus }
+			if tab_pane(t, focus) != nil { t.active = focus } else { focus = 0 }
+			// Protect the choice before host_show reconciles against the view from before reattachment.
+			request_focus(app, h, s, t, focus, keep = true)
 		}
 		host_show(app, h, s.id)
 		app.pane_zoomed = zoomed
@@ -204,6 +208,5 @@ session_window_select_tab :: proc(app: ^App, w: ^Tab_Window, s: ^Session_M, t: ^
 	explicit_selection(app)
 	w.selected, app.drawing_tab = t.id, t.id
 	app.focus, app.focus_built, app.pane_zoomed = t.active, 0, 0
-	conn_call(app.conn, "session.focus_window", fmt.temp(
-			`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
+	request_focus(app, app.host, s, t)
 }

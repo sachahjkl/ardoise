@@ -115,6 +115,20 @@ shell_ready :: proc(_: ^session.Session, app: ^App) -> bool {
 	return pv != nil && pv.loaded.load(.Acquire)
 }
 
+shown_shell_ready :: proc(_: ^session.Session, app: ^App) -> bool {
+	current := shown_session(app)
+	pane    := focused_pane(app)
+	return current != nil && tab_pane(shown_tab(app), app.focus) != nil &&
+	pane != nil && pane.session_rex_id == current.rex_id && pane.loaded.load(.Acquire)
+}
+
+new_tab_shell_ready :: proc(s: ^session.Session, previous: u32) -> bool {
+	app := (^App)(s.user)
+	// The Rex view can contain both tabs while the first shell still has the keyboard.
+	return shown_shell_ready(s, app) && app.focus_built == app.focus &&
+	shown_tab(app).id != previous && session_tab(shown_session(app), previous) != nil
+}
+
 // Ctrl+K opens the generalized palette (empty query, showing all commands & sessions), NOT locked to "@" sessions.
 @(test)
 ctrl_k_opens_generalized_palette :: proc(t: ^testing.T) {
@@ -230,16 +244,13 @@ first_launch_in_a_folder_has_one_local_shell :: proc(t: ^testing.T) {
 tabs_open_and_switch :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
 	if !ok do return
-	session.wait_until(s, app, shell_ready, "the shell's screen")
+	session.wait_until(s, app, shown_shell_ready, "the first shell")
+	first := shown_tab(app).id
 	session.key(s, .T, {.Ctrl, .Shift})
-	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			ss_ := shown_session(app)
-			return ss_ != nil && len(ss_.tabs) == 2 && shell_ready(s, app)
-		}, "two tabs")
-	second := shown_tab(app).id
+	session.wait_until(s, first, new_tab_shell_ready, "the second shell has the keyboard")
+	testing.expect_value(t, len(shown_session(app).tabs), 2)
 	session.key(s, .Tab, {.Ctrl})
-	session.frames(s, 2)
-	testing.expect(t, shown_tab(app).id != second, "the first tab again")
+	testing.expect(t, shown_shell_ready(s, app) && shown_tab(app).id == first, "the first tab again")
 }
 
 @(test)
@@ -460,10 +471,8 @@ tab_and_session_switching_renders_non_black_content :: proc(t: ^testing.T) {
 	// Open Tab B, write output, render several frames
 	tabA_id := shown_tab(app).id
 	session.key(s, .T, {.Ctrl, .Shift})
-	session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			ss_ := shown_session(app)
-			return ss_ != nil && len(ss_.tabs) == 2 && shell_ready(s, app)
-		}, "tab B ready")
+	session.wait_until(s, tabA_id, new_tab_shell_ready, "tab B ready")
+	testing.expect_value(t, len(shown_session(app).tabs), 2)
 	tabB_id := shown_tab(app).id
 	testing.expect(t, tabB_id != tabA_id)
 	session.type_text(s, "echo TAB_B_''VISIBLE_MARKER")

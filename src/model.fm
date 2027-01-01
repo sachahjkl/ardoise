@@ -44,21 +44,26 @@ Tab_M :: struct {
 }
 
 Session_M :: struct {
-	id:        u32,
-	rex_id:    string,
-	name, dir: string,
-	group:     string,
-	active:    u32,
-	tabs:      []Tab_M,
-	host:      string,
+	id:         u32,
+	rex_id:     string,
+	name, dir:  string,
+	group:      string,
+	active:     u32,
+	rex_active: u32,
+	revision:   i64,
+	tabs:       []Tab_M,
+	host:       string,
 }
 
 Model :: struct {
-	review:   []Review_Row,
-	arena:    memory.Growing_Arena,
-	sessions: []Session_M,
-	serial:   u64,
+	review:     []Review_Row,
+	arena:      memory.Growing_Arena,
+	sessions:   []Session_M,
+	serial:     u64,
+	connection: u64,
 }
+
+model_connection :: proc(m: ^Model) -> u64 { return m != nil ?m.connection: 0 }
 
 Rex_Session_Entry :: struct {
 	rex_id: string,
@@ -143,6 +148,8 @@ model_from_rex :: proc(list: []Rex_Session_Entry, views: ^collections.Map(string
 				}
 
 				if s.active == 0 && len(s.tabs) > 0 { s.active = s.tabs[0].id }
+				s.rex_active = s.active
+				s.revision   = json_int(vv, "revision")
 			}
 		}
 	}

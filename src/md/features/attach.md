@@ -20,9 +20,21 @@ attaches to the panes of the session it shows. Rendering and key encoding are lo
   An explicit selection supersedes an earlier shell request, even when it raises a detached window.
   A folder launch records that order when it enters the queue, before it waits for the local connection.
   Rex creates the requested tab without changing focus. Request its selection only if the create request still owns
-  the selection when its block arrives. Wait for Rex's view to report the new tab as active before showing it.
+  the selection when its block arrives. Give each accepted creation its own selection order, including a queued
+  folder. Wait for Rex's view to report the new tab as active before showing it.
+  Bind a split and an undo to the selection and control that requested them. A late reply can report the result,
+  but cannot move the keyboard. A split asks for focus only after its reply still owns the selection.
   An earlier view still names the previous tab. Showing the new tab before confirmation lets that view reverse the
   pane history. A superseded folder launch does not raise the main window.
+- **A later choice takes priority over an in-flight focus request.** Apply an explicit tab choice locally at once.
+  Per session and model generation, send one request at a time and keep only the latest unsent choice. Use the
+  existing bounded Rex call on a worker; the terminal write lane does not wait for focus. A request takes its
+  generation from the displayed model, so replacing the control cannot make an old target valid again.
+  Keep the main window's choice until a Rex view reaches the revision in its reply. A refusal only restores the
+  view for the same host, control and session. A detached tab selects its pane locally so it cannot change the
+  shared active tab behind the main or detached session window. A detached session still publishes its own selection.
+  A replaced, closed or refused request releases its confirmation. On reattaching a session, claim the detached
+  window's selection before the main window reads the model. A late reply to its former selection cannot restore it.
 - **Reader shutdown follows stream ownership.** A pane keeps its stream if a close worker cannot start.
   The connection's shutdown worker closes retained streams before it retires the panes.
   Once startup attaches the local connection to the host list, the app must stop that connection before it
@@ -48,4 +60,6 @@ attaches to the panes of the session it shows. Rendering and key encoding are lo
 `src/app_test.fm` runs off screen with a Rex server in the test's folder. It checks prompt rendering, key echo,
 keyboard focus after a split, and tab switching. A fixture worker starts the server, waits for its control socket,
 and stops it at cleanup. The test runner joins the worker outside a frame because it also drives the interface.
+On Apple Silicon, require the mounted Rex helper to echo input in the selected terminal after a late duplicate
+confirmation and after reattaching a session. Checking the selected tab alone misses input sent to its old pane.
 `src/shots_test.fm` (opt-in) draws the README's pictures.

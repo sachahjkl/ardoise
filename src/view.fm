@@ -257,7 +257,7 @@ build_title :: proc(app: ^App, em, side_width: f32) -> (corner: Terminal_Sidebar
 			}
 
 			boxes, _ = memory.make_slice(^ui.Box, len(tabs), context.temp_allocator)
-			Tab_Draw_Ctx :: struct { app: ^App, session: ^Session_M, tabs: []^Tab_M, edges: []f32, boxes: []^ui.Box, rename_tab: u32 }
+			Tab_Draw_Ctx :: struct { app: ^App, session: ^Session_M, tabs: []^Tab_M, edges: []f32, boxes: []^ui.Box, rename_tab: u32, reselect: ^Tab_M }
 			tctx  := Tab_Draw_Ctx {.app, session = s, .tabs, .edges, .boxes}
 			width := ui.children_sum(0)
 			if locked, ok := app.tab_return_strip_width.?; ok { width = ui.px(locked) }
@@ -282,11 +282,18 @@ build_title :: proc(app: ^App, em, side_width: f32) -> (corner: Terminal_Sidebar
 							tab_signal(ctx.app, ctx.app.main.win, ctx.app.host, ctx.session, t, it.index, it.box)
 							if ctx.app.tab_out.phase == .Idle && ctx.app.tab_source.tab == 0 { tab_drag_row(ctx.app, ctx.app.host, ctx.session, t, it.box) }
 							tab_preview(ctx.app, ctx.app.host, ctx.session, t, it.box)
-							if ui.signal(it.box).double_clicked { ctx.rename_tab = t.id }
+							signal := ui.signal(it.box)
+							if signal.double_clicked {
+								ctx.rename_tab = t.id
+							} else if it.on && signal.clicked { ctx.reselect = t }
 							title_tab_content(ctx.app, t, it.on, it.label)
 						}, user = &tctx})
 			}
 			if res.changed { tab_select(app, tabs[selected].id) }
+			if !res.changed && tctx.reselect != nil {
+				explicit_selection(app)
+				request_focus(app, app.host, s, tctx.reselect, keep = true)
+			}
 			if tctx.rename_tab != 0 { tab_select(app, tctx.rename_tab); rename_ask(app, .Tab) }
 			if res.closed >= 0 { tab_close_id(app, tabs[res.closed].rex_id) }
 			if res.menu >= 0 {
@@ -749,7 +756,8 @@ colors_follow :: proc(app: ^App) {
 focus_follow :: proc(app: ^App) {
 	if app.focus_asked == 0 do return
 	m := app.model
-	if m == nil do return
+	if m == nil || m.connection != app.focus_asked_control || app.conn == nil ||
+	m.connection != app.conn.paste_connection.load(.Acquire) do return
 
 	for &s in m.sessions {
 		for &t in s.tabs {
@@ -757,15 +765,18 @@ focus_follow :: proc(app: ^App) {
 			if app.focus_asked_publish && s.active != t.id {
 				// An older view can still arrive before Rex confirms the new active tab.
 				if app.session != s.id { session_show(app, s.id, user_action = false) }
-				conn_call(app.conn, "session.focus_window", fmt.temp(
-						`{{"session_id":{},"window_id":{}}}`, json_quoted(s.rex_id), json_quoted(t.rex_id)), refused_reply, app)
+				request_focus(app, app.host, &s, &t, app.focus_asked, automatic = true)
 			} else {
 				app.session     = s.id
 				s.active        = t.id
 				app.focus       = app.focus_asked
 				app.focus_built = 0
+				if app.focus_asked_publish && t.active != app.focus {
+					t.active = app.focus
+					request_focus(app, app.host, &s, &t, app.focus, automatic = true)
+				}
 			}
-			app.focus_asked, app.focus_asked_publish = 0, false
+			clear_shell_focus(app)
 			return
 		}
 	}

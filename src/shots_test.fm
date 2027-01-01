@@ -44,11 +44,10 @@ shots :: proc(t: ^testing.T) {
 		session.type_text(s, "clear; " + DEMO_RIGHT)
 		session.key(s, .Return)
 		session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool { return pane_says(s, app, "build:") }, "the build's lines")
+		first := shown_tab(app).id
 		session.key(s, .T, {.Ctrl, .Shift})
-		session.wait_until_with(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-				ss_ := shown_session(app)
-				return ss_ != nil && len(ss_.tabs) == 2 && shell_ready(s, app)
-			}, "a second tab")
+		session.wait_until(s, first, new_tab_shell_ready, "the second shell has the keyboard")
+		testing.expect_value(t, len(shown_session(app).tabs), 2)
 		// Rex assigns random names. Keep the same workspace across themes.
 		ss := shown_session(app)
 		conn_call(app.conn, "session.set_label", fmt.temp(`{{"session_id":{},"label":"ardoise"}}`, json_quoted(ss.rex_id)), refused_reply, app)

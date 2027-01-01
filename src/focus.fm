@@ -1,0 +1,193 @@
+#module ardoise
+
+#import "std:collections"
+json :: #import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+i18n :: #import "trame:i18n"
+#import "trame:tasks"
+#import "trame:ui"
+rex :: #import "rex"
+
+Focus_Change :: struct {
+	address: Tab_Address,
+	block:   u32,
+	connection, selection_revision: u64,
+	automatic: bool,
+}
+
+Focus_Confirmation :: struct { change: Focus_Change, revision: i64 }
+Focus_Key :: struct { session: u32, connection: u64 }
+
+focus_key :: proc(change: Focus_Change) -> Focus_Key { return { change.address.session, change.connection } }
+
+@(private = "file")
+Focus_Reply :: struct {
+	app:      ^App,
+	conn:     ^Conn,
+	change:   Focus_Change,
+	delivery: ^ui.Task_Reply,
+	method, payload: string,
+	revision:        i64,
+	error: string,
+}
+
+request_focus :: proc(app: ^App, h: ^Host, s: ^Session_M, t: ^Tab_M, block: u32 = 0, keep := false, automatic := false) {
+	if h == nil || h.conn == nil do return
+	conn := h.conn
+	change := Focus_Change {address = {rex_id_u32(h.id), s.id, t.id}, .block,
+		connection = model_connection(h.model), selection_revision = app.selection_revision, .automatic}
+	if change.connection == 0 || conn.paste_connection.load(.Acquire) != change.connection do return
+	key := focus_key(change)
+	if pending, in_flight := collections.get(&conn.focus_pending, key); in_flight {
+		if collections.set(&conn.focus_pending, key, change) != .None do return
+		if pending.address.tab != 0 && app.focus_confirmation.change == pending { app.focus_confirmation = {} }
+		if keep { app.focus_confirmation = { .change } }
+		return
+	}
+	if keep { app.focus_confirmation = { .change } }
+	start_focus(app, conn, change)
+}
+
+@(private = "file")
+start_focus :: proc(app: ^App, conn: ^Conn, change: Focus_Change) {
+	key := focus_key(change)
+	if conn.focus_pending.allocator.procedure == nil { conn.focus_pending = collections.map_make(Focus_Key, Focus_Change, 0, os.heap_allocator()) }
+	if collections.set(&conn.focus_pending, key, {}) == .None {
+		if submit_focus(app, conn, change) do return
+		_ = collections.remove_kv(&conn.focus_pending, key)
+	}
+	finish_focus_confirmation(app, change, 0)
+}
+
+@(private = "file")
+submit_focus :: proc(app: ^App, conn: ^Conn, change: Focus_Change) -> bool {
+	if change.automatic && app.selection_revision != change.selection_revision do return false
+	h := tab_host(app, change.address)
+	if h == nil || h.conn != conn || model_connection(h.model) != change.connection ||
+	conn.paste_connection.load(.Acquire) != change.connection do return false
+	s := model_session(h.model, change.address.session)
+	t := session_tab(s, change.address.tab)
+	if t == nil do return false
+	method, field, target := "session.focus_window", "window_id", t.rex_id
+	if change.block != 0 {
+		pane := tab_pane(t, change.block)
+		if pane == nil do return false
+		method, field, target = "session.focus_block", "block_id", pane.rex_id
+	}
+	delivery := ui.task_reply_reserve(app.reply_link)
+	if delivery == nil do return false
+	heap    := os.heap_allocator()
+	reply   := memory.new(Focus_Reply, heap) or { ui.task_reply_release(delivery); return false }
+	payload := fmt.to_string(`{{"session_id":{},"{}":{}}}`, json_quoted(s.rex_id), field, json_quoted(target), allocator = heap)
+	if payload == "" { ui.task_reply_release(delivery); memory.free(reply, heap); return false }
+	reply^ = {.app, .conn, .change, .delivery, .method, .payload}
+	_      = conn.references.add(1, .Relaxed)
+	if tasks.submit(&app.pool, focus_worker, reply, { on_drop = finish_focus_worker }) {
+		// A later shell request can replace an unsent explicit request for this session.
+		if change.automatic && same_focus_scope(app.focus_confirmation.change, change) { app.focus_confirmation = {} }
+		return true
+	}
+	ui.task_reply_release(delivery)
+	free_focus_reply(reply)
+	return false
+}
+
+@(private = "file")
+focus_worker :: proc(data: rawptr) {
+	reply := (^Focus_Reply)(data)
+	if control := conn_control_borrow(reply.conn, reply.change.connection); control != nil {
+		response, code, reason := rex.control_call_wait(control, reply.method, reply.payload, allocator = context.temp_allocator)
+		conn_control_return(reply.conn)
+		if code != "" {
+			reply.error, _ = strings.clone(reason != "" ?reason: code, os.heap_allocator())
+		} else if value, error := json.parse(response, allocator = context.temp_allocator); error.kind == .None {
+			reply.revision = json_int(value, "revision")
+		}
+	}
+	finish_focus_worker(data)
+}
+
+@(private = "file")
+finish_focus_worker :: proc(data: rawptr) {
+	reply := (^Focus_Reply)(data)
+	_      = ui.task_reply_post(reply.delivery, apply_focus_reply, reply, free_focus_reply)
+}
+
+@(private = "file")
+free_focus_reply :: proc(data: rawptr) {
+	reply := (^Focus_Reply)(data)
+	heap  := os.heap_allocator()
+	conn_release(reply.conn)
+	memory.free(reply.payload, heap)
+	memory.free(reply.error, heap)
+	memory.free(reply, heap)
+}
+
+@(private = "file")
+apply_focus_reply :: proc(data: rawptr, _: u64) {
+	reply := (^Focus_Reply)(data)
+	defer free_focus_reply(reply)
+	complete_focus(reply.app, reply.conn, reply.change, reply.revision, reply.error)
+}
+
+@(private)
+complete_focus :: proc(app: ^App, conn: ^Conn, change: Focus_Change, revision: i64, error: string = "") {
+	_, next, _ := collections.remove_kv(&conn.focus_pending, focus_key(change))
+	if app.quit do return
+	if error != "" { say(app, i18n.tr("The server refused: {}"), error) }
+	finish_focus_confirmation(app, change, revision)
+	if next.address.tab != 0 { start_focus(app, conn, next) }
+}
+
+@(private = "file")
+same_focus_scope :: proc(a, b: Focus_Change) -> bool {
+	return a.connection == b.connection && a.address.host == b.address.host && a.address.session == b.address.session
+}
+
+@(private)
+finish_focus_confirmation :: proc(app: ^App, change: Focus_Change, revision: i64) {
+	if app.focus_confirmation.change != change do return
+	s := shown_session(app)
+	if s == nil || !focus_scope_shown(app, s, change) {
+		app.focus_confirmation = {}
+		return
+	}
+	app.focus_confirmation.revision = revision
+	if revision <= 0 {
+		s.active = s.rex_active
+		app.focus_confirmation = {}
+	}
+	model_reconcile(app)
+	host_settle(app)
+}
+
+@(private = "file")
+focus_scope_shown :: proc(app: ^App, s: ^Session_M, change: Focus_Change) -> bool {
+	return change.address.session == s.id && app.host != nil && change.address.host == rex_id_u32(app.host.id) &&
+	app.conn != nil && change.connection == model_connection(app.model) && change.connection == app.conn.paste_connection.load(.Acquire)
+}
+
+forget_focus :: proc(app: ^App, address: Tab_Address) {
+	target := app.focus_confirmation.change.address
+	if address.host == target.host && address.session == target.session &&
+	(address.tab == 0 || address.tab == target.tab) {app.focus_confirmation = {}}
+}
+
+focus_confirm_view :: proc(app: ^App, s: ^Session_M) {
+	confirmation := &app.focus_confirmation
+	change       := confirmation.change
+	if change.address.tab == 0 || app.host == nil || change.address.host != rex_id_u32(app.host.id) do return
+	t := model_session(app.model, change.address.session)
+	if t == nil || !focus_scope_shown(app, t, change) || session_tab(t, change.address.tab) == nil {
+		confirmation^ = {}
+		return
+	}
+	if s != t do return
+	if confirmation.revision > 0 && s.revision >= confirmation.revision {
+		s.active      = s.rex_active
+		confirmation^ = {}
+	} else { s.active = change.address.tab }
+}

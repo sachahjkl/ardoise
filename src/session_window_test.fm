@@ -1,15 +1,107 @@
 #module ardoise
 
+@(test)
+reattached_session_keeps_its_detached_choice :: proc(t: ^testing.T) {
+	_, app   := start_ui(t)
+	local    := app.hosts.local
+	conn     := conn_start(nil, defer_start = true)
+	old_conn := local.conn
+	local.conn, app.conn = conn, conn
+	defer { local.conn, app.conn = old_conn, old_conn; conn_stop(conn) }
+	stamp := paste_identity_next()
+	conn.paste_connection.store(stamp, .Release)
+	current :: u32(8)
+	first :: u32(10)
+	second :: u32(11)
+	tabs     := [2]Tab_M {{id = first, rex_id = "window:first"}, {id = second, rex_id = "window:second"}}
+	sessions := [1]Session_M {{id = current, rex_id = "session:current", active = first, rex_active = first, tabs = tabs[:]}}
+	model    := Model {sessions = sessions[:], connection = stamp}
+	app.model, local.model, app.session = &model, &model, current
+	defer { app.model, local.model = nil, nil }
+	address := Tab_Address {rex_id_u32(local.id), current, 0}
+	change  := Focus_Change {address = {address.host, current, first}, connection = stamp}
+	app.focus_confirmation = {.change}
+	window_open(app, local, {.address, selected = first})
+	if !testing.expect_value(t, app.tab_windows.count, 1) do return
+	session_window_select_tab(app, &app.tab_windows.data[0], &sessions[0], &tabs[1])
+	app.drawing_tab = 0
+	session_window_follow(app, 0, local, &sessions[0], false)
+	testing.expect_value(t, shown_tab(app).id, second)
+	finish_focus_confirmation(app, change, 1)
+	testing.expect_value(t, shown_tab(app).id, second)
+}
+
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:strings"
 #import "std:os"
 #import "std:memory"
+#import "std:sync"
 #import "std:testing"
 #import "trame:platform"
 ui :: #import "trame:ui"
 session :: #import "trame:testkit/session"
 termview :: #import "termview"
+
+@(test)
+reattached_session_keeps_the_detached_shell_with_rex :: proc(t: ^testing.T) {
+	s, app, ok := start_live(t)
+	if !ok do return
+	session.wait_until(s, app, shown_shell_ready, "original tab's shell")
+	first := shown_tab(app).id
+	action_run(app, .New_Tab)
+	session.wait_until(s, first, new_tab_shell_ready, "second tab's shell")
+	second       := shown_tab(app).id
+	normal_frame := s.app_frame
+	normal_input := app.main.before_input
+	defer { s.app_frame = normal_frame; app.main.before_input = normal_input }
+	app.main.before_input = nil
+	tab_select(app, first)
+
+	// Retain Rex's view of the old choice until the detached session returns.
+	Held :: struct { selected: u32, model: ^Model }
+	held       := Held {selected = first}
+	s.app_frame = proc(user: rawptr) { _ = ui.drain_posts(&(^App)(user).main.state) }
+	session.wait_until(s, &held, proc(s: ^session.Session, held: ^Held) -> bool {
+			app  := (^App)(s.user)
+			conn := app.conn
+			if !sync.mutex_try_lock(&conn.lock) do return false
+			defer sync.mutex_unlock(&conn.lock)
+			current := model_session(conn.model, app.session)
+			if current == nil || current.rex_active != held.selected do return false
+			held.model = model_from_rex(collections.to_slice(&conn.sessions), &conn.views, &conn.live, conn.label)
+			if held.model == nil do return false
+			held.model.connection = conn.model.connection
+			return true
+		}, "Rex confirms the original selection")
+	defer model_free(held.model)
+
+	s.app_frame = normal_frame
+	address    := Tab_Address {rex_id_u32(app.host.id), app.session, 0}
+	window_open(app, app.host, {.address, selected = first, focus = app.focus})
+	other := wait_sidebar_window(s, app)
+	if !testing.expect(t, other != nil) do return
+	session.click(other, "session_tabs_1")
+	if !testing.expect_value(t, app.tab_windows.data[0].selected, second) do return
+	session.system_close(other)
+	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
+			return app.tab_windows.count == 0
+		}, "the session reattaches")
+	if !testing.expect_value(t, shown_tab(app).id, second) do return
+
+	model_free(app.model)
+	app.model, app.host.model = held.model, held.model
+	held.model = nil
+	model_reconcile(app)
+	if !testing.expect_value(t, shown_tab(app).id, second) do return
+	app.main.before_input = normal_input
+	session.wait_until(s, second, proc(s: ^session.Session, tab: u32) -> bool {
+			app := (^App)(s.user)
+			return shown_shell_ready(s, app) && shown_tab(app).id == tab && shown_session(app).rex_active == tab &&
+			app.focus_confirmation.change.address.tab == 0
+		}, "Rex confirms the reattached tab")
+	test_rex_prove_private_shell(t, s, app, "reattached-shell")
+}
 
 @(test)
 detached_selections_supersede_pending_shell_focus :: proc(t: ^testing.T) {
@@ -98,10 +190,7 @@ sidebar_session_keeps_tabs_and_splits :: proc(t: ^testing.T) {
 	id, first  := app.session, shown_tab(app).id
 	first_pane := focused_pane(app)
 	session.key(s, .T, {.Ctrl, .Alt})
-	session.wait_until(s, first, proc(s: ^session.Session, first: u32) -> bool {
-			app := (^App)(s.user)
-			return shown_tab(app) != nil && shown_tab(app).id != first && shell_ready(s, app)
-		}, "second shell")
+	session.wait_until(s, first, new_tab_shell_ready, "second shell")
 	second, before := shown_tab(app).id, focused_pane(app)
 	session.key(s, .D, {.Ctrl, .Shift})
 	session.wait_until(s, before, proc(s: ^session.Session, before: ^Pane_View) -> bool {

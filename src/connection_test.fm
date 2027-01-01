@@ -437,6 +437,9 @@ connection_queued_create_cannot_target_a_replacement_control :: proc(t: ^testing
 		conn.shown_connection = paste_identity_next()
 		conn.paste_connection.store(conn.shown_connection, .Release)
 		conn.state.store(.Ready, .Release)
+		model := Model {connection = conn.shown_connection}
+		app.model, app.hosts.local.model = &model, &model
+		defer { app.model, app.hosts.local.model = nil, nil }
 		folder :: "/private/Rex Test"
 		if !testing.expect(t, local_folder(app, folder)) do return
 		folder_request(app)
@@ -572,7 +575,7 @@ queued_folder_does_not_override_a_later_selection :: proc(t: ^testing.T) {
 	layout   := Node_M {pane = block}
 	tabs     := [1]Tab_M {{id = tab_id, active = block, layout = &layout}}
 	sessions := [1]Session_M {{id = current, rex_id = "session:current", active = tab_id, tabs = tabs[:]}}
-	model    := Model {sessions = sessions[:]}
+	model    := Model {sessions = sessions[:], connection = conn.shown_connection}
 	app.model, local.model, app.session, app.focus = &model, &model, current, block
 	defer { app.model, local.model = nil, nil }
 	folder :: target.OS == .Windows ?"C:/Rex Test": "/private/Rex Test"
@@ -593,4 +596,226 @@ queued_folder_does_not_override_a_later_selection :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.focus, block)
 	testing.expect(t, app.focus_asked == 0, "the late folder reply must not request focus")
 	testing.expect(t, !app.activation.ready && app.activation.block == 0, "the late folder reply must not raise the window")
+}
+
+@(test)
+latest_duplicate_wins_when_create_replies_arrive_in_reverse :: proc(t: ^testing.T) {
+	test_reverse_shell_create_replies(t, folder_second = false)
+}
+
+@(test)
+latest_folder_wins_when_create_replies_arrive_in_reverse :: proc(t: ^testing.T) {
+	test_reverse_shell_create_replies(t, folder_second = true)
+}
+
+@(private = "file")
+test_reverse_shell_create_replies :: proc(t: ^testing.T, folder_second: bool) {
+	_, app := start_ui(t)
+	probe: Request_Probe
+	request_probe_open(&probe)
+	defer request_probe_close(&probe)
+	conn  := conn_start(nil, defer_start = true)
+	local := app.hosts.local
+	original_connection := local.conn
+	conn.ctrl = &probe.control
+	conn.shown_connection = paste_identity_next()
+	conn.paste_connection.store(conn.shown_connection, .Release)
+	conn.state.store(.Ready, .Release)
+	local.conn, app.conn = conn, conn
+	defer { local.conn, app.conn = original_connection, original_connection; conn.ctrl = nil; conn_stop(conn) }
+	original :: u32(1)
+	tab_id :: u32(2)
+	block :: u32(3)
+	layout   := Node_M {pane = block}
+	panes    := [1]Pane_M {{id = block}}
+	tabs     := [1]Tab_M {{id = tab_id, rex_id = "window:original", active = block, layout = &layout, panes = panes[:]}}
+	sessions := [1]Session_M {{id = original, rex_id = "session:original", active = tab_id, tabs = tabs[:]}}
+	model    := Model {sessions = sessions[:], connection = conn.shown_connection}
+	app.model, local.model, app.session, app.focus = &model, &model, original, block
+	defer { app.model, local.model = nil, nil }
+
+	action_run(app, .Duplicate_Tab)
+	if folder_second {
+		folder :: target.OS == .Windows ?"C:/Rex Test": "/private/Rex Test"
+		if !testing.expect(t, local_folder(app, folder)) do return
+		folder_request(app)
+	} else { action_run(app, .Duplicate_Tab) }
+	conn_out(conn, {kind = .Stop})
+	conn_send(conn)
+	if !testing.expect_value(t, probe.requests.count, 2) do return
+	latest :: `{"window_id":"window:latest","block_ids":["block:latest"]}`
+	older :: `{"window_id":"window:older","block_ids":["block:older"]}`
+	if !testing.expect(t, request_probe_reply(&probe, "2", latest, "")) do return
+	_ = ui.drain_posts(&app.main.state)
+	testing.expect_value(t, app.focus_asked, rex_id_u32("block:latest"))
+	if !testing.expect(t, request_probe_reply(&probe, "1", older, "")) do return
+	_ = ui.drain_posts(&app.main.state)
+	testing.expect_value(t, app.focus_asked, rex_id_u32("block:latest"))
+}
+
+@(test)
+focus_refusal_leaves_an_unrelated_selection_intact :: proc(t: ^testing.T) {
+	_, app := start_ui(t)
+	conn   := conn_start(nil, defer_start = true)
+	defer conn_stop(conn)
+	local := app.hosts.local
+	app.host, app.conn = local, conn
+	stamp := paste_identity_next()
+	conn.paste_connection.store(stamp, .Release)
+	selected :: u32(4)
+	tabs := [2]Tab_M {{id = selected}, {id = 5}}
+	current :: u32(2)
+	sessions := [1]Session_M {{id = current, active = selected, rex_active = 5, tabs = tabs[:]}}
+	model    := Model {sessions = sessions[:], connection = stamp}
+	app.model, app.session = &model, current
+	defer { app.model, app.conn = nil, nil }
+	host_id := rex_id_u32(local.id)
+	changes := []Focus_Change {
+		{address = {host_id, 1, 3}, connection = stamp},
+		{address = {rex_id_u32("another host"), current, 3}, connection = stamp},
+		{address = {host_id, current, 3}, connection = paste_identity_next()},
+	}
+
+	for change in changes {
+		app.focus_confirmation = {.change}
+		finish_focus_confirmation(app, change, 0)
+		testing.expect_value(t, sessions[0].active, selected)
+		testing.expect_value(t, app.focus_confirmation.change.address.tab, u32(0))
+	}
+}
+
+@(test)
+closed_queued_duplicate_does_not_leave_a_confirmation :: proc(t: ^testing.T) {
+	_, app := start_ui(t)
+	local  := app.hosts.local
+	conn   := conn_start(nil, defer_start = true)
+	original_connection := local.conn
+	local.conn, app.conn = conn, conn
+	defer { local.conn, app.conn = original_connection, original_connection; conn_stop(conn) }
+	stamp := paste_identity_next()
+	conn.paste_connection.store(stamp, .Release)
+	current :: u32(1)
+	tabs     := [3]Tab_M {{id = 2}, {id = 3}, {id = 4}}
+	sessions := [1]Session_M {{id = current, active = tabs[0].id, tabs = tabs[:]}}
+	model    := Model {sessions = sessions[:], connection = stamp}
+	app.model, local.model, app.session = &model, &model, current
+	defer { app.model, local.model = nil, nil }
+	conn.focus_pending = collections.map_make(Focus_Key, Focus_Change, 0, os.heap_allocator())
+	_ = collections.set(&conn.focus_pending, Focus_Key {current, stamp}, {})
+	request_focus(app, local, &sessions[0], &tabs[1], keep = true)
+	request_focus(app, local, &sessions[0], &tabs[2], automatic = true)
+	sessions[0].tabs = tabs[:2]
+	complete_focus(app, conn, {address = {rex_id_u32(local.id), current, tabs[0].id}, connection = stamp}, 1)
+	testing.expect_value(t, conn.focus_pending.count, 0)
+	testing.expect_value(t, app.focus_confirmation.change.address.tab, u32(0))
+
+	conn.paste_connection.store(paste_identity_next(), .Release)
+	request_focus(app, local, &sessions[0], &tabs[1], keep = true)
+	testing.expect_value(t, conn.focus_pending.count, 0)
+	testing.expect_value(t, app.focus_confirmation.change.address.tab, u32(0))
+}
+
+@(test)
+late_split_reply_cannot_override_a_newer_selection :: proc(t: ^testing.T) {
+	test_stale_pane_reply(t, undo = false, replace_control = false)
+}
+
+@(test)
+late_undo_reply_cannot_cross_a_replaced_control :: proc(t: ^testing.T) {
+	test_stale_pane_reply(t, undo = true, replace_control = true)
+}
+
+@(private = "file")
+test_stale_pane_reply :: proc(t: ^testing.T, undo, replace_control: bool) {
+	_, app := start_ui(t)
+	probe: Request_Probe
+	request_probe_open(&probe)
+	defer request_probe_close(&probe)
+	conn  := conn_start(nil, defer_start = true)
+	local := app.hosts.local
+	original_connection := local.conn
+	stamp    := paste_identity_next()
+	conn.ctrl = &probe.control
+	conn.shown_connection = stamp
+	conn.paste_connection.store(stamp, .Release)
+	conn.state.store(.Ready, .Release)
+	local.conn, app.conn = conn, conn
+	defer { local.conn, app.conn = original_connection, original_connection; conn.ctrl = nil; conn_stop(conn) }
+	original :: u32(1)
+	tab :: u32(2)
+	block :: u32(3)
+	pane := Pane_View {id = block, rex_id = "block:original", .conn, connection_identity = stamp}
+	_     = collections.set(&conn.panes, block, &pane)
+	defer collections.clear(&conn.panes)
+	tabs     := [1]Tab_M {{id = tab, rex_id = "window:original", active = block}}
+	sessions := [1]Session_M {{id = original, rex_id = "session:original", active = tab, tabs = tabs[:]}}
+	model    := Model {sessions = sessions[:], connection = stamp}
+	app.model, local.model, app.session, app.focus = &model, &model, original, block
+	defer { app.model, local.model = nil, nil }
+
+	if undo { reopen_last(app) } else { pane_split(app, "down") }
+	conn_out(conn, {kind = .Stop})
+	conn_send(conn)
+	if !testing.expect_value(t, probe.requests.count, 1) do return
+	if replace_control { conn.paste_connection.store(paste_identity_next(), .Release) } else { explicit_selection(app) }
+	response := undo ?`{"session_id":"session:old","block_id":"block:old"}`: `{"block_ids":["block:old"]}`
+	if !testing.expect(t, request_probe_reply(&probe, "1", response, "")) do return
+	_ = ui.drain_posts(&app.main.state)
+	testing.expect_value(t, app.focus_asked, u32(0))
+	testing.expect_value(t, app.session, original)
+}
+
+@(test)
+unanswered_focus_releases_only_the_latest_choice :: proc(t: ^testing.T) {
+	s, app := start_ui(t)
+	Probe :: struct { requests: Request_Probe, write: proc(^rex.Transport, []u8) -> bool, waiting_for_reply: Atomic(bool) }
+	probe: Probe
+	request_probe_open(&probe.requests)
+	defer request_probe_close(&probe.requests)
+	probe.write = probe.requests.transport.write
+	probe.requests.transport.write = proc(transport: ^rex.Transport, bytes: []u8) -> bool {
+		probe := (^Probe)(transport)
+		if !probe.write(transport, bytes) || probe.requests.requests.count != 1 do return false
+		// Withhold the first reply. Refuse later writes after recording them so they can retire promptly.
+		probe.waiting_for_reply.store(true, .Release)
+		return true
+	}
+	conn  := conn_start(nil, defer_start = true)
+	local := app.hosts.local
+	original_connection := local.conn
+	conn.ctrl = &probe.requests.control
+	conn.paste_connection.store(paste_identity_next(), .Release)
+	conn.state.store(.Ready, .Release)
+	local.conn, app.conn = conn, conn
+	defer { local.conn, app.conn = original_connection, original_connection; conn.ctrl = nil; conn_stop(conn) }
+	current :: u32(1)
+	tabs     := [3]Tab_M {{id = 2, rex_id = "window:first"}, {id = 3, rex_id = "window:skipped"}, {id = 4, rex_id = "window:latest"}}
+	sessions := [1]Session_M {{id = current, rex_id = "session:focus", tabs = tabs[:]}}
+	model    := Model {sessions = sessions[:], connection = conn.paste_connection.load(.Acquire)}
+	app.model, local.model, app.session = &model, &model, current
+	defer { app.model, local.model = nil, nil }
+
+	for &tab in tabs { request_focus(app, local, &sessions[0], &tab) }
+
+	pending, found := collections.get(&conn.focus_pending, Focus_Key {current, model.connection})
+	testing.expect(t, found && pending.address.tab == tabs[2].id && conn.focus_pending.count == 1)
+	session.wait_until(s, &probe.waiting_for_reply, proc(_: ^session.Session, waiting: ^Atomic(bool)) -> bool {
+			return waiting.load(.Acquire)
+		}, "the peer has the first focus request")
+	conn_input(conn, sessions[0].rex_id, "block:typing", "kept typing", conn.paste_connection.load(.Acquire))
+	conn_out(conn, {kind = .Stop})
+	conn_send(conn)
+	session.wait_until(s, conn, proc(_: ^session.Session, conn: ^Conn) -> bool {
+			return conn.focus_pending.count == 0
+		}, "the Rex reply deadline releases the last choice in the lane")
+	if !testing.expect_value(t, probe.requests.requests.count, 3) do return
+	testing.expect(t, strings.contains(probe.requests.requests.data[0], "window:first"))
+	testing.expect(t, strings.contains(probe.requests.requests.data[1], "kept typing"))
+	testing.expect(t, strings.contains(probe.requests.requests.data[2], "window:latest"))
+
+	link := app.reply_link
+	app.reply_link = nil
+	request_focus(app, local, &sessions[0], &tabs[2])
+	app.reply_link = link
+	testing.expect_value(t, conn.focus_pending.count, 0)
 }

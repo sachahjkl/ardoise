@@ -29,7 +29,8 @@ show_block :: proc(app: ^App, h: ^Host, s: ^Session_M, id: u32) -> bool {
 	for &t in s.tabs {
 		if tab_pane(&t, id) == nil do continue
 		settings_close(app)
-		if w := window_owner(app, h, s.id, t.id); w != nil {
+		w := window_owner(app, h, s.id, t.id)
+		if w != nil {
 			explicit_selection(app)
 			if w.focus != id { w.zoomed = 0 }
 			w.selected, w.focus, w.built = t.id, id, 0
@@ -41,8 +42,7 @@ show_block :: proc(app: ^App, h: ^Host, s: ^Session_M, id: u32) -> bool {
 			app.focus, app.focus_built = id, 0
 		}
 		t.active = id
-		conn_call(h.conn, "session.focus_block", fmt.temp(
-				`{{"session_id":{},"block_id":{}}}`, json_quoted(s.rex_id), json_quoted(tab_pane(&t, id).rex_id)), refused_reply, app)
+		if w == nil || w.address.tab == 0 { request_focus(app, h, s, &t, id, keep = w == nil) }
 		host_settle(app)
 		return true
 	}

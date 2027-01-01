@@ -89,13 +89,14 @@ Conn :: struct {
 	shown_endpoint:   string,
 	shown_reason:     string,
 	shown_connection: u64,
-	model:     ^Model, // latest parsed model (handed to interface via model_take)
-	serial:    u64,
-	events:    collections.Array(string), // JSON events for the interface (exit, bell, ...)
-	panes:     collections.Map(u32, ^Pane_View),
-	panes_due: bool, // the interface reconciles the panes before the next build
-	graveyard: collections.Array(^Pane_View),
-	estimate:  Pane_Size,
+	model:         ^Model, // latest parsed model (handed to interface via model_take)
+	serial:        u64,
+	events:        collections.Array(string), // JSON events for the interface (exit, bell, ...)
+	panes:         collections.Map(u32, ^Pane_View),
+	panes_due:     bool, // the interface reconciles the panes before the next build
+	graveyard:     collections.Array(^Pane_View),
+	estimate:      Pane_Size,
+	focus_pending: collections.Map(Focus_Key, Focus_Change), // interface-owned; one entry per in-flight session and control
 
 	// Rex state (guarded by lock)
 	sessions:      collections.Array(Rex_Session_Entry),
@@ -255,6 +256,7 @@ conn_stop :: proc(c: ^Conn) {
 conn_dispose :: proc(c: ^Conn) {
 	heap := os.heap_allocator()
 	collections.destroy(&c.panes)
+	collections.destroy(&c.focus_pending)
 	model_free(c.model)
 
 	for e in collections.to_slice(&c.events) { memory.free(e, heap) }
@@ -978,32 +980,34 @@ conn_disconnect :: proc(c: ^Conn, ctrl: ^rex.Control) {
 	}
 
 	rex.control_destroy(ctrl)
+	sync.mutex_lock(&c.lock)
+
+	for entry in c.views.entries {
+		if entry.state == .Occupied {
+			memory.free(entry.key, heap)
+			memory.free(entry.value, heap)
+		}
+	}
+
+	collections.clear(&c.views)
+
+	for entry in c.revisions.entries {
+		if entry.state == .Occupied { memory.free(entry.key, heap) }
+	}
+
+	collections.clear(&c.revisions)
 	#if target.OS == .Darwin {
-		sync.mutex_lock(&c.lock)
 		model_free(c.model)
 		c.model = nil
 		conn_clear_attachments_locked(c)
 		conn_sessions_replace_locked(c, nil)
 
-		for entry in c.views.entries {
-			if entry.state == .Occupied {
-				memory.free(entry.key, heap)
-				memory.free(entry.value, heap)
-			}
-		}
-
-		collections.clear(&c.views)
-
-		for entry in c.revisions.entries {
-			if entry.state == .Occupied { memory.free(entry.key, heap) }
-		}
-
-		collections.clear(&c.revisions)
-
 		for event in collections.to_slice(&c.events) { memory.free(event, heap) }
 
 		collections.clear(&c.events)
-		sync.mutex_unlock(&c.lock)
+	}
+	sync.mutex_unlock(&c.lock)
+	#if target.OS == .Darwin {
 		if c.hosts != nil {
 			sync.mutex_lock(&c.hosts.lock)
 			memory.free(c.hosts.local_id, heap)
@@ -1311,10 +1315,11 @@ conn_view_set_locked :: proc(c: ^Conn, sid: string, rev: i64, raw_view: string) 
 conn_rebuild_model_locked :: proc(c: ^Conn) {
 	m := model_from_rex(collections.to_slice(&c.sessions), &c.views, &c.live, c.label)
 	if m == nil do return
-	c.serial += 1
-	m.serial  = c.serial
-	old      := c.model
-	c.model   = m
+	c.serial    += 1
+	m.serial     = c.serial
+	m.connection = c.paste_connection.load(.Acquire)
+	old         := c.model
+	c.model      = m
 	model_free(old)
 }
 
@@ -1356,8 +1361,11 @@ model_take :: proc(app: ^App) {
 
 	for h in list { host_take(app, h) }
 
+	if app.focus_asked_control != 0 && (app.conn == nil || app.focus_asked_control != app.conn.paste_connection.load(.Acquire)) {
+		clear_shell_focus(app)
+	}
 	if app.shell_session_asked != 0 && app.conn != nil && app.conn.panes_due &&
-	model_session(app.model, app.shell_session_asked) != nil {
+	model_connection(app.model) == app.focus_asked_control && model_session(app.model, app.shell_session_asked) != nil {
 		requested := app.shell_session_asked
 		app.shell_session_asked = 0
 		if app.session != requested { session_show(app, requested, user_action = false) }
@@ -1507,9 +1515,8 @@ host_take :: proc(app: ^App, h: ^Host) {
 	model_free(old)
 	if h == app.host && (changed || h.model_serial != app.model_serial) {
 		if changed {
-			app.focus, app.focus_built, app.focus_asked = 0, 0, 0
-			app.focus_asked_publish = false
-			app.shell_session_asked = 0
+			app.focus, app.focus_built = 0, 0
+			clear_shell_focus(app)
 			folder_connection_changed(app)
 		}
 		app.model        = h.model
@@ -1566,6 +1573,7 @@ model_reconcile :: proc(app: ^App) {
 		app.focus   = 0
 	}
 	if s != nil { last_session_note(app) }
+	focus_confirm_view(app, s)
 	main_tab_follow(app)
 	if s == nil || len(s.tabs) == 0 {
 		app.focus, app.focus_built = 0, 0

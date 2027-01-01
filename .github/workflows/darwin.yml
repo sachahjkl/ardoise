@@ -240,6 +240,18 @@ jobs:
           check_shell_navigation shell_reply_before_model_respects_a_newer_selection reply-before-model
           check_shell_navigation previous_pane_after_duplicate_model_before_reply model-before-reply
           check_shell_navigation previous_pane_after_duplicate_reply_before_model reply-before-model
+          check_shell_navigation late_duplicate_confirmation_keeps_the_explicit_tab late-duplicate-confirmation
+          check_shell_navigation late_duplicate_confirmation_keeps_the_reclicked_tab late-duplicate-confirmation
+          check_shell_navigation late_duplicate_confirmation_keeps_main_and_detached_tabs late-duplicate-confirmation
+          check_shell_navigation reattached_session_keeps_the_detached_shell_with_rex reattached-shell
+          check_shell_navigation latest_duplicate_wins_when_create_replies_arrive_in_reverse
+          check_shell_navigation latest_folder_wins_when_create_replies_arrive_in_reverse
+          check_shell_navigation focus_refusal_leaves_an_unrelated_selection_intact
+          check_shell_navigation closed_queued_duplicate_does_not_leave_a_confirmation
+          check_shell_navigation late_split_reply_cannot_override_a_newer_selection
+          check_shell_navigation late_undo_reply_cannot_cross_a_replaced_control
+          check_shell_navigation unanswered_focus_releases_only_the_latest_choice
+          check_shell_navigation reattached_session_keeps_its_detached_choice
           check_shell_navigation refused_folder_keeps_the_current_host_and_focus
           check_shell_navigation queued_folder_does_not_override_a_later_selection
           check_shell_navigation detached_selections_supersede_pending_shell_focus

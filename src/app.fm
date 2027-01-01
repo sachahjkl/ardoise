@@ -105,7 +105,9 @@ App :: struct {
 
 	selection_revision:  u64, // an explicit selection supersedes a pending create reply
 	shell_session_asked: u32, // the destination of a create reply waiting for the model
-	focus_asked_publish: bool, // a new tab was created without changing Rex's active tab
+	focus_asked_publish: bool, // Rex created the shell without changing its selection
+	focus_asked_control: u64,
+	focus_confirmation:  Focus_Confirmation,
 
 	colors:        Term_Colors,
 	colors_key:    u64, // the theme they were made for
@@ -424,6 +426,8 @@ app_close :: proc(app: ^App, server: ^instance.Server = nil, program: ^host.Prog
 @(private = "file")
 app_close_admitted :: proc(app: ^App, server: ^instance.Server, program: ^host.Program_Start, owner: ^instance.Owner) -> bool {
 	app.quit = true
+	app.focus_confirmation = {}
+	clear_shell_focus(app)
 	app.setup_requested = false
 	settings_close(app)
 	devtools.stop_begin(app.devtools, app.main.win != nil ? & app.main.state: nil)

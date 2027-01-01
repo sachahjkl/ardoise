@@ -14,10 +14,7 @@ terminal_tab_edges_follow_the_group_and_detached_tabs :: proc(t: ^testing.T) {
 	session.wait_until(s, app, shell_ready, "first shell")
 	first := shown_tab(app).id
 	session.key(s, .T, {.Ctrl, .Alt})
-	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
-			app := (^App)(s.user)
-			return shown_tab(app) != nil && shown_tab(app).id != id && shell_ready(s, app)
-		}, "second shell")
+	session.wait_until(s, first, new_tab_shell_ready, "second shell")
 	second := shown_tab(app).id
 	name_test_tabs(s, app)
 	model := shown_session(app)
@@ -56,9 +53,10 @@ terminal_tab_edges_follow_the_group_and_detached_tabs :: proc(t: ^testing.T) {
 			return app.tab_windows.count == 0
 		}, "first tab returns")
 	session.click(s, "new_tab")
-	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			return len(shown_session(app).tabs) == 3 && shown_tab(app) != nil && shell_ready(s, app)
+	session.wait_until(s, [first, second], proc(s: ^session.Session, existing: [2]u32) -> bool {
+			return new_tab_shell_ready(s, existing[0]) && shown_tab((^App)(s.user)).id != existing[1]
 		}, "new shell")
+	testing.expect_value(t, len(shown_session(app).tabs), 3)
 	testing.expect(t, !terminal_tab_flush(app, shown_session(app), shown_tab(app)))
 
 	address := Tab_Address {rex_id_u32(app.host.id), app.session, 0}

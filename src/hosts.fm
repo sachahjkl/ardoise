@@ -604,10 +604,9 @@ host_show :: proc(app: ^App, h: ^Host, session: u32, user_action: bool = true) {
 		app.model_serial = h.model_serial
 		app.focus        = 0
 		app.focus_built  = 0
-		app.focus_asked, app.focus_asked_publish = 0, false
-		app.shell_session_asked = 0
-		app.pane_zoomed         = 0
-		app.session = 0
+		clear_shell_focus(app)
+		app.pane_zoomed = 0
+		app.session     = 0
 	}
 	if session != 0 {
 		session_show(app, session, user_action)

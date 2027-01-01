@@ -151,6 +151,7 @@ main_tab_follow :: proc(app: ^App) {
 tab_forget :: proc(app: ^App, i: int) {
 	app.sidebar.dirty = true
 	w := &app.tab_windows.data[i]
+	forget_focus(app, w.address)
 	paste_dialog_close(app, &w.paste_queue, w.paste)
 	paste_queue_retire(app, &w.paste_queue)
 	if w.win != nil { ui.tab_out_window_gone(&app.tab_out, w.win) }
