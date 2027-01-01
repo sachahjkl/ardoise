@@ -70,6 +70,7 @@ jobs:
           id: software.froment.ardoise
           version: ${{ steps.app.outputs.version }}
           icon: assets/logo.png
+          dmg-background: packaging/dmg-background.png
           launch-test: --version
       - name: Check Darwin input, discovery, instance forwarding and transport
         timeout-minutes: 10
