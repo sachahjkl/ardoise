@@ -54,7 +54,7 @@ Screen :: struct {
 	fed:        Atomic(u64), // bytes written in since the start
 	mode_bits:  Atomic(u8),
 	line_feeds: Atomic(u64),
-	changed:    Atomic(bool), // written since the last picture: the interface has something to draw
+	changed:    Atomic(bool), // the interface has something to draw
 	held:       Atomic(bool), // the program holds its output (mode 2026)
 	held_tick:  time.Monotonic_Instant,
 	cols, rows: int,
@@ -351,7 +351,7 @@ screen_last_output_text :: proc(s: ^Screen, allocator: Allocator = context.alloc
 	return strings.to_string(&b)
 }
 
-// Whether something was written since the last picture (and the picture to take is not held).
+// Whether the screen changed since the last picture.
 screen_changed :: proc(s: ^Screen) -> bool { return s.changed.load(.Acquire) }
 
 // The text of the screen and its scrollback, as the program wrote it.
@@ -749,26 +749,27 @@ vt_select :: proc(data: rawptr, op: Select_Op, cell: [2]int) -> bool {
 	switch op {
 	case .Has:
 		return vt.terminal_get(s.term, vt.TERMINAL_DATA_SELECTION, &sel) == vt.SUCCESS
-	case .Begin:
+	case .Begin, .Drop:
 		vt.tracked_grid_ref_free(s.anchor)
-		s.anchor = nil
-		_        = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, nil)
-		_        = vt.terminal_grid_ref_track(s.term, point_of(vt.POINT_TAG_VIEWPORT, cell), &s.anchor)
+		s.anchor       = nil
+		had_selection := vt.terminal_get(s.term, vt.TERMINAL_DATA_SELECTION, &sel) == vt.SUCCESS
+		if had_selection && vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, nil) == vt.SUCCESS {
+			s.changed.store(true, .Release)
+		}
+		if op == .Begin {
+			_ = vt.terminal_grid_ref_track(s.term, point_of(vt.POINT_TAG_VIEWPORT, cell), &s.anchor)
+		}
+		return true
 	case .Extend:
 		if s.anchor == nil do return false
 		if vt.tracked_grid_ref_snapshot(s.anchor, &sel.start) != vt.SUCCESS { return false }
 		if vt.terminal_grid_ref(s.term, point_of(vt.POINT_TAG_VIEWPORT, cell), &sel.end) != vt.SUCCESS { return false }
-		_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, &sel)
 	case .End:
 		vt.tracked_grid_ref_free(s.anchor)
 		s.anchor = nil
-	case .Drop:
-		vt.tracked_grid_ref_free(s.anchor)
-		s.anchor = nil
-		_        = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, nil)
+		return true
 	case .All:
 		if vt.terminal_select_all(s.term, &sel) != vt.SUCCESS do return false
-		_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, &sel)
 	case .Word, .Line:
 		ref: vt.Grid_Ref
 		if vt.terminal_grid_ref(s.term, point_of(vt.POINT_TAG_VIEWPORT, cell), &ref) != vt.SUCCESS { return false }
@@ -783,8 +784,9 @@ vt_select :: proc(data: rawptr, op: Select_Op, cell: [2]int) -> bool {
 			r     = vt.terminal_select_line(s.term, &o, &sel)
 		}
 		if r != vt.SUCCESS do return false
-		_ = vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, &sel)
 	}
+	if vt.terminal_set(s.term, vt.TERMINAL_OPT_SELECTION, &sel) != vt.SUCCESS do return false
+	s.changed.store(true, .Release)
 	return true
 }
 

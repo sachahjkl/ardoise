@@ -182,11 +182,14 @@ a_double_click_selects_a_word :: proc(t: ^testing.T) {
 	screen_view(&s, &v, 40, 3)
 	defer { destroy(&v); screen_destroy(&s) }
 	feed(&s, "alpha beta gamma")
-	_ = refresh(&v)
+	testing.expect(t, refresh(&v))
+	testing.expect(t, !screen_changed(&s))
 	testing.expect(t, vt_select(&s, .Word, {7, 0}))
+	testing.expect(t, screen_changed(&s), "selecting a word requests a picture")
 	testing.expect_value(t, selection_text(&v, context.temp_allocator), "beta")
 	// Selected cells invert their foreground and background for guaranteed readability.
-	_  = refresh(&v)
+	testing.expect(t, refresh(&v))
+	testing.expect(t, v.picture.dirty != .None)
 	r := row_shown(&v, 0)
 	testing.expect(t, r != nil && r.fills.count == 1)
 	if r != nil && r.fills.count == 1 {
@@ -194,6 +197,57 @@ a_double_click_selects_a_word :: proc(t: ^testing.T) {
 		testing.expect_value(t, r.fills.data[0].to, u16(10))
 		testing.expect(t, !r.fills.data[0].selected, "selection fill uses the cell's inverted foreground color")
 	}
+
+	testing.expect(t, !screen_changed(&s))
+	testing.expect(t, vt_select(&s, .Drop, {}))
+	testing.expect(t, screen_changed(&s), "dropping a selection requests a picture")
+	testing.expect(t, refresh(&v))
+	testing.expect(t, v.picture.dirty != .None)
+	testing.expect(t, r != nil && r.fills.count == 0)
+	testing.expect(t, !has_selection(&v))
+	testing.expect(t, vt_select(&s, .Drop, {}))
+	testing.expect(t, !screen_changed(&s))
+}
+
+@(test)
+a_drag_updates_rows_that_gain_or_lose_selection :: proc(t: ^testing.T) {
+	s: Screen
+	v: View
+	screen_view(&s, &v, 40, 4)
+	defer { destroy(&v); screen_destroy(&s) }
+	feed(&s, "alpha\r\nbeta\r\ngamma")
+	testing.expect(t, refresh(&v))
+	testing.expect(t, !screen_changed(&s))
+
+	testing.expect(t, vt_select(&s, .Line, {2, 2}))
+	testing.expect(t, screen_changed(&s), "selecting a line requests a picture")
+	testing.expect(t, refresh(&v))
+	testing.expect(t, row_shown(&v, 2).fills.count > 0)
+	testing.expect(t, vt_select(&s, .Begin, {1, 0}))
+	testing.expect(t, screen_changed(&s), "beginning a drag clears the previous selection")
+	testing.expect(t, refresh(&v))
+	testing.expect_value(t, row_shown(&v, 2).fills.count, 0)
+
+	testing.expect(t, vt_select(&s, .Extend, {2, 1}))
+	testing.expect(t, screen_changed(&s), "extending the selection requests a picture")
+	testing.expect(t, refresh(&v))
+	testing.expect(t, row_shown(&v, 0).fills.count > 0)
+	testing.expect(t, row_shown(&v, 1).fills.count > 0)
+
+	testing.expect(t, vt_select(&s, .Extend, {2, 0}))
+	testing.expect(t, screen_changed(&s), "shrinking the selection requests a picture")
+	testing.expect(t, refresh(&v))
+	testing.expect(t, row_shown(&v, 0).fills.count > 0)
+	testing.expect_value(t, row_shown(&v, 1).fills.count, 0)
+
+	testing.expect(t, !screen_changed(&s))
+	testing.expect(t, has_selection(&v))
+	testing.expect(t, !screen_changed(&s), "reading the selection leaves the picture clean")
+	testing.expect(t, vt_select(&s, .End, {}))
+	testing.expect(t, !screen_changed(&s), "ending a drag leaves the picture clean")
+	built := v.rows_built
+	testing.expect(t, refresh(&v))
+	testing.expect_value(t, v.rows_built, built)
 }
 
 // A key typed with the kitty keyboard protocol on: the encoder says it as the program asked.

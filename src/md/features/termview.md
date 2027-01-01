@@ -34,6 +34,9 @@
   of parse, never longer, and `changed` is set.
 - The interface takes the screen in `picture`: `render_state_begin_update` under the lock, `end_update` after it; the
   rows are read from the render state, which is the interface's own, without the lock.
+- Selection edits set `changed` under the lock so the interface can take a picture with no new terminal output.
+  Libghostty marks the picture dirty so the view rebuilds rows that gain or lose selection. A selection query or the
+  end of a drag does not request another picture.
 - The effects of the program (vt.Effects) run on the writing thread, under the lock: the owner posts what they say.
   The render hold is the screen's own, passed on to the owner.
 
@@ -47,6 +50,8 @@ The host supplies a fixed cell advance so layout does not depend on font measure
 grapheme); an echo builds one row, a frame at rest none; 100 MiB written in 1600 feeds cost one read of at most the
 visible rows; the fine scroll in pixels and its ends; a hyperlink found under its cells; a word selected; the kitty
 keyboard protocol; in a headless session, an echo records one row's picture and a frame at rest none.
+Selection tests start from a clean picture. They check that the view rebuilds the affected rows when the selection
+changes or disappears, with no more output or a resize.
 
 ## Images (kitty graphics)
 
