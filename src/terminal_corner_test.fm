@@ -9,30 +9,46 @@ termview :: #import "termview"
 
 @(test)
 rounded_sidebar_corner_leaves_terminal_rows_intact :: proc(t: ^testing.T) {
-	s, app, ok := start_live(t, prefs = {"--pref", "terminal.cursor_blink=false"})
+	// Cross both sidebar thresholds while keeping space for the fixture tabs.
+	normal_window\  _size := [1000, 640]
+	compact_window\ _size := [590, 460]
+	s, app, ok := start_live(t, size = normal_window_size, prefs = {"--pref", "terminal.cursor_blink=false"})
 	if !ok do return
-	session.wait_until(s, app, shell_ready, "first shell")
-	prepare_corner_test_rows(s, app)
-	first := shown_tab(app).id
-	session.click(s, "new_tab")
-	session.wait_until(s, first, proc(s: ^session.Session, id: u32) -> bool {
-			app := (^App)(s.user)
-			return shown_tab(app) != nil && shown_tab(app).id != id && shell_ready(s, app)
+	Fixture :: struct { tab: u32, label: string }
+	first := Fixture {label = "First"}
+	prepare_corner_test_rows(s, app, first.label)
+	first.tab = shown_tab(app).id
+	// A shell title can move the Add button between the test kit's location lookup and press.
+	action_run(app, .New_Tab)
+	session.wait_until(s, first.tab, proc(s: ^session.Session, tab: u32) -> bool {
+			app     := (^App)(s.user)
+			current := shown_session(app)
+			if current == nil || len(current.tabs) != 2 || session_tab(current, tab) == nil do return false
+			selected := shown_tab(app)
+			return selected != nil && selected.id != tab && corner_test_pane(app) != nil
 		}, "second shell")
-	second := shown_tab(app).id
-	prepare_corner_test_rows(s, app)
+	second := Fixture {shown_tab(app).id, "Second"}
+	prepare_corner_test_rows(s, app, second.label)
 	name_test_tabs(s, app)
 
-	scales := [3]f32 {1, 1.25, 1.5}
+	// Include fractional scales because rounding can shift the corner relative to the glyphs.
+	base_scale :: 1
+	scales := [3]f32 {base_scale, 1.25, 1.5}
+	// Allow one unit of rounding per channel at the join. Compare the terminal pixels exactly.
+	join_channel_tolerance :: 1
+	// Sample the top glyph rows across both fixture labels, in device pixels.
+	sample_height :: 36
+	sample_width :: 180
 
 	for scale in scales {
 		session.set_dpi(s, scale)
 
-		for id in ([2]u32 { first, second }) {
-			session.click_at(s, tab_pointer(s, id))
-			session.wait_until(s, id, proc(s: ^session.Session, id: u32) -> bool {
+		for fixture in ([2]Fixture { first, second }) {
+			session.click_at(s, tab_pointer(s, fixture.tab))
+			session.wait_until(s, fixture, proc(s: ^session.Session, fixture: Fixture) -> bool {
 					app := (^App)(s.user)
-					return shown_tab(app) != nil && shown_tab(app).id == id && shell_ready(s, app)
+					tab := shown_tab(app)
+					return tab != nil && tab.id == fixture.tab && corner_test_rows_drawn(s, app, fixture.label)
 				}, "selected terminal")
 			session.leave(s)
 			set_corner_test_edge(s, app, .Straight)
@@ -47,15 +63,15 @@ rounded_sidebar_corner_leaves_terminal_rows_intact :: proc(t: ^testing.T) {
 			testing.expect_value(t, corner.min.x, divider.min.x)
 			testing.expect(t, corner.max.y <= divider.min.y + f32(padding))
 			rounded := session.capture(s)
-			testing.expect(t, !session.near(session.pixel(straight, left, top), session.pixel(rounded, left, top), 1))
-			testing.expect(t, session.near(session.pixel(rounded, left, top), session.pixel(rounded, left - 1, top), 1))
+			testing.expect(t, !session.near(session.pixel(straight, left, top), session.pixel(rounded, left, top), join_channel_tolerance))
+			testing.expect(t, session.near(session.pixel(rounded, left, top), session.pixel(rounded, left - 1, top), join_channel_tolerance))
 
-			// Compare the terminal pixels from the first possible glyph row down.
 			content_left := int(divider.max.x)
+			content_top  := top + padding
 			unchanged    := true
 
-			for y in top + padding..<top + padding + 36 {
-				for x in content_left..<content_left + 180 {
+			for y in content_top..<content_top + sample_height {
+				for x in content_left..<content_left + sample_width {
 					unchanged = unchanged && session.pixel(straight, x, y) == session.pixel(rounded, x, y)
 				}
 			}
@@ -64,8 +80,8 @@ rounded_sidebar_corner_leaves_terminal_rows_intact :: proc(t: ^testing.T) {
 		}
 	}
 
-	session.set_dpi(s, 1)
-	session.resize(s, {590, 460})
+	session.set_dpi(s, base_scale)
+	session.resize(s, compact_window_size)
 
 	for scale in scales {
 		session.set_dpi(s, scale)
@@ -74,9 +90,13 @@ rounded_sidebar_corner_leaves_terminal_rows_intact :: proc(t: ^testing.T) {
 		testing.expect(t, session.find(s, "tabs_0") != nil)
 	}
 
-	session.set_dpi(s, 1)
-	session.resize(s, {1000, 640})
-	session.drag(s, tab_pointer(s, second), {1100, 340})
+	session.set_dpi(s, base_scale)
+	session.resize(s, normal_window_size)
+	// Release past the right edge, near mid-height, to detach the tab.
+	detach_right_margin :: 100
+	detach_y :: 340
+	detach_target := [2]f32 {f32(normal_window_size.x) + detach_right_margin, detach_y}
+	session.drag(s, tab_pointer(s, second.tab), detach_target)
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil
 		}, "tab window opens")
@@ -85,7 +105,7 @@ rounded_sidebar_corner_leaves_terminal_rows_intact :: proc(t: ^testing.T) {
 
 	for scale in scales {
 		session.set_dpi(other, scale)
-		session.wait_box(other, fmt.temp("tab{}", second))
+		session.wait_box(other, fmt.temp("tab{}", second.tab))
 		testing.expect(t, session.find(other, "terminal_sidebar_corner") == nil)
 	}
 
@@ -95,7 +115,7 @@ rounded_sidebar_corner_leaves_terminal_rows_intact :: proc(t: ^testing.T) {
 		}, "tab window closes")
 
 	address := Tab_Address {rex_id_u32(app.host.id), app.session, 0}
-	window_open(app, app.host, {.address, selected = second})
+	window_open(app, app.host, {.address, selected = second.tab})
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
 			return app.tab_windows.count == 1 && app.tab_windows.data[0].win != nil
 		}, "session window opens")
@@ -110,15 +130,32 @@ rounded_sidebar_corner_leaves_terminal_rows_intact :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
-prepare_corner_test_rows :: proc(s: ^session.Session, app: ^App) {
+corner_test_pane :: proc(app: ^App) -> ^Pane_View {
+	current := shown_session(app)
+	pane    := focused_pane(app)
+	// The previous shell can still be loaded after the selection changes.
+	if current == nil || pane == nil || pane.session_rex_id != current.rex_id do return nil
+	if tab_pane(shown_tab(app), pane.id) == nil || !pane.loaded.load(.Acquire) do return nil
+	return pane
+}
+
+@(private = "file")
+corner_test_rows_drawn :: proc(s: ^session.Session, app: ^App, label: string) -> bool {
+	pane := corner_test_pane(app)
+	return pane != nil && pane_says(s, app, fmt.temp("{} rows", label)) && !termview.screen_changed(&pane.screen)
+}
+
+@(private = "file")
+prepare_corner_test_rows :: proc(s: ^session.Session, app: ^App, label: string) {
 	session.wait_until(s, app, proc(_: ^session.Session, app: ^App) -> bool {
-			return app.focus_built == app.focus
+			pane := corner_test_pane(app)
+			return pane != nil && app.focus_built == pane.id
 		}, "terminal has keyboard focus")
-	// A snapshot can arrive before the shell prompt. Replace the prompt with fixed rows and leave the program waiting for input.
-	session.type_text(s, `exec /bin/sh -c 'printf "\033[2J\033[H%s rows\nSecond row\n" Corner; read -r line'`)
+	// Leave distinct rows in each shell so a stale pane cannot pass the next capture.
+	session.type_text(s, fmt.temp(`exec /bin/sh -c 'printf "\033[2J\033[H%s rows\nNext row\n" {}; read -r line'`, label))
 	session.key(s, .Return)
-	session.wait_until(s, app, proc(s: ^session.Session, app: ^App) -> bool {
-			return pane_says(s, app, "Corner rows") && !termview.screen_changed(&focused_pane(app).screen)
+	session.wait_until(s, label, proc(s: ^session.Session, label: string) -> bool {
+			return corner_test_rows_drawn(s, (^App)(s.user), label)
 		}, "fixture rows drawn")
 }
 
