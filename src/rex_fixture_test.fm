@@ -22,16 +22,17 @@ Test_Rex :: struct {
 }
 
 // A requested helper is mandatory. Normal Darwin tests do not search for an installed Rex.
-test_rex_start :: proc(t: ^testing.T, tcp_port: int = 0, name: string = "ardoise-rex", loc := #caller_location) -> ^Test_Rex {
+test_rex_start :: proc(t: ^testing.T, tcp_port: int = 0, name: string = "ardoise-rex", initial_shell := false,
+	loc := #caller_location) -> ^Test_Rex {
 	heap   := os.heap_allocator()
 	tr     := memory.new(Test_Rex, heap) or { testing.expect(t, false, "allocate the private Rex fixture", loc); return nil }
 	tr.test = t
 	#if target.OS == .Darwin || target.OS == .Linux {
-		Start :: struct { rex: ^Test_Rex, port: int, name, failure: string, failed: bool }
-		start := Start {tr, tcp_port, name, "", false}
+		Start :: struct { rex: ^Test_Rex, port: int, name, failure: string, failed, initial_shell: bool }
+		start := Start {rex = tr, port = tcp_port, .name, .initial_shell}
 		_ = testkit.run_worker(t, proc(data: rawptr) {
 				job := (^Start)(data)
-				if why := test_rex_start_worker(job.rex, job.port, job.name); why != "" {
+				if why := test_rex_start_worker(job.rex, job.port, job.name, job.initial_shell); why != "" {
 					job.failed     = true
 					job.failure, _ = strings.clone(why, os.heap_allocator())
 				}
@@ -47,7 +48,7 @@ test_rex_start :: proc(t: ^testing.T, tcp_port: int = 0, name: string = "ardoise
 
 #if target.OS == .Darwin || target.OS == .Linux {
 	@(private = "file")
-	test_rex_start_worker :: proc(tr: ^Test_Rex, tcp_port: int, name: string) -> string {
+	test_rex_start_worker :: proc(tr: ^Test_Rex, tcp_port: int, name: string, initial_shell: bool) -> string {
 		startup_limit :: 15 * time.Second // Allow Rex to start under runner load.
 		socket_poll :: 25 * time.Millisecond // Check readiness often while detecting child exit immediately.
 		a        := context.temp_allocator
@@ -127,7 +128,13 @@ test_rex_start :: proc(t: ^testing.T, tcp_port: int = 0, name: string = "ardoise
 			if !os.exists(tr.sock) do continue
 			control, why := rex.control_connect(tr.sock, "probe", "0.2.0", {}, autostart = false)
 			if control == nil { observed = why; continue }
-			rex.control_destroy(control)
+			defer rex.control_destroy(control)
+			// Navigation starts from a workspace that already has a shell on Darwin.
+			if initial_shell {
+				payload := `{"initial_windows":[{"layout":{"block":{"flavor":"com.superlogical.terminal.shell"}}}]}`
+				_, code, message := rex.control_call_wait(control, "session.create", payload, allocator = a)
+				if code != "" do return fmt.temp("cannot create the private Rex shell ({}): {}", code, message)
+			}
 			tr.has = true
 			return ""
 		}

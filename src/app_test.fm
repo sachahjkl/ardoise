@@ -58,7 +58,7 @@ devtools_shutdown_retires_an_unsubmitted_server :: proc(t: ^testing.T) {
 // ok=false so live-shell tests skip cleanly.
 start_live :: proc(t: ^testing.T, size: [2]int = { 1000, 640 }, prefs: []string = nil, loc := #caller_location, folder := "") -> (s: ^session.Session, app: ^App, ok: bool) {
 	heap := os.heap_allocator()
-	tr   := test_rex_start(t)
+	tr   := test_rex_start(t, initial_shell = folder == "")
 	if tr == nil || !tr.has {
 		test_rex_stop(tr)
 		return nil, nil, false

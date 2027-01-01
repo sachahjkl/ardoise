@@ -24,6 +24,9 @@ on macOS 13 and 14 without that bundle.
 
 The installed proof uses the real bundle helper with an explicit private address and autostart off. It checks the
 same status parser as discovery. Headless tests cover implicit discovery without letting the real CLI select a default server.
+The installed proof opens its terminal in Rex before launching Ardoise. Headless navigation tests also start
+with one live shell in the private Rex server. Seed that shell before attaching Ardoise so the tests do not depend
+on the client's platform-specific first-session policy. Leave the fixture empty for a launch that requests a folder.
 
 Rex reports Unix endpoints as URLs. Decode the path once, after checking that the authority is empty.
 Refuse malformed escapes, NUL, query strings, fragments, and escapes that insert a path separator.
