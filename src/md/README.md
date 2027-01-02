@@ -47,6 +47,10 @@ After the last build, the interface detaches it with the live main state. The sh
 then on and finishes it before stopping chores. A failed window open detaches the unsubmitted server without a state.
 The shutdown worker stops the connection producers and finishes DevTools before stopping chores in this case too.
 
+Release builds omit the debug window and the DevTools endpoint. A launch environment cannot enable the endpoint.
+Development builds keep both tools for live automation. The installed-window test uses native macOS capture.
+The release check also tests that the debug shortcut has no effect when the debug window is disabled.
+
 After the last build, retire menu dispatch and capture the main window's placement. Withdraw all hosts together.
 Trame closes posts and detaches frame callbacks before it takes any window off the screen, even after a native close request.
 Keep the hosts and render surfaces alive while the first worker stops their producers and releases queued replies.

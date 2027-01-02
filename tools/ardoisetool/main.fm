@@ -33,9 +33,9 @@ project :: proc() -> toolbox.Project {
 		systems = {.Windows, .Linux, .Darwin},
 		title = "Ardoise", description = DESCRIPTION,
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
-		// (only the icons ardoise names are compiled in; the DevTools endpoint in a release too, for the live test;
-		// screen readers on Windows through AccessKit; libghostty-vt for terminal emulation)
-		features = {.Lucide_Subset, .Devtools, .Accessibility, .Vt},
+		// (only the icons ardoise names are compiled in; screen readers on Windows through AccessKit;
+		// libghostty-vt for terminal emulation)
+		features = {.Lucide_Subset, .Accessibility, .Vt},
 		// (ardoise.com, the console launcher: a window detaches; the server, the CLI and the install's commands wait and
 		// give their output and exit code through)
 		launcher = {default_rule = "detach", others = "install,--install,uninstall,--uninstall,status,--status,version,--version,help,-h,--help"},
@@ -76,9 +76,12 @@ I18N_DIRS := ["src"]
 I18N      := toolbox.I18n_Catalogues {dirs = I18N_DIRS[:], folder = "i18n"}
 
 commands :: proc() -> []toolbox.Command {
-	p    := project()
-	b    := toolbox.build_commands(build_options())
-	r    := release.commands({ project = p, prepare_only = true, dist = "build/dist", files = RELEASE_FILES[:], check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options())) }, update = ardoise_update.PRODUCT })
+	p := project()
+	b := toolbox.build_commands(build_options())
+	b[0].run_with = nil
+	b[0].run      = run_build
+	b[2]  = toolbox.build_commands(build_options(release = true))[2]
+	r    := release.commands({ project = p, prepare_only = true, dist = "build/dist", files = RELEASE_FILES[:], check = proc() -> cli.Exit { return toolbox.ended(toolbox.program_check(build_options(release = true))) }, update = ardoise_update.PRODUCT })
 	l    := toolbox.licence_commands(LICENCE_TOOL)
 	list := collections.array_make(toolbox.Command, allocator = context.temp_allocator)
 	_ = collections.append_slice(&list, []toolbox.Command {

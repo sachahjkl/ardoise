@@ -99,7 +99,7 @@ formula build --emit obj --collection trame=ext/trame/src --collection vendor=ex
 
 | Command | What it does |
 |---|---|
-| `build [release]` | the toolkit's native library and libghostty-vt when needed, then `build/ardoise` |
+| `build [release\|debug]` | the toolkit's native library and libghostty-vt when needed, then `build/ardoise` |
 | `test` | the headless tests of `src` and its packages; also the tool's fixture tests on Linux and macOS |
 | `installed-window <installed .app> <new .png> <absolute Rex helper>` | the installed terminal window and its PNG on the isolated macOS 26 CI runner |
 | `check` | the changelog and roadmap, the binding against the headers, the scopes, platform and tool source checks, the tests, and a release build |
@@ -111,6 +111,9 @@ formula build --emit obj --collection trame=ext/trame/src --collection vendor=ex
 | `notices [--check]` | `THIRD-PARTY-NOTICES` |
 | `site build|check|card` | the site |
 | `i18n fr [-check]` | `i18n/fr.txt` from the code's texts |
+
+Use `build` or `build debug` for local automation through DevTools.
+Release builds omit the debug window and the DevTools endpoint.
 
 `TRAME=<folder>` builds against another checkout of trame.
 

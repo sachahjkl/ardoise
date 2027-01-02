@@ -9,6 +9,7 @@
 fmt :: #import "std:format"
 #import "std:os"
 changelog :: #import "trame:changelog"
+cli :: #import "trame:cli"
 toolbox :: #import "trame:toolbox"
 
 VT_HEADERS :: "build/vt/ghostty/include/ghostty/vt"
@@ -20,9 +21,16 @@ TESTS := [4]toolbox.Test_Package {
 }
 TOOL_TEST := toolbox.Test_Package {path = "tools/ardoisetool"}
 CHECKS    := [1]toolbox.Build_Check {check_vt_binding}
+RELEASE_DEFINES := ["TRAME_DEBUG_WINDOW=false"]
 
-build_options :: proc() -> toolbox.Build_Options {
-	p     := project()
+build_options :: proc(release: bool = false) -> toolbox.Build_Options {
+	p := project()
+	if release {
+		p.defines = RELEASE_DEFINES[:]
+	} else {
+		// Dev builds use minimal optimisation without the DEBUG define that enables DevTools.
+		p.features += {.Devtools}
+	}
 	tests := TESTS[:]
 	#if target.OS == .Linux || target.OS == .Darwin {
 		packages := collections.array_make(toolbox.Test_Package, len(TESTS) + 1, context.allocator)
@@ -35,6 +43,12 @@ build_options :: proc() -> toolbox.Build_Options {
 		project = p, changelog_command = changelog.command(p), .tests, catalogues = I18N, notices = true,
 		checks = CHECKS[:], iterate = .Dev, fresh = true,
 	}
+}
+
+run_build :: proc(args: []string) -> cli.Exit {
+	release := len(args) > 0 && args[0] == "release"
+	command := toolbox.build_commands(build_options(release))[0]
+	return command.run_with(args, command.user)
 }
 
 // (where the headers are: a local Zig build of the emulation brings them; prebuilt/Nix builds keep only the library,

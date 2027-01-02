@@ -169,15 +169,15 @@ a_window_shows_a_rex_shell_and_its_echo :: proc(t: ^testing.T) {
 	session.wait_text(s, shown_session(app).name)
 }
 
-// The toolkit's debug key reaches the toolkit even while a shell has the keyboard: the pane never sees it.
+// The debug key must reach the toolkit even while a shell has the keyboard, when the build has a debug window.
 @(test)
-the_debug_key_opens_the_debug_window_over_a_shell :: proc(t: ^testing.T) {
+the_debug_key_respects_the_build_mode :: proc(t: ^testing.T) {
 	s, app, ok := start_live(t)
 	if !ok do return
 	session.wait_until(s, app, shell_ready, "the shell's screen")
 	test_shortcut(s, .D, {.Ctrl, .Alt, .Shift})
 	session.frames(s, 3)
-	testing.expect(t, debug.shown(&app.main.state), "Ctrl+Alt+Shift+D opens the debug window")
+	testing.expect_value(t, debug.shown(&app.main.state), debug.ENABLED)
 }
 
 @(test)
