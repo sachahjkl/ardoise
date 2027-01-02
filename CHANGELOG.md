@@ -3,6 +3,11 @@
 All notable changes to ardoise are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.18.4] - 2027-01-02 12:47
+
+### Changed
+- **Manage your licence in Settings.** Select the trial status to open Licence. You can replace your licence or confirm its removal. If verification fails, your current licence stays active.
+
 ## [0.18.3] - 2027-01-01 14:49
 
 ### Fixed
@@ -361,6 +366,7 @@ underlines, wide characters, and programs that come back after a restart (OSC 75
 them. A command line and a JSON API: `ardoise ls`, `new`, `run --wait`, `capture`, `send`, `kill`, `events`,
 `api list|describe|call`, each on another computer with `--host ssh://user@host`. A neutral `Terminal` theme by default (true near-black ground and classic xterm ANSI colours, with a light version), with the slate `Ardoise` theme and the toolkit's themes selectable in Settings. In English and in French; it installs itself and updates itself.
 
+[0.18.4]: https://github.com/sachahjkl/ardoise/releases/tag/v0.18.4
 [0.18.3]: https://github.com/sachahjkl/ardoise/releases/tag/v0.18.3
 [0.18.2]: https://github.com/sachahjkl/ardoise/releases/tag/v0.18.2
 [0.18.1]: https://github.com/sachahjkl/ardoise/releases/tag/v0.18.1
